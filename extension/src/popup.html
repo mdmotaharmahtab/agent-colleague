@@ -20,12 +20,38 @@
     </section>
 
     <section class="panel">
-      <div class="label">Live transcript</div>
+      <div class="row">
+        <div class="label">Streaming transcription</div>
+        <button id="stt-toggle" class="button button--sm">Start</button>
+      </div>
+      <p id="stt-status" class="result"></p>
+      <div id="stt-transcripts" class="stt-grid"></div>
+    </section>
+
+    <details class="panel">
+      <summary class="label">Settings</summary>
+      <label class="label label--sub" for="engine">Engine</label>
+      <select id="engine" class="input">
+        <option value="deepgram">Deepgram</option>
+        <option value="assemblyai">AssemblyAI</option>
+        <option value="compare">Compare (both)</option>
+      </select>
+      <label class="label label--sub" for="deepgram-key">Deepgram API key</label>
+      <input id="deepgram-key" class="input" type="password" placeholder="dg_..." />
+      <label class="label label--sub" for="assemblyai-key">AssemblyAI API key</label>
+      <input id="assemblyai-key" class="input" type="password" placeholder="aai_..." />
+      <button id="save-settings" class="button">Save settings</button>
+      <p id="settings-result" class="result" aria-live="polite"></p>
+    </details>
+
+    <details class="panel">
+      <summary class="label">Meet captions (fallback)</summary>
       <div id="transcript" class="transcript">
         Turn on captions in Meet to build the transcript.
       </div>
-    </section>
+    </details>
 
+    <script src="stt/state.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

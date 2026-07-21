@@ -17,6 +17,7 @@ export default [
         ...globals.browser,
         chrome: "readonly",
         module: "writable",
+        importScripts: "readonly",
       },
     },
   },
