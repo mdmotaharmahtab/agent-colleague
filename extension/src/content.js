@@ -1,13 +1,12 @@
 /**
  * Content script injected into Google Meet pages.
  *
- * Step 1 responsibilities:
- *  - detect that we are inside a meeting,
- *  - show a small "active" presence badge,
- *  - observe live captions into a buffer,
- *  - answer popup requests for status and post messages to chat.
+ * Responsibilities:
+ *  - detect that we are inside a meeting and show an "active" presence badge,
+ *  - continuously merge live captions into a rolling transcript (Step 2),
+ *  - answer popup requests for status/transcript and post messages to chat.
  *
- * Uses helpers from meet.js (loaded first, exposed as self.UsefulNoteMeet).
+ * Uses helpers from meet.js and transcript.js (loaded first).
  */
 (function () {
   "use strict";
@@ -19,13 +18,16 @@
   self.__usefulNoteContentLoaded = true;
 
   const Meet = self.UsefulNoteMeet;
+  const Transcript = self.UsefulNoteTranscript;
   const BADGE_ID = "usefulnote-badge";
-  const MAX_CAPTION_LINES = 50;
   const TICK_MS = 2000;
 
+  const merger = Transcript.createTranscriptMerger({ maxLines: 500 });
+  const PROCESS_DEBOUNCE_MS = 300;
   let captionObserver = null;
-  let captionBuffer = [];
+  let processTimer = null;
   let active = false;
+  let currentCode = null;
 
   function currentMeetingCode() {
     return Meet.getMeetingCode(location.href);
@@ -61,16 +63,30 @@
     }
   }
 
+  function processCaptions() {
+    const snapshot = Meet.extractCaptions(document);
+    if (snapshot.length) {
+      merger.push(snapshot);
+    }
+  }
+
+  function scheduleProcess() {
+    if (processTimer !== null) {
+      return;
+    }
+    processTimer = setTimeout(() => {
+      processTimer = null;
+      processCaptions();
+    }, PROCESS_DEBOUNCE_MS);
+  }
+
   function startCaptionObserver() {
     if (captionObserver || !document.body) {
       return;
     }
-    captionObserver = new MutationObserver(() => {
-      const captions = Meet.extractCaptions(document);
-      if (captions.length) {
-        captionBuffer = captions.slice(-MAX_CAPTION_LINES);
-      }
-    });
+    // Observe broadly (the caption region mounts/unmounts as captions toggle),
+    // but coalesce the frequent Meet DOM mutations with a debounce.
+    captionObserver = new MutationObserver(scheduleProcess);
     captionObserver.observe(document.body, {
       childList: true,
       subtree: true,
@@ -82,6 +98,10 @@
     if (captionObserver) {
       captionObserver.disconnect();
       captionObserver = null;
+    }
+    if (processTimer !== null) {
+      clearTimeout(processTimer);
+      processTimer = null;
     }
   }
 
@@ -102,15 +122,23 @@
     active = false;
     stopCaptionObserver();
     removeBadge();
-    captionBuffer = [];
+    merger.reset();
     console.info("[UsefulNote] left meeting");
   }
 
   function syncPresence() {
-    if (currentMeetingCode()) {
-      activate();
+    const code = currentMeetingCode();
+    if (code) {
+      if (!active) {
+        activate();
+      } else if (code !== currentCode) {
+        // Switched to a different meeting (SPA navigation) — start fresh.
+        merger.reset();
+      }
+      currentCode = code;
     } else {
       deactivate();
+      currentCode = null;
     }
   }
 
@@ -123,14 +151,15 @@
       sendResponse({
         active: Boolean(code),
         meetingCode: code,
-        captions: captionBuffer,
+        transcript: merger.lines(),
       });
       return false;
     }
     if (message.type === "POST_CHAT") {
       // postChatMessage is async (it may wait for the chat panel to open), so
-      // keep the message channel open by returning true.
-      Meet.postChatMessage(document, message.text).then(sendResponse);
+      // keep the message channel open by returning true. Prefix marks the
+      // message as coming from the assistant (identity model "A").
+      Meet.postChatMessage(document, Meet.withAgentPrefix(message.text)).then(sendResponse);
       return true;
     }
     return false;

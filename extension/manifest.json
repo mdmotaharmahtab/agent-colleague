@@ -24,7 +24,7 @@
   "content_scripts": [
     {
       "matches": ["https://meet.google.com/*"],
-      "js": ["src/meet.js", "src/content.js"],
+      "js": ["src/meet.js", "src/transcript.js", "src/content.js"],
       "run_at": "document_idle"
     }
   ]

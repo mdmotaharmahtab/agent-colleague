@@ -9,7 +9,8 @@
   const postButton = document.getElementById("post");
   const messageEl = document.getElementById("message");
   const resultEl = document.getElementById("result");
-  const captionsEl = document.getElementById("captions");
+  const transcriptEl = document.getElementById("transcript");
+  const TRANSCRIPT_PLACEHOLDER = "Turn on captions in Meet to build the transcript.";
 
   function setStatus(active, meetingCode) {
     if (active) {
@@ -28,11 +29,13 @@
     resultEl.className = ok ? "result result--ok" : "result result--error";
   }
 
-  const CAPTIONS_PLACEHOLDER = "Turn on captions in Meet to see them here.";
-
-  function renderCaptions(captions) {
-    captionsEl.textContent =
-      captions && captions.length ? captions.join("\n") : CAPTIONS_PLACEHOLDER;
+  function renderTranscript(transcript) {
+    if (transcript && transcript.length) {
+      transcriptEl.textContent = transcript.join("\n");
+      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    } else {
+      transcriptEl.textContent = TRANSCRIPT_PLACEHOLDER;
+    }
   }
 
   async function activeTab() {
@@ -61,21 +64,31 @@
    * present (Chrome does not auto-inject into tabs opened before the extension
    * loaded). Returns null if the tab is not a Meet page / injection fails.
    */
-  async function ensureStatus(tabId) {
-    let status = await sendToContent(tabId, { type: "GET_STATUS" });
+  function isMeetTab(tab) {
+    return (
+      Boolean(tab) && typeof tab.url === "string" && tab.url.startsWith("https://meet.google.com/")
+    );
+  }
+
+  async function ensureStatus(tab) {
+    let status = await sendToContent(tab.id, { type: "GET_STATUS" });
     if (status) {
       return status;
     }
+    // Only inject into Meet tabs (avoids failing executeScript on other pages).
+    if (!isMeetTab(tab)) {
+      return null;
+    }
     try {
       await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ["src/meet.js", "src/content.js"],
+        target: { tabId: tab.id },
+        files: ["src/meet.js", "src/transcript.js", "src/content.js"],
       });
     } catch {
       return null;
     }
     await sleep(150);
-    return sendToContent(tabId, { type: "GET_STATUS" });
+    return sendToContent(tab.id, { type: "GET_STATUS" });
   }
 
   async function refreshStatus() {
@@ -84,13 +97,13 @@
       setStatus(false);
       return;
     }
-    const status = await ensureStatus(tab.id);
+    const status = await ensureStatus(tab);
     if (!status) {
       setStatus(false);
       return;
     }
     setStatus(status.active, status.meetingCode);
-    renderCaptions(status.captions);
+    renderTranscript(status.transcript);
   }
 
   async function postChat() {
@@ -106,7 +119,7 @@
     }
     postButton.disabled = true;
     // Make sure the content script is present before messaging it.
-    await ensureStatus(tab.id);
+    await ensureStatus(tab);
     const result = await sendToContent(tab.id, { type: "POST_CHAT", text });
     postButton.disabled = false;
     if (result && result.ok) {
@@ -119,4 +132,7 @@
 
   postButton.addEventListener("click", postChat);
   refreshStatus();
+  // Keep the transcript/status live while the popup is open.
+  const pollTimer = setInterval(refreshStatus, 1500);
+  window.addEventListener("unload", () => clearInterval(pollTimer));
 })();

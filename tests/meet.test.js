@@ -7,6 +7,26 @@ import "../extension/src/meet.js";
 
 const Meet = globalThis.UsefulNoteMeet;
 
+describe("withAgentPrefix", () => {
+  it("prepends the agent prefix", () => {
+    expect(Meet.withAgentPrefix("hello")).toBe(`${Meet.AGENT_PREFIX}hello`);
+  });
+
+  it("does not double-prefix", () => {
+    const once = Meet.withAgentPrefix("hello");
+    expect(Meet.withAgentPrefix(once)).toBe(once);
+  });
+
+  it("does not double-prefix even without the trailing space", () => {
+    expect(Meet.withAgentPrefix("🤖 UsefulNote:hi")).toBe("🤖 UsefulNote:hi");
+  });
+
+  it("returns empty for blank input", () => {
+    expect(Meet.withAgentPrefix("   ")).toBe("");
+    expect(Meet.withAgentPrefix("")).toBe("");
+  });
+});
+
 describe("getMeetingCode", () => {
   it("extracts a valid meeting code", () => {
     expect(Meet.getMeetingCode("https://meet.google.com/abc-defg-hij")).toBe("abc-defg-hij");
@@ -120,26 +140,41 @@ describe("postChatMessage", () => {
 });
 
 describe("extractCaptions", () => {
-  it("reads caption lines from separate block elements (real Meet layout)", () => {
+  it("reads caption lines from separate rows (speaker + text joined)", () => {
     const dom = new JSDOM(`
       <html><body>
-        <div aria-label="Captions">
+        <div role="region" aria-label="Captions">
           <div><span>Alice</span><span>hello team</span></div>
           <div><span>Bob</span><span>hi there</span></div>
         </div>
       </body></html>
     `);
-    expect(Meet.extractCaptions(dom.window.document)).toEqual(["Alicehello team", "Bobhi there"]);
+    expect(Meet.extractCaptions(dom.window.document)).toEqual(["Alice hello team", "Bob hi there"]);
   });
 
-  it("falls back to newline splitting for a flat region", () => {
+  it("excludes the 'Jump to the bottom' button and icon subtrees", () => {
     const dom = new JSDOM(`
       <html><body>
-        <div aria-label="Captions">line one
-line two</div>
+        <div role="region" aria-label="Captions">
+          <div><span>You</span><span>How are you? Yes, I'm fine.</span></div>
+          <button aria-label="Jump to the bottom">
+            <i class="google-symbols">arrow_downward</i>Jump to the bottom
+          </button>
+        </div>
       </body></html>
     `);
-    expect(Meet.extractCaptions(dom.window.document)).toEqual(["line one", "line two"]);
+    expect(Meet.extractCaptions(dom.window.document)).toEqual(["You How are you? Yes, I'm fine."]);
+  });
+
+  it("ignores an icon nested inside a caption row", () => {
+    const dom = new JSDOM(`
+      <html><body>
+        <div role="region" aria-label="Captions">
+          <div><i class="material-symbols" aria-hidden="true">mic</i><span>Bob</span><span>hi</span></div>
+        </div>
+      </body></html>
+    `);
+    expect(Meet.extractCaptions(dom.window.document)).toEqual(["Bob hi"]);
   });
 
   it("returns an empty array when captions are off", () => {

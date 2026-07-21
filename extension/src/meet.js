@@ -20,6 +20,24 @@
   // A Google Meet meeting code looks like "abc-defg-hij".
   const MEETING_CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
 
+  // The agent posts through the user's own session (identity model "A"), so we
+  // prefix its messages to make it clear they come from the assistant.
+  const AGENT_MARKER = "🤖 UsefulNote:";
+  const AGENT_PREFIX = `${AGENT_MARKER} `;
+
+  /**
+   * Prepend the agent prefix to a message (idempotently, tolerant of spacing).
+   * @param {string} text
+   * @returns {string}
+   */
+  function withAgentPrefix(text) {
+    const trimmed = (text || "").trim();
+    if (!trimmed) {
+      return trimmed;
+    }
+    return trimmed.startsWith(AGENT_MARKER) ? trimmed : AGENT_PREFIX + trimmed;
+  }
+
   // Selector lists are ordered most-specific first; the first match wins. Meet's
   // DOM changes over time, so each capability has several fallbacks.
   const CHAT_INPUT_SELECTORS = [
@@ -37,9 +55,12 @@
     'button[aria-label*="Chat with everyone" i]',
     'button[aria-label*="Chat" i]',
   ];
+  // jsname is more stable than Meet's obfuscated class names; fall back to the
+  // semantic captions region, then to a legacy class as a last resort.
   const CAPTION_REGION_SELECTORS = [
-    'div[aria-label*="Captions" i]',
+    '[jsname="tgaKEf"]',
     'div[role="region"][aria-label*="caption" i]',
+    'div[aria-label*="caption" i]',
     ".a4cQT",
   ];
 
@@ -59,6 +80,42 @@
     } catch {
       return null;
     }
+  }
+
+  // True for elements that are UI controls/icons rather than caption content
+  // (e.g. the "Jump to the bottom" button and material-symbol icons).
+  function _isControlEl(el) {
+    if (!el || !el.getAttribute) {
+      return false;
+    }
+    const tag = (el.tagName || "").toLowerCase();
+    if (tag === "button") {
+      return true;
+    }
+    if (el.getAttribute("role") === "button") {
+      return true;
+    }
+    if (el.getAttribute("aria-hidden") === "true") {
+      return true;
+    }
+    const cls = el.getAttribute("class") || "";
+    return /google-symbols|material-icons|material-symbols/i.test(cls);
+  }
+
+  // Collect the human-readable text of an element, skipping control/icon
+  // subtrees and collapsing whitespace (so speaker + text join with a space).
+  function _visibleText(el) {
+    let out = "";
+    const nodes = el.childNodes || [];
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (node.nodeType === 3) {
+        out += node.textContent;
+      } else if (node.nodeType === 1 && !_isControlEl(node)) {
+        out += " " + _visibleText(node);
+      }
+    }
+    return out.replace(/\s+/g, " ").trim();
   }
 
   function _firstMatch(doc, selectors) {
@@ -171,9 +228,8 @@
 
   /**
    * Read the currently visible caption lines (requires the user to have turned
-   * captions on in Meet). Meet renders each caption as a separate block element
-   * (no newlines in textContent), so we read per-child text and fall back to a
-   * newline split for simple/flat regions.
+   * captions on in Meet). Each caption row becomes one line; control/icon
+   * subtrees (like the "Jump to the bottom" button) are excluded.
    * @param {Document} doc
    * @returns {string[]}
    */
@@ -183,21 +239,20 @@
       return [];
     }
 
-    const childLines = Array.from(region.children)
-      .map((el) => (el.textContent || "").trim())
-      .filter(Boolean);
-    if (childLines.length) {
-      return childLines;
+    const rows = Array.from(region.children).filter((el) => !_isControlEl(el));
+    const lines = rows.map((el) => _visibleText(el)).filter(Boolean);
+    if (lines.length) {
+      return lines;
     }
 
-    return (region.textContent || "")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const whole = _visibleText(region);
+    return whole ? [whole] : [];
   }
 
   return {
     getMeetingCode,
+    AGENT_PREFIX,
+    withAgentPrefix,
     findChatInput,
     findSendButton,
     findChatToggle,
