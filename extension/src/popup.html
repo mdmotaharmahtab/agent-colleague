@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="popup.css" />
+    <title>UsefulNote</title>
+  </head>
+  <body>
+    <header class="header">
+      <span class="logo">UsefulNote</span>
+      <span id="status" class="status status--idle">Not in a meeting</span>
+    </header>
+
+    <section class="panel">
+      <label class="label" for="message">Message</label>
+      <textarea id="message" class="message" rows="2">Hello from UsefulNote 👋</textarea>
+      <button id="post" class="button" disabled>Post to chat</button>
+      <p id="result" class="result" aria-live="polite"></p>
+    </section>
+
+    <section class="panel">
+      <div class="label">Live captions</div>
+      <div id="captions" class="captions">Turn on captions in Meet to see them here.</div>
+    </section>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

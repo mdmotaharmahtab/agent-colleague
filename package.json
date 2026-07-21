@@ -1,0 +1,24 @@
+{
+  "name": "usefulnote",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An extensible AI meeting participant for Google Meet, built as a Chrome extension.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.9.0",
+    "eslint": "^9.9.0",
+    "eslint-config-prettier": "^9.1.0",
+    "globals": "^15.9.0",
+    "jsdom": "^24.1.1",
+    "prettier": "^3.3.3",
+    "puppeteer-core": "^23.1.0",
+    "vitest": "^2.0.5"
+  }
+}
