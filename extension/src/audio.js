@@ -16,6 +16,9 @@
   "use strict";
 
   const TARGET_SAMPLE_RATE = 16000;
+  const AUDIO_HEALTH_RMS_THRESHOLD = 0.005;
+  const AUDIO_HEALTH_MAX_DURATION_MS = 5000;
+  const AUDIO_HEALTH_MAX_FRAMES = 128;
 
   /**
    * Downsample a mono Float32 buffer to the target sample rate using block
@@ -75,5 +78,59 @@
     return floatTo16BitPCM(down).buffer;
   }
 
-  return { TARGET_SAMPLE_RATE, downsample, floatTo16BitPCM, toPcm16 };
+  /**
+   * Calculate RMS for one time-domain sample window. Values are clamped to the
+   * Web Audio range so a malformed sample cannot make the public aggregate
+   * unbounded. The samples themselves are never retained.
+   * @param {Float32Array|number[]} input
+   * @returns {number}
+   */
+  function rms(input) {
+    if (!input || !input.length) return 0;
+    let sumSquares = 0;
+    for (const value of input) {
+      const finite = Number.isFinite(value) ? value : 0;
+      const sample = Math.max(-1, Math.min(1, finite));
+      sumSquares += sample * sample;
+    }
+    return Math.sqrt(sumSquares / input.length);
+  }
+
+  /**
+   * Produce the complete, bounded public result for an audio health check.
+   * `rms` is the maximum RMS observed across sampled windows, not raw audio.
+   */
+  function summarizeAudioHealth(durationMs, frameCount, maxRms) {
+    const boundedDuration = Math.max(
+      0,
+      Math.min(
+        AUDIO_HEALTH_MAX_DURATION_MS,
+        Number.isFinite(durationMs) ? Math.round(durationMs) : 0,
+      ),
+    );
+    const boundedFrames = Math.max(
+      0,
+      Math.min(AUDIO_HEALTH_MAX_FRAMES, Number.isFinite(frameCount) ? Math.floor(frameCount) : 0),
+    );
+    const boundedRms = Math.max(0, Math.min(1, Number.isFinite(maxRms) ? maxRms : 0));
+    const roundedRms = Math.round(boundedRms * 1_000_000) / 1_000_000;
+    return {
+      state: roundedRms > AUDIO_HEALTH_RMS_THRESHOLD ? "detected" : "silent",
+      durationMs: boundedDuration,
+      frameCount: boundedFrames,
+      rms: roundedRms,
+    };
+  }
+
+  return {
+    TARGET_SAMPLE_RATE,
+    AUDIO_HEALTH_RMS_THRESHOLD,
+    AUDIO_HEALTH_MAX_DURATION_MS,
+    AUDIO_HEALTH_MAX_FRAMES,
+    downsample,
+    floatTo16BitPCM,
+    toPcm16,
+    rms,
+    summarizeAudioHealth,
+  };
 });

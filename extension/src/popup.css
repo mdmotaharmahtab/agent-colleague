@@ -28,6 +28,11 @@ body {
   gap: 8px;
 }
 
+.row > .label {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
 .label--sub {
   margin-top: 8px;
   text-transform: none;
@@ -44,7 +49,7 @@ body {
   margin-bottom: 4px;
 }
 
-.button--sm {
+.button.button--sm {
   width: auto;
   flex: 0 0 auto;
   margin-top: 0;
@@ -167,6 +172,12 @@ details.panel > summary {
   min-height: 16px;
   margin: 8px 0 0;
   font-size: 12px;
+}
+
+.help {
+  margin: 6px 0 0;
+  color: #5f6368;
+  font-size: 11px;
 }
 
 .result--ok {

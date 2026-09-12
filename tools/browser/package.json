@@ -1,0 +1,21 @@
+{
+  "name": "@usefulnote/browser-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "start": "node start.mjs",
+    "status": "node status.mjs",
+    "screenshot": "node screenshot.mjs",
+    "operate": "node operate.mjs",
+    "stop": "node stop.mjs",
+    "prove": "node prove-extension.mjs",
+    "test": "node --test ../../tests/browser/*.test.mjs"
+  },
+  "dependencies": {
+    "puppeteer-core": "25.10.0"
+  }
+}

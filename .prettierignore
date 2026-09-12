@@ -4,3 +4,5 @@ coverage
 artifacts
 .tools/
 .local/
+# The original product vision, kept exactly as written.
+docs/vision.md

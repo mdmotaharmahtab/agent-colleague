@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tab audio capability probe</title>
+    <style>
+      body {
+        width: 360px;
+        padding: 18px;
+        font:
+          14px system-ui,
+          sans-serif;
+      }
+      button {
+        padding: 10px 14px;
+      }
+      pre {
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Real tabCapture probe</h1>
+    <button id="capture" type="button">Capture known tone</button>
+    <pre id="result" data-state="idle">Ready</pre>
+    <script src="popup.js"></script>
+  </body>
+</html>

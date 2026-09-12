@@ -63,6 +63,29 @@
     'div[aria-label*="caption" i]',
     ".a4cQT",
   ];
+  // A meeting-code URL is also used for Meet's lobby. Require an in-call
+  // control before reporting that the user has actually joined.
+  const IN_CALL_SELECTORS = [
+    'button[aria-label*="Leave call" i]',
+    '[role="button"][aria-label*="Leave call" i]',
+    'button[data-tooltip*="Leave call" i]',
+    '[role="button"][data-tooltip*="Leave call" i]',
+  ];
+  // Meet exposes no stable non-localized post-call attribute in the captured
+  // page evidence. Keep the English fallback deliberately narrow: exact text
+  // or aria-label matches on visible heading/status/button semantics only.
+  const POST_CALL_STATE_GROUPS = [
+    {
+      kind: "heading",
+      selector: 'h1, h2, [role="heading"], [role="status"]',
+      labels: ["you've left the meeting", "you left the meeting", "the meeting has ended"],
+    },
+    {
+      kind: "action",
+      selector: 'button, [role="button"]',
+      labels: ["rejoin", "return to home screen"],
+    },
+  ];
 
   /**
    * Extract the meeting code from a Meet URL, or null if not a valid Meet URL.
@@ -128,6 +151,116 @@
     return null;
   }
 
+  function _parentElementOrHost(el) {
+    if (el.parentElement) {
+      return el.parentElement;
+    }
+    const rootNode = typeof el.getRootNode === "function" ? el.getRootNode() : null;
+    return rootNode && rootNode.host ? rootNode.host : null;
+  }
+
+  function _isVisibleElement(el) {
+    if (!el || el.nodeType !== 1) {
+      return false;
+    }
+    if (typeof el.checkVisibility === "function") {
+      try {
+        if (
+          !el.checkVisibility({
+            visibilityProperty: true,
+            contentVisibilityAuto: true,
+          })
+        ) {
+          return false;
+        }
+      } catch {
+        // Attribute and computed-style checks below remain the fallback for
+        // DOM implementations that do not support these Chrome options.
+      }
+    }
+    for (let current = el; current && current.nodeType === 1;) {
+      if (
+        current.hidden ||
+        current.hasAttribute("hidden") ||
+        (current.getAttribute("aria-hidden") || "").trim().toLowerCase() === "true"
+      ) {
+        return false;
+      }
+      const inlineStyle = current.style;
+      if (
+        inlineStyle &&
+        (inlineStyle.display === "none" ||
+          inlineStyle.visibility === "hidden" ||
+          inlineStyle.visibility === "collapse" ||
+          inlineStyle.contentVisibility === "hidden")
+      ) {
+        return false;
+      }
+      const view = current.ownerDocument && current.ownerDocument.defaultView;
+      if (view && typeof view.getComputedStyle === "function") {
+        const computed = view.getComputedStyle(current);
+        if (
+          computed.display === "none" ||
+          computed.visibility === "hidden" ||
+          computed.visibility === "collapse" ||
+          computed.contentVisibility === "hidden"
+        ) {
+          return false;
+        }
+      }
+      current = _parentElementOrHost(current);
+    }
+    return true;
+  }
+
+  function _firstVisibleMatch(doc, selectors) {
+    for (const selector of selectors) {
+      const matches = doc.querySelectorAll(selector);
+      for (let i = 0; i < matches.length; i++) {
+        if (_isVisibleElement(matches[i])) {
+          return matches[i];
+        }
+      }
+    }
+    return null;
+  }
+
+  function _normalizedStateLabels(el) {
+    const labels = [el.getAttribute("aria-label") || "", el.textContent || ""];
+    return labels.map((value) => value.replace(/\s+/g, " ").trim().toLowerCase()).filter(Boolean);
+  }
+
+  function _hasVisiblePostCallState(doc) {
+    let visibleHeading = false;
+    const visibleActions = new Set();
+    for (const group of POST_CALL_STATE_GROUPS) {
+      const visibleLabels = new Set();
+      const matches = doc.querySelectorAll(group.selector);
+      for (let i = 0; i < matches.length; i++) {
+        const el = matches[i];
+        if (_isVisibleElement(el)) {
+          for (const label of _normalizedStateLabels(el)) {
+            visibleLabels.add(label);
+          }
+        }
+      }
+      if (group.kind === "heading") {
+        visibleHeading = group.labels.some((label) => visibleLabels.has(label));
+      } else {
+        for (const label of group.labels) {
+          if (visibleLabels.has(label)) {
+            visibleActions.add(label);
+          }
+        }
+      }
+    }
+    const actionLabels = POST_CALL_STATE_GROUPS.find((group) => group.kind === "action").labels;
+    return (
+      (visibleHeading && visibleActions.size > 0) ||
+      actionLabels.every((label) => visibleActions.has(label))
+    );
+  }
+
   function findChatInput(doc) {
     return _firstMatch(doc, CHAT_INPUT_SELECTORS);
   }
@@ -138,6 +271,13 @@
 
   function findChatToggle(doc) {
     return _firstMatch(doc, CHAT_TOGGLE_SELECTORS);
+  }
+
+  function isInMeeting(doc) {
+    if (!doc || _hasVisiblePostCallState(doc)) {
+      return false;
+    }
+    return Boolean(_firstVisibleMatch(doc, IN_CALL_SELECTORS));
   }
 
   function _setInputValue(el, text) {
@@ -256,6 +396,7 @@
     findChatInput,
     findSendButton,
     findChatToggle,
+    isInMeeting,
     postChatMessage,
     extractCaptions,
     _selectors: {
@@ -263,6 +404,8 @@
       SEND_BUTTON_SELECTORS,
       CHAT_TOGGLE_SELECTORS,
       CAPTION_REGION_SELECTORS,
+      IN_CALL_SELECTORS,
+      POST_CALL_STATE_GROUPS,
     },
   };
 });

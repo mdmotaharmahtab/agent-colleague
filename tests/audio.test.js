@@ -62,3 +62,42 @@ describe("toPcm16", () => {
     expect(buf.byteLength).toBe(16000 * 2);
   });
 });
+
+describe("audio health aggregates", () => {
+  it("calculates RMS without retaining or returning sample data", () => {
+    const samples = new Float32Array([0.5, -0.5, 0.5, -0.5]);
+    expect(Audio.rms(samples)).toBeCloseTo(0.5, 6);
+    expect(Audio.rms(new Float32Array())).toBe(0);
+    expect(Audio.rms(new Float32Array([Number.NaN, Number.POSITIVE_INFINITY]))).toBe(0);
+  });
+
+  it("distinguishes detected audio from captured silence with bounded metrics", () => {
+    expect(Audio.summarizeAudioHealth(1800.4, 36, 0.25)).toEqual({
+      state: "detected",
+      durationMs: 1800,
+      frameCount: 36,
+      rms: 0.25,
+    });
+    expect(Audio.summarizeAudioHealth(1800, 36, 0)).toEqual({
+      state: "silent",
+      durationMs: 1800,
+      frameCount: 36,
+      rms: 0,
+    });
+  });
+
+  it("clamps every public health metric to its fixed production bound", () => {
+    expect(Audio.summarizeAudioHealth(99_999, 99_999, 20)).toEqual({
+      state: "detected",
+      durationMs: Audio.AUDIO_HEALTH_MAX_DURATION_MS,
+      frameCount: Audio.AUDIO_HEALTH_MAX_FRAMES,
+      rms: 1,
+    });
+    expect(Audio.summarizeAudioHealth(-20, -2, Number.NaN)).toEqual({
+      state: "silent",
+      durationMs: 0,
+      frameCount: 0,
+      rms: 0,
+    });
+  });
+});

@@ -22,10 +22,27 @@
     <section class="panel">
       <div class="row">
         <div class="label">Streaming transcription</div>
-        <button id="stt-toggle" class="button button--sm">Start</button>
+        <button id="stt-toggle" class="button button--sm" disabled>Start</button>
       </div>
       <p id="stt-status" class="result"></p>
       <div id="stt-transcripts" class="stt-grid"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="audio-check-label">
+      <div class="row">
+        <div id="audio-check-label" class="label">Tab audio health</div>
+        <button
+          id="audio-check"
+          class="button button--sm"
+          aria-describedby="audio-check-help audio-check-status"
+        >
+          Check tab audio
+        </button>
+      </div>
+      <p id="audio-check-help" class="help">
+        Measures a short audio level only. No provider, transcript, or recording.
+      </p>
+      <p id="audio-check-status" class="result" role="status" aria-live="polite"></p>
     </section>
 
     <details class="panel">
@@ -34,12 +51,28 @@
       <select id="engine" class="input">
         <option value="deepgram">Deepgram</option>
         <option value="assemblyai">AssemblyAI</option>
-        <option value="compare">Compare (both)</option>
+        <option value="openai">OpenAI GPT-Live-Transcribe</option>
+        <option value="compare">Compare (Deepgram + AssemblyAI)</option>
+        <option value="compare-openai">Compare (OpenAI + AssemblyAI)</option>
       </select>
       <label class="label label--sub" for="deepgram-key">Deepgram API key</label>
       <input id="deepgram-key" class="input" type="password" placeholder="dg_..." />
       <label class="label label--sub" for="assemblyai-key">AssemblyAI API key</label>
       <input id="assemblyai-key" class="input" type="password" placeholder="aai_..." />
+      <label class="label label--sub" for="openai-key">OpenAI API key (prototype only)</label>
+      <input
+        id="openai-key"
+        class="input"
+        type="password"
+        placeholder="sk-..."
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <p class="help">
+        Local prototype only: the selected key travels transiently inside the extension to
+        initialize WebRTC directly. A trusted server or ephemeral-token broker is required before
+        distributing the extension.
+      </p>
       <button id="save-settings" class="button">Save settings</button>
       <p id="settings-result" class="result" aria-live="polite"></p>
     </details>

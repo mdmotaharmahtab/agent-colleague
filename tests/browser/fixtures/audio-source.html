@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Known audio source</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+        background: #071a2b;
+        color: white;
+      }
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        place-items: center;
+      }
+      main {
+        padding: 42px;
+        border: 2px solid #38bdf8;
+        border-radius: 20px;
+        text-align: center;
+      }
+      button {
+        padding: 14px 22px;
+        border: 0;
+        border-radius: 10px;
+        background: #22c55e;
+        color: #052e16;
+        font: inherit;
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Known tab-audio fixture</h1>
+      <p>A real Web Audio oscillator emits 880 Hz for the capture probe.</p>
+      <button id="start-tone" type="button">Start known tone</button>
+      <p id="tone-status">Stopped</p>
+    </main>
+    <script>
+      const status = document.querySelector("#tone-status");
+      document.querySelector("#start-tone").addEventListener("click", async () => {
+        const context = new AudioContext();
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.frequency.value = 880;
+        gain.gain.value = 0.08;
+        oscillator.connect(gain).connect(context.destination);
+        oscillator.start();
+        await context.resume();
+        window.__usefulNoteTone = { context, oscillator, frequencyHz: 880 };
+        status.textContent = "Playing 880 Hz";
+        status.dataset.playing = "true";
+      });
+    </script>
+  </body>
+</html>

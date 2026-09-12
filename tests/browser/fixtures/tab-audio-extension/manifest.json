@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "UsefulNote tab audio capability probe",
+  "version": "0.1.0",
+  "description": "Test-only extension proving real chrome.tabCapture audio delivery.",
+  "permissions": ["tabCapture", "offscreen"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Run tab audio probe",
+    "default_popup": "popup.html"
+  }
+}

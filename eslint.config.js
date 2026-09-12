@@ -4,7 +4,7 @@ import prettier from "eslint-config-prettier";
 
 export default [
   {
-    ignores: ["node_modules/**", "coverage/**", "artifacts/**"],
+    ignores: ["**/node_modules/**", ".tools/**", ".local/**", "coverage/**", "artifacts/**"],
   },
   js.configs.recommended,
   {
@@ -23,7 +23,7 @@ export default [
   },
   {
     // Tests run under Node/Vitest.
-    files: ["tests/**/*.js", "*.config.js"],
+    files: ["tests/**/*.{js,mjs}", "*.config.js"],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module",
@@ -36,7 +36,7 @@ export default [
   {
     // Tooling scripts run under Node but also contain in-page (browser) callbacks
     // passed to Puppeteer's page.evaluate.
-    files: ["scripts/**/*.{js,mjs}"],
+    files: ["scripts/**/*.{js,mjs}", "tools/browser/**/*.{js,mjs}"],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module",

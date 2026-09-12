@@ -1,0 +1,1294 @@
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import "../extension/src/meet.js";
+import "../extension/src/stt/state.js";
+
+const backgroundSource = readFileSync(
+  new URL("../extension/src/background.js", import.meta.url),
+  "utf8",
+);
+const Meet = globalThis.UsefulNoteMeet;
+const SttState = globalThis.UsefulNoteSttState;
+
+function clone(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
+function createHarness(options = {}) {
+  const store = options.store || {};
+  const runtimeListeners = [];
+  const removedListeners = [];
+  const updatedListeners = [];
+  const offscreenMessages = [];
+  const tabMessages = [];
+  let offscreenExists = Boolean(options.offscreenExists);
+  let closeCount = 0;
+
+  const chrome = {
+    runtime: {
+      getContexts: vi.fn(async () => {
+        if (options.getContexts) return options.getContexts(offscreenExists);
+        return offscreenExists ? [{ contextType: "OFFSCREEN_DOCUMENT" }] : [];
+      }),
+      sendMessage: vi.fn(async (message) => {
+        offscreenMessages.push(message);
+        if (options.handleOffscreen) return options.handleOffscreen(message);
+        if (message.type === "STATUS") {
+          return { ok: true, session: options.offscreenSession || null };
+        }
+        return { ok: true, sessionId: message.sessionId };
+      }),
+      onMessage: {
+        addListener(listener) {
+          runtimeListeners.push(listener);
+        },
+      },
+    },
+    storage: {
+      session: {
+        get: vi.fn(async () => ({ stt: clone(store.stt) })),
+        set: vi.fn(async (value) => {
+          if (Object.hasOwn(value, "stt")) store.stt = clone(value.stt);
+        }),
+      },
+    },
+    offscreen: {
+      createDocument: vi.fn(async () => {
+        if (options.createOffscreen) await options.createOffscreen();
+        offscreenExists = true;
+      }),
+      closeDocument: vi.fn(async () => {
+        closeCount++;
+        if (options.closeOffscreen) await options.closeOffscreen();
+        offscreenExists = false;
+      }),
+    },
+    tabs: {
+      sendMessage: vi.fn(async (tabId, message) => {
+        tabMessages.push({ tabId, message });
+        return { ok: true };
+      }),
+      onRemoved: {
+        addListener(listener) {
+          removedListeners.push(listener);
+        },
+      },
+      onUpdated: {
+        addListener(listener) {
+          updatedListeners.push(listener);
+        },
+      },
+    },
+  };
+
+  vm.runInNewContext(backgroundSource, {
+    chrome,
+    console,
+    Date,
+    JSON,
+    Promise,
+    setTimeout,
+    clearTimeout,
+    importScripts() {},
+    self: { UsefulNoteMeet: Meet, UsefulNoteSttState: SttState },
+  });
+
+  function dispatch(message, sender = {}) {
+    return new Promise((resolve) => {
+      const keepOpen = runtimeListeners[0](message, sender, resolve);
+      if (!keepOpen) resolve(undefined);
+    });
+  }
+
+  return {
+    chrome,
+    store,
+    dispatch,
+    offscreenMessages,
+    tabMessages,
+    removedListeners,
+    updatedListeners,
+    get closeCount() {
+      return closeCount;
+    },
+  };
+}
+
+function startPayload(overrides = {}) {
+  return {
+    sessionId: "session-current",
+    tabId: 42,
+    meetingCode: "abc-defg-hij",
+    streamId: "stream-id",
+    engines: ["deepgram"],
+    keys: { deepgram: "secret" },
+    ...overrides,
+  };
+}
+
+function ready(message) {
+  if (message.type === "STATUS") {
+    return { ok: true, session: null };
+  }
+  if (message.type === "STOP") {
+    return { ok: true, sessionId: message.sessionId };
+  }
+  if (message.type === "AUDIO_CHECK_CAPTURE") {
+    return {
+      ok: true,
+      requestId: message.requestId,
+      result: { state: "detected", durationMs: 1800, frameCount: 37, rms: 0.25 },
+    };
+  }
+  if (message.type === "AUDIO_CHECK_CANCEL") {
+    return { ok: true, requestId: message.requestId };
+  }
+  return {
+    ok: true,
+    sessionId: message.sessionId,
+    providers: Object.fromEntries(message.engines.map((engine) => [engine, { status: "ready" }])),
+  };
+}
+
+function audioCheckPayload(overrides = {}) {
+  return {
+    requestId: "audio-check-current",
+    tabId: 42,
+    streamId: "audio-check-stream",
+    ...overrides,
+  };
+}
+
+describe("background STT lifecycle", () => {
+  beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => vi.useRealTimers());
+
+  it("accepts OpenAI as an additive engine without persisting its API key", async () => {
+    const harness = createHarness({
+      handleOffscreen(message) {
+        if (message.type === "START") {
+          return {
+            ok: true,
+            sessionId: message.sessionId,
+            providers: {
+              openai: {
+                status: "ready",
+                model: "gpt-live-transcribe",
+                transport: "webrtc-track",
+                inputKind: "captured-tab-audio-track",
+              },
+            },
+          };
+        }
+        return ready(message);
+      },
+    });
+    const response = await harness.dispatch({
+      type: "STT_START",
+      payload: startPayload({
+        engines: ["openai"],
+        keys: {
+          openai: "openai-unit-secret",
+          deepgram: "unselected-deepgram-secret",
+          assemblyai: "unselected-assembly-secret",
+        },
+      }),
+    });
+
+    expect(response).toMatchObject({
+      ok: true,
+      session: {
+        status: "running",
+        engines: ["openai"],
+        providers: {
+          openai: {
+            status: "ready",
+            model: "gpt-live-transcribe",
+            transport: "webrtc-track",
+            inputKind: "captured-tab-audio-track",
+          },
+        },
+      },
+    });
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start).toMatchObject({
+      engines: ["openai"],
+      keys: { openai: "openai-unit-secret" },
+    });
+    expect(start.keys).toEqual({ openai: "openai-unit-secret" });
+    expect(JSON.stringify(harness.store.stt)).not.toContain("openai-unit-secret");
+    expect(JSON.stringify(harness.offscreenMessages)).not.toMatch(
+      /unselected-deepgram-secret|unselected-assembly-secret/,
+    );
+    expect(harness.store.stt.transcripts).toHaveProperty("openai");
+
+    const stopped = await harness.dispatch({
+      type: "STT_STOP",
+      payload: { sessionId: "session-current", reason: "test_complete" },
+    });
+    expect(stopped.session.providers.openai).toMatchObject({
+      status: "stopped",
+      model: "gpt-live-transcribe",
+      transport: "webrtc-track",
+      inputKind: "captured-tab-audio-track",
+    });
+  });
+
+  it("allows OpenAI readiness after the legacy 12-second provider budget", async () => {
+    vi.useFakeTimers();
+    const providerReady = deferred();
+    const harness = createHarness({
+      handleOffscreen(message) {
+        if (message.type === "START") return providerReady.promise;
+        return ready(message);
+      },
+    });
+    let settled = false;
+    const starting = harness
+      .dispatch({
+        type: "STT_START",
+        payload: startPayload({ engines: ["openai"], keys: { openai: "secret" } }),
+      })
+      .finally(() => {
+        settled = true;
+      });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(harness.offscreenMessages.some((message) => message.type === "START")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(12001);
+    expect(settled).toBe(false);
+    const startMessage = harness.offscreenMessages.find((message) => message.type === "START");
+    providerReady.resolve(ready(startMessage));
+
+    await expect(starting).resolves.toMatchObject({
+      ok: true,
+      session: { status: "running", engines: ["openai"] },
+    });
+  });
+
+  it("bounds OpenAI provider readiness at 30 seconds", async () => {
+    vi.useFakeTimers();
+    const providerReady = deferred();
+    const harness = createHarness({
+      handleOffscreen(message) {
+        if (message.type === "START") return providerReady.promise;
+        return ready(message);
+      },
+    });
+    const starting = harness.dispatch({
+      type: "STT_START",
+      payload: startPayload({ engines: ["openai"], keys: { openai: "secret" } }),
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(harness.offscreenMessages.some((message) => message.type === "START")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(30000);
+    await expect(starting).resolves.toMatchObject({ ok: false, error: "offscreen_start_timeout" });
+  });
+
+  it("keeps the legacy provider readiness timeout at 12 seconds", async () => {
+    vi.useFakeTimers();
+    const providerReady = deferred();
+    const harness = createHarness({
+      handleOffscreen(message) {
+        if (message.type === "START") return providerReady.promise;
+        return ready(message);
+      },
+    });
+    const starting = harness.dispatch({ type: "STT_START", payload: startPayload() });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(harness.offscreenMessages.some((message) => message.type === "START")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(12000);
+    await expect(starting).resolves.toMatchObject({ ok: false, error: "offscreen_start_timeout" });
+  });
+
+  it("returns an error and releases resources when offscreen START is rejected", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) => {
+        if (message.type === "START") throw new Error("offscreen delivery failed");
+        return { ok: true, sessionId: message.sessionId };
+      },
+    });
+
+    const result = await harness.dispatch({ type: "STT_START", payload: startPayload() });
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+
+    expect(result).toMatchObject({ ok: false, error: "offscreen delivery failed" });
+    expect(state).toMatchObject({ sessionId: "session-current", status: "error", running: false });
+    expect(harness.closeCount).toBe(1);
+    expect(JSON.stringify(harness.store.stt)).not.toContain("secret");
+  });
+
+  it("lets STOP cancel a pending START and ignores its late readiness", async () => {
+    const pendingStart = deferred();
+    const harness = createHarness({
+      handleOffscreen: (message) => {
+        if (message.type === "START") return pendingStart.promise;
+        return { ok: true, sessionId: message.sessionId };
+      },
+    });
+
+    const starting = harness.dispatch({ type: "STT_START", payload: startPayload() });
+    await vi.waitFor(() => {
+      expect(harness.offscreenMessages.some((message) => message.type === "START")).toBe(true);
+    });
+    const stopped = await harness.dispatch({
+      type: "STT_STOP",
+      payload: { sessionId: "session-current", reason: "test_cancel" },
+    });
+    expect(stopped.session.status).toBe("stopped");
+
+    pendingStart.resolve(ready(startPayload()));
+    await expect(starting).resolves.toMatchObject({ ok: false, error: "start_cancelled" });
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(state.status).toBe("stopped");
+    expect(state.running).toBe(false);
+  });
+
+  it("does not let late cleanup from session A close running session B", async () => {
+    const firstReady = deferred();
+    let firstStartMessage;
+    const harness = createHarness({
+      handleOffscreen: (message) => {
+        if (message.type === "START" && message.sessionId === "session-a") {
+          firstStartMessage = message;
+          return firstReady.promise;
+        }
+        return ready(message);
+      },
+    });
+    const startingA = harness.dispatch({
+      type: "STT_START",
+      payload: startPayload({ sessionId: "session-a" }),
+    });
+    await vi.waitFor(() => expect(firstStartMessage).toBeDefined());
+    await harness.dispatch({
+      type: "STT_STOP",
+      payload: { sessionId: "session-a", reason: "replace" },
+    });
+    expect(harness.closeCount).toBe(1);
+
+    await expect(
+      harness.dispatch({
+        type: "STT_START",
+        payload: startPayload({ sessionId: "session-b", streamId: "stream-b" }),
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    firstReady.resolve(ready(firstStartMessage));
+    await expect(startingA).resolves.toMatchObject({ ok: false, error: "start_cancelled" });
+
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(state).toMatchObject({ sessionId: "session-b", status: "running", running: true });
+    expect(harness.closeCount).toBe(1);
+  });
+
+  it("bounds STOP while offscreen document creation is hung", async () => {
+    vi.useFakeTimers();
+    const creation = deferred();
+    const harness = createHarness({
+      createOffscreen: () => creation.promise,
+      handleOffscreen: async (message) => ready(message),
+    });
+    const starting = harness.dispatch({ type: "STT_START", payload: startPayload() });
+    await vi.waitFor(() => {
+      expect(harness.chrome.offscreen.createDocument).toHaveBeenCalledOnce();
+    });
+
+    const stopping = harness.dispatch({
+      type: "STT_STOP",
+      payload: { sessionId: "session-current", reason: "cancel_create" },
+    });
+    await vi.advanceTimersByTimeAsync(2500);
+    await expect(stopping).resolves.toMatchObject({
+      ok: false,
+      error: "resource_cleanup_pending",
+    });
+    expect(harness.store.stt.status).toBe("stopping");
+
+    creation.resolve();
+    await expect(starting).resolves.toMatchObject({ ok: false, error: "start_cancelled" });
+    await vi.runAllTimersAsync();
+    expect(harness.closeCount).toBe(1);
+    expect(harness.store.stt.status).toBe("stopped");
+    vi.useRealTimers();
+  });
+
+  it("blocks replacement while late orphan cleanup awaits its final existence check", async () => {
+    vi.useFakeTimers();
+    const creation = deferred();
+    const finalExistence = deferred();
+    let contextChecks = 0;
+    const harness = createHarness({
+      createOffscreen: () => creation.promise,
+      getContexts: (exists) => {
+        contextChecks++;
+        if (contextChecks === 3) return finalExistence.promise;
+        return exists ? [{ contextType: "OFFSCREEN_DOCUMENT" }] : [];
+      },
+      handleOffscreen: async (message) => ready(message),
+    });
+    const startingA = harness.dispatch({
+      type: "STT_START",
+      payload: startPayload({ sessionId: "session-a" }),
+    });
+    await vi.waitFor(() => expect(harness.chrome.offscreen.createDocument).toHaveBeenCalledOnce());
+    const stoppingA = harness.dispatch({
+      type: "STT_STOP",
+      payload: { sessionId: "session-a", reason: "replace" },
+    });
+    await vi.advanceTimersByTimeAsync(2500);
+    await expect(stoppingA).resolves.toMatchObject({
+      ok: false,
+      error: "resource_cleanup_pending",
+    });
+
+    creation.resolve();
+    await vi.waitFor(() => expect(contextChecks).toBe(3));
+
+    await expect(
+      harness.dispatch({
+        type: "STT_START",
+        payload: startPayload({ sessionId: "session-b", streamId: "stream-b" }),
+      }),
+    ).resolves.toMatchObject({ ok: false, error: "resource_cleanup_pending" });
+    expect(harness.store.stt).toMatchObject({ sessionId: "session-a", status: "stopping" });
+    expect(harness.chrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+    finalExistence.resolve([{ contextType: "OFFSCREEN_DOCUMENT" }]);
+    await expect(startingA).resolves.toMatchObject({ ok: false, error: "start_cancelled" });
+    await vi.runAllTimersAsync();
+    await vi.waitFor(() => expect(harness.store.stt.status).toBe("stopped"));
+
+    await expect(
+      harness.dispatch({
+        type: "STT_START",
+        payload: startPayload({ sessionId: "session-b", streamId: "stream-b" }),
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(harness.store.stt).toMatchObject({ sessionId: "session-b", status: "running" });
+    expect(harness.closeCount).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it("keeps replacement blocked until a timed-out close eventually completes", async () => {
+    vi.useFakeTimers();
+    const closing = deferred();
+    const harness = createHarness({
+      closeOffscreen: () => closing.promise,
+      handleOffscreen: async (message) => ready(message),
+    });
+    await harness.dispatch({ type: "STT_START", payload: startPayload() });
+
+    const stopping = harness.dispatch({
+      type: "STT_STOP",
+      payload: { sessionId: "session-current", reason: "close_timeout" },
+    });
+    await vi.waitFor(() => expect(harness.chrome.offscreen.closeDocument).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(2500);
+    await expect(stopping).resolves.toMatchObject({
+      ok: false,
+      error: "resource_cleanup_pending",
+      session: { status: "stopping" },
+    });
+
+    await expect(
+      harness.dispatch({
+        type: "STT_START",
+        payload: startPayload({ sessionId: "session-b" }),
+      }),
+    ).resolves.toMatchObject({ ok: false, error: "session_busy" });
+
+    closing.resolve();
+    await vi.runAllTimersAsync();
+    await vi.waitFor(() => expect(harness.store.stt.status).toBe("stopped"));
+    await expect(
+      harness.dispatch({
+        type: "STT_START",
+        payload: startPayload({ sessionId: "session-b" }),
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    vi.useRealTimers();
+  });
+
+  it.each(["starting", "running", "stopping"])(
+    "reconciles persisted %s state when its offscreen document is absent",
+    async (status) => {
+      const transcripts = SttState.emptyTranscripts(["deepgram"]);
+      SttState.applyTranscript(transcripts, {
+        provider: "deepgram",
+        text: "retained before restart",
+        isFinal: true,
+      });
+      const store = {
+        stt: {
+          sessionId: "persisted-session",
+          tabId: 42,
+          meetingCode: "abc-defg-hij",
+          status,
+          running: status === "running",
+          engines: ["deepgram"],
+          transcripts,
+          providers: { deepgram: { status: status === "running" ? "ready" : status } },
+          error: null,
+        },
+      };
+      const harness = createHarness({
+        store,
+        handleOffscreen: async (message) => ready(message),
+      });
+
+      const reconciled = await harness.dispatch({ type: "STT_GET_STATE" });
+      expect(reconciled.status).toBe(status === "stopping" ? "stopped" : "error");
+      expect(reconciled.running).toBe(false);
+      expect(reconciled.transcripts.deepgram.finalText).toBe("retained before restart");
+
+      await expect(
+        harness.dispatch({
+          type: "STT_START",
+          payload: startPayload({ sessionId: "replacement-session" }),
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      expect(harness.store.stt).toMatchObject({
+        sessionId: "replacement-session",
+        status: "running",
+      });
+    },
+  );
+
+  it("promotes a persisted starting session when its matching offscreen session is ready", async () => {
+    const transcripts = SttState.emptyTranscripts(["deepgram"]);
+    SttState.applyTranscript(transcripts, {
+      eventId: "persisted-session:deepgram:2",
+      meetingCode: "abc-defg-hij",
+      captureSessionId: "persisted-session",
+      provider: "deepgram",
+      providerStreamId: "persisted-session:deepgram",
+      providerEventKey: "utterance:2",
+      inputSource: { kind: "meet-tab-audio", tabId: 42 },
+      participant: { status: "unknown", id: null, name: null, providerSpeakerId: null },
+      sequence: 2,
+      receivedAtMs: 2002,
+      finality: "interim",
+      text: "early persisted event",
+    });
+    const store = {
+      stt: {
+        sessionId: "persisted-session",
+        tabId: 42,
+        meetingCode: "abc-defg-hij",
+        status: "starting",
+        running: false,
+        engines: ["deepgram"],
+        transcripts,
+        providers: {
+          deepgram: {
+            status: "starting",
+            streamId: "persisted-session:deepgram",
+            lastSequence: 2,
+            lastTranscriptAt: 2002,
+          },
+        },
+        error: null,
+      },
+    };
+    const harness = createHarness({
+      store,
+      offscreenExists: true,
+      offscreenSession: {
+        sessionId: "persisted-session",
+        status: "running",
+        providers: { deepgram: { status: "ready" } },
+      },
+    });
+
+    const reconciled = await harness.dispatch({ type: "STT_GET_STATE" });
+
+    expect(reconciled).toMatchObject({
+      sessionId: "persisted-session",
+      status: "running",
+      running: true,
+      providers: {
+        deepgram: {
+          status: "ready",
+          streamId: "persisted-session:deepgram",
+          lastSequence: 2,
+          lastTranscriptAt: 2002,
+        },
+      },
+    });
+    expect(reconciled.transcripts.deepgram.events[0].sequence).toBe(2);
+    expect(harness.closeCount).toBe(0);
+  });
+
+  it("preserves an early transcript sequence when START readiness arrives later", async () => {
+    const providerReady = deferred();
+    let startMessage;
+    const harness = createHarness({
+      handleOffscreen: (message) => {
+        if (message.type === "START") {
+          startMessage = message;
+          return providerReady.promise;
+        }
+        return ready(message);
+      },
+    });
+    const starting = harness.dispatch({ type: "STT_START", payload: startPayload() });
+    await vi.waitFor(() => expect(startMessage).toBeDefined());
+
+    await expect(
+      harness.dispatch({
+        type: "STT_TRANSCRIPT",
+        sessionId: "session-current",
+        payload: {
+          eventId: "session-current:deepgram:1",
+          meetingCode: "abc-defg-hij",
+          captureSessionId: "session-current",
+          provider: "deepgram",
+          providerStreamId: "session-current:deepgram",
+          providerEventKey: "utterance:1",
+          inputSource: { kind: "meet-tab-audio", tabId: 42 },
+          sequence: 1,
+          receivedAtMs: 3001,
+          text: "arrived during startup",
+          isFinal: false,
+        },
+      }),
+    ).resolves.toEqual({ ok: true, stale: false });
+
+    providerReady.resolve(ready(startMessage));
+    await expect(starting).resolves.toMatchObject({ ok: true });
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(state.providers.deepgram).toMatchObject({
+      status: "ready",
+      streamId: "session-current:deepgram",
+      lastSequence: 1,
+      lastTranscriptAt: 3001,
+    });
+    expect(state.transcripts.deepgram.events.map((event) => event.sequence)).toEqual([1]);
+  });
+
+  it("closes a mismatched offscreen session before admitting a replacement", async () => {
+    const store = {
+      stt: {
+        sessionId: "persisted-session",
+        tabId: 42,
+        meetingCode: "abc-defg-hij",
+        status: "running",
+        running: true,
+        engines: ["deepgram"],
+        transcripts: SttState.emptyTranscripts(["deepgram"]),
+        providers: { deepgram: { status: "ready" } },
+        error: null,
+      },
+    };
+    const harness = createHarness({
+      store,
+      offscreenExists: true,
+      handleOffscreen: async (message) => {
+        if (message.type === "STATUS") {
+          return {
+            ok: true,
+            session: {
+              sessionId: "different-session",
+              status: "running",
+              providers: { deepgram: { status: "ready" } },
+            },
+          };
+        }
+        return ready(message);
+      },
+    });
+
+    const reconciled = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(reconciled).toMatchObject({
+      sessionId: "persisted-session",
+      status: "error",
+      error: "capture_context_mismatch_after_worker_restart",
+    });
+    expect(harness.closeCount).toBe(1);
+
+    await expect(
+      harness.dispatch({
+        type: "STT_START",
+        payload: startPayload({ sessionId: "replacement-session" }),
+      }),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("ignores stale transcript events and restores current transcript after worker restart", async () => {
+    const store = {};
+    const first = createHarness({ store, handleOffscreen: async (message) => ready(message) });
+    await expect(
+      first.dispatch({ type: "STT_START", payload: startPayload() }),
+    ).resolves.toMatchObject({ ok: true });
+
+    await first.dispatch({
+      type: "STT_TRANSCRIPT",
+      sessionId: "older-session",
+      payload: { provider: "deepgram", text: "stale", isFinal: true },
+    });
+    await first.dispatch({
+      type: "STT_TRANSCRIPT",
+      sessionId: "session-current",
+      payload: {
+        provider: "deepgram",
+        text: "kept",
+        isFinal: true,
+        speakerSegments: [{ speaker: 0, text: "kept" }],
+      },
+    });
+
+    const restarted = createHarness({
+      store,
+      offscreenExists: true,
+      offscreenSession: {
+        sessionId: "session-current",
+        status: "running",
+        providers: { deepgram: { status: "ready" } },
+      },
+    });
+    const restored = await restarted.dispatch({ type: "STT_GET_STATE" });
+    expect(restored.status).toBe("running");
+    expect(restarted.closeCount).toBe(0);
+    expect(restored.transcripts.deepgram.finalText).toBe("kept");
+    expect(restored.transcripts.deepgram.segments[0].speakerSegments).toEqual([
+      { speaker: 0, text: "kept" },
+    ]);
+    expect(restored.transcripts.deepgram.events[0]).toMatchObject({
+      eventId: "session-current:deepgram:1",
+      meetingCode: "abc-defg-hij",
+      captureSessionId: "session-current",
+      provider: "deepgram",
+      providerStreamId: "session-current:deepgram",
+      inputSource: { kind: "meet-tab-audio", tabId: 42 },
+      participant: { status: "unknown", id: null, name: null, providerSpeakerId: null },
+      sequence: 1,
+      finality: "final",
+      rawEvidenceRef: null,
+    });
+    expect(JSON.stringify(restored.transcripts)).not.toContain("stale");
+  });
+
+  it("retains revised provider turns and rejects duplicate, stale, or miscorrelated events", async () => {
+    const harness = createHarness({ handleOffscreen: async (message) => ready(message) });
+    await harness.dispatch({
+      type: "STT_START",
+      payload: startPayload({
+        engines: ["assemblyai"],
+        keys: { assemblyai: "secret" },
+      }),
+    });
+    const base = {
+      meetingCode: "abc-defg-hij",
+      captureSessionId: "session-current",
+      provider: "assemblyai",
+      providerStreamId: "session-current:assemblyai",
+      providerSessionId: "aai-session-7",
+      providerEventKey: "turn:7",
+      providerTurnId: 7,
+      inputSource: { kind: "spoofed", tabId: 99 },
+      participant: { status: "identified", id: "person-1", name: "Alice", providerSpeakerId: "A" },
+      providerTime: { startMs: 1200, endMs: 1900 },
+      speaker: "A",
+      speakerSegments: [{ speaker: "A", text: "draft", startMs: 1200, endMs: 1900 }],
+      rawEvidenceRef: null,
+    };
+
+    await expect(
+      harness.dispatch({
+        type: "STT_TRANSCRIPT",
+        sessionId: "session-current",
+        payload: {
+          ...base,
+          eventId: "session-current:assemblyai:1",
+          sequence: 1,
+          receivedAtMs: 5001,
+          text: "draft",
+          isFinal: false,
+        },
+      }),
+    ).resolves.toEqual({ ok: true, stale: false });
+    const finalMessage = {
+      type: "STT_TRANSCRIPT",
+      sessionId: "session-current",
+      payload: {
+        ...base,
+        eventId: "session-current:assemblyai:2",
+        sequence: 2,
+        receivedAtMs: 5002,
+        text: "final",
+        isFinal: true,
+      },
+    };
+    await expect(harness.dispatch(finalMessage)).resolves.toEqual({ ok: true, stale: false });
+    await expect(harness.dispatch(finalMessage)).resolves.toEqual({ ok: false, stale: true });
+    await expect(
+      harness.dispatch({
+        ...finalMessage,
+        payload: {
+          ...finalMessage.payload,
+          eventId: "wrong-stream:3",
+          providerStreamId: "wrong-stream",
+          sequence: 3,
+          text: "wrong stream",
+        },
+      }),
+    ).resolves.toEqual({ ok: false, stale: true });
+    await expect(
+      harness.dispatch({
+        ...finalMessage,
+        payload: {
+          ...finalMessage.payload,
+          eventId: "session-current:assemblyai:3",
+          sequence: 3,
+          receivedAtMs: 5003,
+          text: "final corrected",
+        },
+      }),
+    ).resolves.toEqual({ ok: true, stale: false });
+
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(state.transcripts.assemblyai.events.map((event) => event.sequence)).toEqual([1, 2, 3]);
+    expect(state.transcripts.assemblyai.finalText).toBe("final corrected");
+    expect(state.transcripts.assemblyai.segments).toHaveLength(1);
+    expect(state.transcripts.assemblyai.segments[0]).toMatchObject({
+      eventId: "session-current:assemblyai:3",
+      meetingCode: "abc-defg-hij",
+      captureSessionId: "session-current",
+      providerSessionId: "aai-session-7",
+      providerTurnId: 7,
+      inputSource: { kind: "meet-tab-audio", tabId: 42 },
+      participant: { status: "unknown", id: null, name: null, providerSpeakerId: "A" },
+      providerTime: { startMs: 1200, endMs: 1900 },
+    });
+    expect(state.providers.assemblyai).toMatchObject({
+      streamId: "session-current:assemblyai",
+      lastSequence: 3,
+      lastTranscriptAt: 5003,
+      lastTurnId: 7,
+      lastSpeakerLabels: ["A"],
+    });
+  });
+
+  it.each([
+    ["content leave", "content"],
+    ["tab navigation", "navigation"],
+    ["tab closure", "closure"],
+  ])("stops only the owned session on %s", async (_label, event) => {
+    const harness = createHarness({ handleOffscreen: async (message) => ready(message) });
+    await harness.dispatch({ type: "STT_START", payload: startPayload() });
+
+    if (event === "content") {
+      await harness.dispatch(
+        { type: "STT_MEETING_LEFT", meetingCode: "abc-defg-hij", reason: "presence_lost" },
+        { tab: { id: 42 } },
+      );
+    } else if (event === "navigation") {
+      harness.updatedListeners[0](42, { url: "https://example.com/after-meeting" });
+    } else {
+      harness.removedListeners[0](42);
+    }
+
+    await vi.waitFor(() => expect(harness.store.stt.status).toBe("stopped"));
+    expect(
+      harness.offscreenMessages.some(
+        (message) => message.type === "STOP" && message.sessionId === "session-current",
+      ),
+    ).toBe(true);
+  });
+
+  it("does not let stale ownership or provider failure stop a newer session", async () => {
+    const harness = createHarness({ handleOffscreen: async (message) => ready(message) });
+    await harness.dispatch({ type: "STT_START", payload: startPayload() });
+
+    const staleLeave = await harness.dispatch(
+      { type: "STT_MEETING_LEFT", meetingCode: "old-code-aaa" },
+      { tab: { id: 41 } },
+    );
+    const staleFailure = await harness.dispatch({
+      type: "STT_SESSION_FAILED",
+      sessionId: "older-session",
+      provider: "deepgram",
+      error: "old socket closed",
+    });
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+
+    expect(staleLeave.stale).toBe(true);
+    expect(staleFailure.stale).toBe(true);
+    expect(state.status).toBe("running");
+    expect(state.sessionId).toBe("session-current");
+  });
+
+  it("records an owned provider failure and retains its completed transcript", async () => {
+    const harness = createHarness({ handleOffscreen: async (message) => ready(message) });
+    await harness.dispatch({ type: "STT_START", payload: startPayload() });
+    await harness.dispatch({
+      type: "STT_TRANSCRIPT",
+      sessionId: "session-current",
+      payload: { provider: "deepgram", text: "last complete phrase", isFinal: true },
+    });
+
+    const failure = await harness.dispatch({
+      type: "STT_SESSION_FAILED",
+      sessionId: "session-current",
+      provider: "deepgram",
+      error: "socket closed",
+    });
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+
+    expect(failure).toMatchObject({ ok: true, stale: false });
+    expect(state).toMatchObject({
+      sessionId: "session-current",
+      status: "error",
+      running: false,
+      error: "socket closed",
+      providers: { deepgram: { status: "error", error: "socket closed" } },
+    });
+    expect(state.transcripts.deepgram.finalText).toBe("last complete phrase");
+    expect(harness.closeCount).toBe(1);
+  });
+
+  it.each([
+    ["detected", 0.25],
+    ["silent", 0],
+  ])("completes a correlated provider-free audio check as %s", async (state, rms) => {
+    const harness = createHarness({
+      handleOffscreen: async (message) => {
+        if (message.type === "AUDIO_CHECK_CAPTURE") {
+          return {
+            ok: true,
+            requestId: message.requestId,
+            result: {
+              state,
+              durationMs: 1800,
+              frameCount: 37,
+              rms,
+              rawAudio: "must-not-escape",
+              transcript: "must-not-escape",
+            },
+          };
+        }
+        return ready(message);
+      },
+    });
+
+    const result = await harness.dispatch({
+      type: "AUDIO_CHECK_START",
+      payload: audioCheckPayload(),
+    });
+    const check = await harness.dispatch({ type: "AUDIO_CHECK_GET_STATE" });
+
+    expect(result).toEqual({
+      ok: true,
+      requestId: "audio-check-current",
+      result: { state, durationMs: 1800, frameCount: 37, rms },
+    });
+    expect(check).toMatchObject({
+      requestId: "audio-check-current",
+      tabId: 42,
+      status: "complete",
+      result: { state, durationMs: 1800, frameCount: 37, rms },
+      error: null,
+    });
+    expect(JSON.stringify(result)).not.toContain("must-not-escape");
+    const capture = harness.offscreenMessages.find(
+      (message) => message.type === "AUDIO_CHECK_CAPTURE",
+    );
+    expect(capture).toEqual({
+      target: "offscreen",
+      type: "AUDIO_CHECK_CAPTURE",
+      requestId: "audio-check-current",
+      tabId: 42,
+      streamId: "audio-check-stream",
+    });
+    expect(JSON.stringify(capture)).not.toMatch(/key|provider|transcript|rawAudio/i);
+    expect(harness.closeCount).toBe(1);
+    expect(harness.tabMessages.at(-1)).toEqual({
+      tabId: 42,
+      message: {
+        type: "AUDIO_CHECK_STATUS",
+        payload: {
+          requestId: "audio-check-current",
+          status: "complete",
+          result: { state, durationMs: 1800, frameCount: 37, rms },
+          error: null,
+        },
+      },
+    });
+  });
+
+  it("leaves retained STT bytes and metadata untouched across audio-check outcomes", async () => {
+    const retainedStt = {
+      sessionId: "retained-session",
+      tabId: 42,
+      meetingCode: "abc-defg-hij",
+      status: "stopped",
+      running: false,
+      engines: ["deepgram"],
+      transcripts: {
+        deepgram: {
+          finalText: "retained transcript",
+          partial: "",
+          segments: [
+            {
+              eventId: "retained-session:deepgram:7",
+              sequence: 7,
+              text: "retained transcript",
+              providerTime: { startMs: 1200, endMs: 1800 },
+            },
+          ],
+          events: [{ eventId: "retained-session:deepgram:7", sequence: 7 }],
+        },
+      },
+      providers: {
+        deepgram: {
+          status: "stopped",
+          streamId: "retained-session:deepgram",
+          lastSequence: 7,
+          lastTranscriptAt: 1710000000700,
+        },
+      },
+      error: null,
+      startedAt: 1710000000000,
+      stoppedAt: 1710000001000,
+      updatedAt: 1710000001001,
+      prototypeMetadata: { preserved: true, revision: 3 },
+    };
+    const assertRetainedSttUnchanged = (harness, originalBytes) => {
+      expect(harness.chrome.storage.session.set).not.toHaveBeenCalled();
+      expect(JSON.stringify(harness.store.stt)).toBe(originalBytes);
+    };
+
+    const completedStore = { stt: clone(retainedStt) };
+    const completedBytes = JSON.stringify(completedStore.stt);
+    const completed = createHarness({
+      store: completedStore,
+      handleOffscreen: async (message) => ready(message),
+    });
+    await expect(
+      completed.dispatch({ type: "AUDIO_CHECK_START", payload: audioCheckPayload() }),
+    ).resolves.toMatchObject({ ok: true });
+    assertRetainedSttUnchanged(completed, completedBytes);
+
+    const failedStore = { stt: clone(retainedStt) };
+    const failedBytes = JSON.stringify(failedStore.stt);
+    const failed = createHarness({
+      store: failedStore,
+      handleOffscreen: async (message) => {
+        if (message.type === "AUDIO_CHECK_CAPTURE") {
+          return { ok: false, requestId: message.requestId, error: "capture_unavailable" };
+        }
+        return ready(message);
+      },
+    });
+    await expect(
+      failed.dispatch({ type: "AUDIO_CHECK_START", payload: audioCheckPayload() }),
+    ).resolves.toEqual({
+      ok: false,
+      requestId: "audio-check-current",
+      error: "capture_unavailable",
+    });
+    assertRetainedSttUnchanged(failed, failedBytes);
+
+    const captureReady = deferred();
+    const cancelledStore = { stt: clone(retainedStt) };
+    const cancelledBytes = JSON.stringify(cancelledStore.stt);
+    const cancelled = createHarness({
+      store: cancelledStore,
+      handleOffscreen: (message) => {
+        if (message.type === "AUDIO_CHECK_CAPTURE") return captureReady.promise;
+        return ready(message);
+      },
+    });
+    const checking = cancelled.dispatch({
+      type: "AUDIO_CHECK_START",
+      payload: audioCheckPayload(),
+    });
+    await vi.waitFor(() =>
+      expect(
+        cancelled.offscreenMessages.some((message) => message.type === "AUDIO_CHECK_CAPTURE"),
+      ).toBe(true),
+    );
+    await expect(
+      cancelled.dispatch({
+        type: "AUDIO_CHECK_START",
+        payload: audioCheckPayload({ requestId: "audio-check-rejected" }),
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      requestId: "audio-check-rejected",
+      error: "audio_check_busy",
+    });
+    await expect(
+      cancelled.dispatch({
+        type: "AUDIO_CHECK_STOP",
+        payload: { requestId: "audio-check-current", reason: "test_cancel" },
+      }),
+    ).resolves.toMatchObject({ ok: true, check: { status: "cancelled" } });
+    captureReady.resolve({
+      ok: false,
+      requestId: "audio-check-current",
+      error: "audio_check_cancelled",
+    });
+    await expect(checking).resolves.toMatchObject({
+      ok: false,
+      error: "audio_check_cancelled",
+    });
+    assertRetainedSttUnchanged(cancelled, cancelledBytes);
+  });
+
+  it("refuses audio checks during STT and STT while an audio check owns capture", async () => {
+    const sttHarness = createHarness({ handleOffscreen: async (message) => ready(message) });
+    await sttHarness.dispatch({ type: "STT_START", payload: startPayload() });
+    await expect(
+      sttHarness.dispatch({ type: "AUDIO_CHECK_START", payload: audioCheckPayload() }),
+    ).resolves.toEqual({
+      ok: false,
+      requestId: "audio-check-current",
+      error: "stt_busy",
+    });
+    expect(
+      sttHarness.offscreenMessages.some((message) => message.type === "AUDIO_CHECK_CAPTURE"),
+    ).toBe(false);
+
+    const captureReady = deferred();
+    const checkHarness = createHarness({
+      handleOffscreen: (message) => {
+        if (message.type === "AUDIO_CHECK_CAPTURE") return captureReady.promise;
+        return ready(message);
+      },
+    });
+    const checking = checkHarness.dispatch({
+      type: "AUDIO_CHECK_START",
+      payload: audioCheckPayload(),
+    });
+    await vi.waitFor(() =>
+      expect(
+        checkHarness.offscreenMessages.some((message) => message.type === "AUDIO_CHECK_CAPTURE"),
+      ).toBe(true),
+    );
+    await expect(
+      checkHarness.dispatch({ type: "STT_START", payload: startPayload() }),
+    ).resolves.toEqual({ ok: false, error: "audio_check_busy" });
+    const stopping = checkHarness.dispatch({
+      type: "AUDIO_CHECK_STOP",
+      payload: { requestId: "audio-check-current", reason: "test_complete" },
+    });
+    captureReady.resolve(ready({ type: "AUDIO_CHECK_CAPTURE", requestId: "audio-check-current" }));
+    await stopping;
+    await expect(checking).resolves.toMatchObject({
+      ok: false,
+      error: "audio_check_cancelled",
+    });
+  });
+
+  it("cancels a pending audio check, closes its document, and ignores the late result", async () => {
+    const captureReady = deferred();
+    const harness = createHarness({
+      handleOffscreen: (message) => {
+        if (message.type === "AUDIO_CHECK_CAPTURE") return captureReady.promise;
+        return ready(message);
+      },
+    });
+    const checking = harness.dispatch({
+      type: "AUDIO_CHECK_START",
+      payload: audioCheckPayload(),
+    });
+    await vi.waitFor(() =>
+      expect(
+        harness.offscreenMessages.some((message) => message.type === "AUDIO_CHECK_CAPTURE"),
+      ).toBe(true),
+    );
+
+    const stopped = await harness.dispatch({
+      type: "AUDIO_CHECK_STOP",
+      payload: { requestId: "audio-check-current", reason: "popup_closed" },
+    });
+    expect(stopped).toMatchObject({ ok: true, check: { status: "cancelled" } });
+    expect(harness.closeCount).toBe(1);
+    captureReady.resolve({
+      ok: true,
+      requestId: "audio-check-current",
+      result: { state: "detected", durationMs: 1800, frameCount: 37, rms: 0.25 },
+    });
+    await expect(checking).resolves.toMatchObject({
+      ok: false,
+      error: "audio_check_cancelled",
+    });
+    const state = await harness.dispatch({ type: "AUDIO_CHECK_GET_STATE" });
+    expect(state).toMatchObject({ status: "cancelled", result: null });
+  });
+
+  it("bounds an unresponsive audio check and still runs cleanup", async () => {
+    vi.useFakeTimers();
+    const captureReady = deferred();
+    const harness = createHarness({
+      handleOffscreen: (message) => {
+        if (message.type === "AUDIO_CHECK_CAPTURE") return captureReady.promise;
+        return ready(message);
+      },
+    });
+    const checking = harness.dispatch({
+      type: "AUDIO_CHECK_START",
+      payload: audioCheckPayload(),
+    });
+    await vi.advanceTimersByTimeAsync(6000);
+
+    await expect(checking).resolves.toEqual({
+      ok: false,
+      requestId: "audio-check-current",
+      error: "audio_check_timeout",
+    });
+    expect(harness.closeCount).toBe(1);
+    await expect(harness.dispatch({ type: "AUDIO_CHECK_GET_STATE" })).resolves.toMatchObject({
+      status: "error",
+      error: "audio_check_timeout",
+    });
+  });
+
+  it("stops only the owned audio check when its tab closes or navigates", async () => {
+    for (const event of ["closed", "navigated"]) {
+      const captureReady = deferred();
+      const harness = createHarness({
+        handleOffscreen: (message) => {
+          if (message.type === "AUDIO_CHECK_CAPTURE") return captureReady.promise;
+          return ready(message);
+        },
+      });
+      const checking = harness.dispatch({
+        type: "AUDIO_CHECK_START",
+        payload: audioCheckPayload(),
+      });
+      await vi.waitFor(() =>
+        expect(
+          harness.offscreenMessages.some((message) => message.type === "AUDIO_CHECK_CAPTURE"),
+        ).toBe(true),
+      );
+      if (event === "closed") harness.removedListeners[0](42);
+      else harness.updatedListeners[0](42, { url: "https://example.com/after-check" });
+      await vi.waitFor(() => expect(harness.closeCount).toBe(1));
+      captureReady.resolve({
+        ok: false,
+        requestId: "audio-check-current",
+        error: "audio_check_cancelled",
+      });
+      await checking;
+      await expect(harness.dispatch({ type: "AUDIO_CHECK_GET_STATE" })).resolves.toMatchObject({
+        status: "cancelled",
+      });
+    }
+  });
+});

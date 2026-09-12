@@ -3,11 +3,12 @@
   "name": "UsefulNote",
   "version": "0.1.0",
   "description": "An AI meeting participant for Google Meet. Detect the meeting, transcribe (Meet captions or streaming STT), and post to chat.",
-  "permissions": ["scripting", "tabCapture", "offscreen", "storage"],
+  "permissions": ["scripting", "tabCapture", "offscreen", "storage", "tabs"],
   "host_permissions": [
     "https://meet.google.com/*",
     "https://api.deepgram.com/*",
-    "https://streaming.assemblyai.com/*"
+    "https://streaming.assemblyai.com/*",
+    "https://api.openai.com/*"
   ],
   "background": {
     "service_worker": "src/background.js"
@@ -26,6 +27,15 @@
       "32": "icons/icon-32.png",
       "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+U",
+        "windows": "Ctrl+Shift+U"
+      },
+      "description": "Open UsefulNote controls"
     }
   },
   "content_scripts": [

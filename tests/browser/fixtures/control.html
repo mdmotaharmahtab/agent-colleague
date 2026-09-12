@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>UsefulNote dedicated browser</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+        background: #111827;
+        color: #f9fafb;
+      }
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        place-items: center;
+      }
+      main {
+        width: min(760px, 80vw);
+        padding: 48px;
+        border: 1px solid #374151;
+        border-radius: 24px;
+        background: #1f2937;
+        box-shadow: 0 24px 80px rgb(0 0 0 / 35%);
+      }
+      h1 {
+        margin-top: 0;
+        color: #a7f3d0;
+      }
+      code {
+        color: #fde68a;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>UsefulNote dedicated browser is ready</h1>
+      <p>
+        This visible Chromium window uses the isolated <code>usefulnote-extension</code> profile.
+      </p>
+      <p id="time"></p>
+      <script>
+        document.querySelector("#time").textContent = `Opened ${new Date().toISOString()}`;
+      </script>
+    </main>
+  </body>
+</html>
