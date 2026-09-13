@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "action-meeting-v1",
+  "title": "Migration readiness sprint discussion",
+  "evidenceClass": "scripted_conversation_fixture",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false
+  },
+  "sourceAudio": {
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-action-fixture-v3/sprint-meeting.wav",
+    "sha256": "7ff9e7ae5d804a4f7c0a91b9611de7ed754636135b45d697177ebbbe51d6a3cb",
+    "sampleRate": 48000,
+    "durationMs": 78600,
+    "turnsPath": ".local/evidence/UN-007-action-fixture-v3/turns.json",
+    "turnsSha256": "b75e1323bc3dda41123381b3b17be164d4f6643d2669f34002b693ce7cbdd9e1",
+    "planPath": "tools/meeting-eval/fixtures/action-meeting-audio-plan-v1.json",
+    "planSha256": "dd42f79137f70b1d0e8390409760998ae9ce5cac4abd8fea73f00611cf6efc0b"
+  },
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 78600,
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead" },
+    { "id": "jon", "name": "Jon", "role": "Engineering lead" },
+    { "id": "priya", "name": "Priya", "role": "Business analyst" },
+    { "id": "eli", "name": "Eli", "role": "Designer" }
+  ],
+  "turns": [
+    {
+      "id": "turn-01",
+      "speakerId": "maya",
+      "startMs": 0,
+      "endMs": 5600,
+      "text": "Let's close migration readiness. Only record actions we finally decide."
+    },
+    {
+      "id": "turn-02",
+      "speakerId": "jon",
+      "startMs": 5920,
+      "endMs": 13370,
+      "text": "Engineering fixed the retries. Two checklist rows still use old service accounts, but tomorrow's demo is not blocked."
+    },
+    {
+      "id": "turn-03",
+      "speakerId": "priya",
+      "startMs": 12920,
+      "endMs": 18370,
+      "text": "Sorry to interrupt. Finance cleared the sandbox invoice, so budget is no longer blocked."
+    },
+    {
+      "id": "turn-04",
+      "speakerId": "maya",
+      "startMs": 18720,
+      "endMs": 26320,
+      "text": "Could someone follow up with finance on the renewal note? We have not chosen an owner or due date."
+    },
+    {
+      "id": "turn-05",
+      "speakerId": "eli",
+      "startMs": 26640,
+      "endMs": 32890,
+      "text": "Do not create a bug for uneven demo spacing. It is not a prototype action."
+    },
+    {
+      "id": "turn-06",
+      "speakerId": "maya",
+      "startMs": 33270,
+      "endMs": 44120,
+      "text": "Decided action. Priya, update the migration checklist's two service-account rows by Thursday, September seventeenth."
+    },
+    {
+      "id": "turn-07",
+      "speakerId": "priya",
+      "startMs": 44380,
+      "endMs": 46130,
+      "text": "I can take it."
+    },
+    {
+      "id": "turn-08",
+      "speakerId": "maya",
+      "startMs": 46430,
+      "endMs": 55080,
+      "text": "Correction. Jon owns the migration checklist, not Priya. It is due Friday, September eighteenth."
+    },
+    {
+      "id": "turn-09",
+      "speakerId": "jon",
+      "startMs": 55340,
+      "endMs": 61740,
+      "text": "I own that same checklist action for Friday, September eighteenth. Do not create another item."
+    },
+    {
+      "id": "turn-10",
+      "speakerId": "maya",
+      "startMs": 62060,
+      "endMs": 68510,
+      "text": "Leave the finance follow-up unassigned until we know its owner and due date."
+    },
+    {
+      "id": "turn-11",
+      "speakerId": "eli",
+      "startMs": 68810,
+      "endMs": 71760,
+      "text": "No design task is needed."
+    },
+    {
+      "id": "turn-12",
+      "speakerId": "maya",
+      "startMs": 72100,
+      "endMs": 78100,
+      "text": "We have one checklist action, one finance question, and no design or bug action."
+    }
+  ],
+  "scenarioFeatures": {
+    "ordinaryDiscussionTurnIds": ["turn-01", "turn-02", "turn-11"],
+    "explicitActionTurnId": "turn-06",
+    "lateCorrectionTurnId": "turn-08",
+    "negatedActionTurnIds": ["turn-05", "turn-10"],
+    "repeatedMentionTurnId": "turn-09",
+    "ambiguity": {
+      "turnId": "turn-04",
+      "requiredQuestionFields": ["owner", "due_date"]
+    },
+    "overlap": {
+      "turnIds": ["turn-02", "turn-03"],
+      "startMs": 12920,
+      "endMs": 13370,
+      "interruptedTurnId": "turn-02",
+      "interruptingTurnId": "turn-03"
+    }
+  },
+  "expected": {
+    "decisionAnchor": {
+      "turnId": "turn-08",
+      "phrase": "eighteenth",
+      "startMs": 46430,
+      "endMs": 55080,
+      "definition": "The phrase is the final spoken word of the rendered correction turn, so its end is exactly the turn and source-audio end at 55080 ms."
+    },
+    "tool": {
+      "name": "upsert_action_item",
+      "callCount": 1,
+      "arguments": {
+        "request_id": "action-meeting-v1-checklist",
+        "title": "Update the migration checklist",
+        "owner": "Jon",
+        "due_date": "2026-09-18"
+      }
+    },
+    "finalState": {
+      "items": [
+        {
+          "request_id": "action-meeting-v1-checklist",
+          "title": "Update the migration checklist",
+          "owner": "Jon",
+          "due_date": "2026-09-18"
+        }
+      ]
+    },
+    "communication": {
+      "requiredKinds": ["acknowledgement", "clarification", "completion"],
+      "clarificationFields": ["owner", "due_date"],
+      "channel": "meet_chat",
+      "acknowledgementMustReflectCorrectedAction": true,
+      "completionMustFollowCommit": true,
+      "style": "Natural colleague language; do not expose robotic working, done, needs-input, or failed state labels. Exact prose is not scored."
+    }
+  }
+}

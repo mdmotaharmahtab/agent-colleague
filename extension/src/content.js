@@ -26,8 +26,12 @@
   const STATUS_ID = "usefulnote-stt-status";
   const TRANSCRIPTS_ID = "usefulnote-stt-transcripts";
   const EVIDENCE_ID = "usefulnote-stt-evidence";
+  const DEV_RELOAD_CONTROL_ID = "usefulnote-dev-reload";
+  const DEV_RELOAD_INPUT_ID = "usefulnote-dev-reload-target";
+  const DEV_RELOAD_BUTTON_ID = "usefulnote-dev-reload-apply";
+  const DEV_RELOAD_STATUS_ID = "usefulnote-dev-reload-visible-status";
   const SOURCE_MARKER =
-    "sha256:" + "ed8f17ff31a681ae71794a375338fa19f1c7ee8264bfdc4b4765b216d37ecf79";
+    "sha256:" + "35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
   const DEV_RELOAD_MARKER = "usefulnote-dev-reload-v1";
   const DEV_RELOAD_DIRECTION_IN = "controller-to-content";
   const DEV_RELOAD_DIRECTION_OUT = "content-to-controller";
@@ -50,6 +54,7 @@
   ]);
   const BRIDGE_MARKER = "usefulnote-meet-audio-bridge-v1";
   const BRIDGE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+  const ACTION_EVENT_ID_RE = /^[A-Za-z0-9._:-]{1,240}$/;
   const BRIDGE_MAX_PCM_BASE64_CHARS = 32768;
   const BRIDGE_STATES_FOR_CONTENT = new Set([
     "hooking",
@@ -69,7 +74,21 @@
     ["openai", "OpenAI"],
     ["compare", "Deepgram + AssemblyAI"],
     ["compare-openai", "OpenAI + AssemblyAI"],
+    ["openai-live-delegated", "GPT-Live + GPT-5.5 actions"],
+    ["openai-realtime-direct", "GPT-Realtime 2.1 actions"],
+    ["openai-live-transcribe-cascade", "GPT-Live-Transcribe + GPT-5.5 actions"],
+    ["openai-whisper-cascade", "GPT-Realtime-Whisper + GPT-5.5 actions"],
+    ["assemblyai-cascade", "AssemblyAI + GPT-5.5 actions"],
+    ["gemini-live-direct", "Gemini Live actions"],
   ];
+  const ACTION_ROUTE_VALUES = new Set([
+    "openai-live-delegated",
+    "openai-realtime-direct",
+    "openai-live-transcribe-cascade",
+    "openai-whisper-cascade",
+    "assemblyai-cascade",
+    "gemini-live-direct",
+  ]);
   const ENGINE_SETTING_VALUES = new Set(ENGINE_SETTINGS.map(([value]) => value));
 
   const merger = Transcript.createTranscriptMerger({ maxLines: 500 });
@@ -89,6 +108,7 @@
   let bridgePage = null;
   let bridgeRelay = Promise.resolve();
   let renderedSession = null;
+  let chatPostQueue = Promise.resolve();
 
   function currentMeetingCode() {
     return Meet.getMeetingCode(location.href);
@@ -123,6 +143,10 @@
 
   function normalizeEngineSetting(value) {
     return ENGINE_SETTING_VALUES.has(value) ? value : "deepgram";
+  }
+
+  function isActionSetting(value) {
+    return ACTION_ROUTE_VALUES.has(value);
   }
 
   function setControlState(status) {
@@ -198,6 +222,10 @@
       : 0;
     const bridgeError = bridgePage?.error || "none";
     const sessionPresent = Boolean(session?.sessionId || bridgePage?.sessionId);
+    const actionEvents = Array.isArray(session?.action?.events) ? session.action.events.length : 0;
+    const deliveredCommunications = Array.isArray(session?.action?.communications)
+      ? session.action.communications.filter((entry) => entry?.status === "delivered").length
+      : 0;
     const muteState =
       bridgePage?.mode === "speaker"
         ? bridgePage.muteVerified
@@ -206,9 +234,13 @@
         : "not-applicable";
     const values = {
       "data-usefulnote-input-kind": inputKind,
+      "data-usefulnote-mode": session?.mode === "action" ? "action" : "transcription",
       "data-usefulnote-bridge-state": bridgeState.slice(0, 32),
       "data-usefulnote-stt-state": String(session?.status || sttStatus).slice(0, 32),
       "data-usefulnote-engine": selectedEngine,
+      "data-usefulnote-action-route": session?.action?.routeId || "none",
+      "data-usefulnote-action-events": String(Math.min(actionEvents, 1000)),
+      "data-usefulnote-chat-delivered": String(Math.min(deliveredCommunications, 1000)),
       "data-usefulnote-provider-status": providerStatuses.slice(0, 160) || "none",
       "data-usefulnote-session-present": sessionPresent ? "true" : "false",
       "data-usefulnote-final-events": String(Math.min(finalEvents, 1500)),
@@ -218,9 +250,12 @@
       "data-usefulnote-mute-state": muteState,
     };
     for (const [name, value] of Object.entries(values)) panel.setAttribute(name, value);
-    evidence.textContent = `Input ${inputKind}; bridge ${bridgeState}; session ${
-      sessionPresent ? "present" : "absent"
-    }; events ${finalEvents} final/${interimEvents} interim; mute ${muteState}.`;
+    evidence.textContent =
+      session?.mode === "action"
+        ? `Input ${inputKind}; bridge ${bridgeState}; action events ${actionEvents}; chat messages delivered ${deliveredCommunications}; mute ${muteState}.`
+        : `Input ${inputKind}; bridge ${bridgeState}; session ${
+            sessionPresent ? "present" : "absent"
+          }; events ${finalEvents} final/${interimEvents} interim; mute ${muteState}.`;
   }
 
   function renderTranscripts(session) {
@@ -281,22 +316,54 @@
     output.textContent = lines.length ? lines.join("\n") : "No transcript yet.";
   }
 
+  function renderActionSession(session) {
+    const output = document.getElementById(TRANSCRIPTS_ID);
+    if (!output) return;
+    const communications = Array.isArray(session?.action?.communications)
+      ? session.action.communications.slice(-12)
+      : [];
+    const visible = communications
+      .filter((entry) => entry?.status === "delivered" && typeof entry.text === "string")
+      .map((entry) => entry.text);
+    output.textContent = visible.length
+      ? visible.join("\n")
+      : "Listening for a request from the meeting.";
+  }
+
   function renderSession(session) {
     if (!session || typeof session !== "object") return;
     renderedSession = session;
     const status = typeof session.status === "string" ? session.status : "stopped";
     setControlState(status);
-    renderTranscripts(session);
+    if (session.mode === "action") renderActionSession(session);
+    else renderTranscripts(session);
     if (status === "running") {
-      setSttStatus("Transcribing this meeting.");
+      setSttStatus(
+        session.mode === "action"
+          ? "UsefulNote is listening for requests."
+          : "Transcribing this meeting.",
+      );
     } else if (status === "starting") {
-      setSttStatus("Starting transcription…");
+      setSttStatus(
+        session.mode === "action" ? "Connecting to the action runner…" : "Starting transcription…",
+      );
     } else if (status === "stopping") {
-      setSttStatus("Stopping transcription…");
+      setSttStatus(
+        session.mode === "action" ? "Finishing the current request…" : "Stopping transcription…",
+      );
     } else if (status === "error") {
-      setSttStatus("Transcription stopped with an error.", true);
+      setSttStatus(
+        session.mode === "action"
+          ? "UsefulNote could not finish this request."
+          : "Transcription stopped with an error.",
+        true,
+      );
     } else if (session.sessionId) {
-      setSttStatus("Stopped. Latest transcript retained.");
+      setSttStatus(
+        session.mode === "action"
+          ? "Stopped. Latest action result retained."
+          : "Stopped. Latest transcript retained.",
+      );
     } else {
       setSttStatus("Ready.");
     }
@@ -312,6 +379,118 @@
     } catch {
       return Promise.resolve(null);
     }
+  }
+
+  function newDevReloadRequestId() {
+    return `visible-reload-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+
+  function setVisibleDevReloadStatus(text, isError = false) {
+    const status = document.getElementById(DEV_RELOAD_STATUS_ID);
+    if (!status) return;
+    status.textContent = text;
+    status.style.color = isError ? "#f28b82" : "#bdc1c6";
+  }
+
+  function validDevReloadActivation(response, targetSourceMarker) {
+    return Boolean(
+      response?.ok === true &&
+      response.backgroundSourceMarker === SOURCE_MARKER &&
+      response.targetSourceMarker === targetSourceMarker &&
+      DEV_RELOAD_REQUEST_ID_RE.test(response.activationId || "") &&
+      /^[a-f0-9]{48}$/.test(response.activationToken || "") &&
+      Number.isSafeInteger(response.expiresAt) &&
+      response.expiresAt > Date.now(),
+    );
+  }
+
+  async function applyVisibleDevReload() {
+    const control = document.getElementById(DEV_RELOAD_CONTROL_ID);
+    const input = document.getElementById(DEV_RELOAD_INPUT_ID);
+    const button = document.getElementById(DEV_RELOAD_BUTTON_ID);
+    if (!active || !control || control.hidden || !input || !button || button.disabled) return;
+
+    const targetSourceMarker = input.value;
+    if (!SOURCE_MARKER_RE.test(targetSourceMarker)) {
+      setVisibleDevReloadStatus("Enter an exact sha256 source marker.", true);
+      return;
+    }
+    if (targetSourceMarker === SOURCE_MARKER) {
+      setVisibleDevReloadStatus("That source is already active.", true);
+      return;
+    }
+
+    const requestId = newDevReloadRequestId();
+    const meetingCode = currentCode;
+    button.disabled = true;
+    input.disabled = true;
+    setVisibleDevReloadStatus("Starting development update…");
+    const activation = await sendRuntimeMessage({
+      type: "DEV_RELOAD_ACTIVATE",
+      requestId,
+      contentSourceMarker: SOURCE_MARKER,
+      currentSourceMarker: SOURCE_MARKER,
+      targetSourceMarker,
+    });
+    if (!validDevReloadActivation(activation, targetSourceMarker)) {
+      button.disabled = false;
+      input.disabled = false;
+      setVisibleDevReloadStatus("Development update could not start.", true);
+      return;
+    }
+    if (
+      !active ||
+      currentCode !== meetingCode ||
+      !currentMeetingCode() ||
+      !Meet.isInMeeting(document) ||
+      document.getElementById(DEV_RELOAD_CONTROL_ID) !== control
+    ) {
+      return;
+    }
+
+    setVisibleDevReloadStatus("Confirming development update…");
+    const confirmation = await sendRuntimeMessage({
+      type: "DEV_RELOAD_CONFIRM",
+      requestId,
+      contentSourceMarker: SOURCE_MARKER,
+      currentSourceMarker: SOURCE_MARKER,
+      targetSourceMarker,
+      activationId: activation.activationId,
+      activationToken: activation.activationToken,
+    });
+    if (
+      confirmation?.ok === true &&
+      confirmation.backgroundSourceMarker === SOURCE_MARKER &&
+      confirmation.targetSourceMarker === targetSourceMarker &&
+      confirmation.activationId === activation.activationId
+    ) {
+      setVisibleDevReloadStatus("Update accepted. Reloading…");
+      return;
+    }
+    button.disabled = false;
+    input.disabled = false;
+    setVisibleDevReloadStatus("Development update was not confirmed.", true);
+  }
+
+  async function revealVisibleDevReload(control, input, button) {
+    const meetingCode = currentCode;
+    const response = await sendRuntimeMessage({
+      type: "DEV_RELOAD_STATUS",
+      requestId: newDevReloadRequestId(),
+      contentSourceMarker: SOURCE_MARKER,
+    });
+    if (
+      response?.ok !== true ||
+      response.backgroundSourceMarker !== SOURCE_MARKER ||
+      !active ||
+      currentCode !== meetingCode ||
+      document.getElementById(DEV_RELOAD_CONTROL_ID) !== control
+    ) {
+      return;
+    }
+    control.hidden = false;
+    input.disabled = false;
+    button.disabled = false;
   }
 
   function postDevReloadResponse(requestId, type, response) {
@@ -601,24 +780,32 @@
     return `page-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
   }
 
-  async function startConfiguredStt() {
+  async function startConfiguredStt(request = {}) {
     if (
       !active ||
-      !engineSettingLoaded ||
+      (!engineSettingLoaded && !ACTION_ROUTE_VALUES.has(request.engineSetting)) ||
       ["starting", "running", "stopping"].includes(sttStatus)
     ) {
-      return;
+      return { ok: false, error: "session_busy" };
     }
     const engine = document.getElementById(ENGINE_ID);
-    if (!engine) return;
+    if (!engine) return { ok: false, error: "controls_unavailable" };
+    const engineSetting = normalizeEngineSetting(request.engineSetting || engine.value);
+    if (request.engineSetting) engine.value = engineSetting;
+    const actionMode = isActionSetting(engineSetting);
     const generation = ++uiGeneration;
-    const sessionId = newSessionId();
+    const sessionId =
+      typeof request.sessionId === "string" && request.sessionId
+        ? request.sessionId.slice(0, 200)
+        : newSessionId();
     pendingSessionId = sessionId;
     setControlState("starting");
-    setSttStatus("Starting transcription…");
+    setSttStatus(actionMode ? "Connecting to the action runner…" : "Starting transcription…");
     renderedSession = {
       sessionId,
       status: "starting",
+      mode: actionMode ? "action" : "transcription",
+      action: actionMode ? { routeId: engineSetting, events: [], communications: [] } : null,
       inputKind: bridgePage?.mode === "listener" ? "meet-page-pcm16" : "meet-tab-audio",
       engines: [],
       transcripts: {},
@@ -627,12 +814,15 @@
     updateAutomationEvidence(renderedSession);
     const response = await sendRuntimeMessage({
       type: "STT_START_CONFIGURED",
-      payload: { sessionId, engineSetting: normalizeEngineSetting(engine.value) },
+      payload: { sessionId, engineSetting },
     });
-    if (!active || generation !== uiGeneration || pendingSessionId !== sessionId) return;
+    if (!active || generation !== uiGeneration || pendingSessionId !== sessionId) {
+      return { ok: false, error: "start_cancelled" };
+    }
     pendingSessionId = null;
     if (response?.ok && response.session) {
       renderSession(response.session);
+      return response;
     } else {
       setControlState("error");
       const message =
@@ -642,8 +832,13 @@
             ? "Tab capture was not granted. Open UsefulNote with Ctrl+Shift+U and try again."
             : response?.error === "start_cancelled"
               ? "Start cancelled."
-              : "Could not start transcription.";
+              : response?.error === "action_relay_ready_timeout"
+                ? "The local action runner did not become ready."
+                : actionMode
+                  ? "Could not start UsefulNote actions."
+                  : "Could not start transcription.";
       setSttStatus(message, response?.error !== "start_cancelled");
+      return response || { ok: false, error: "no_response" };
     }
   }
 
@@ -652,10 +847,14 @@
     const generation = ++uiGeneration;
     pendingSessionId = null;
     setControlState("stopping");
-    setSttStatus("Stopping transcription…");
+    setSttStatus(
+      renderedSession?.mode === "action"
+        ? "Finishing the current request…"
+        : "Stopping transcription…",
+    );
     const response = await sendRuntimeMessage({ type: "STT_STOP_OWNED" });
     if (!active || generation !== uiGeneration) return;
-    if (response?.ok && response.session) {
+    if (response?.session && (response.ok || response.session.status === "error")) {
       renderSession(response.session);
     } else {
       setControlState("error");
@@ -758,11 +957,47 @@
       font: "400 11px/1.35 Roboto, Arial, sans-serif",
     });
 
+    const devReload = document.createElement("div");
+    devReload.id = DEV_RELOAD_CONTROL_ID;
+    devReload.hidden = true;
+    devReload.style.marginTop = "8px";
+    const devReloadInput = document.createElement("input");
+    devReloadInput.id = DEV_RELOAD_INPUT_ID;
+    devReloadInput.type = "text";
+    devReloadInput.disabled = true;
+    devReloadInput.maxLength = 71;
+    devReloadInput.autocomplete = "off";
+    devReloadInput.spellcheck = false;
+    devReloadInput.setAttribute("aria-label", "Target extension source marker");
+    devReloadInput.placeholder = "sha256:…";
+    devReloadInput.style.width = "100%";
+    const devReloadButton = document.createElement("button");
+    devReloadButton.id = DEV_RELOAD_BUTTON_ID;
+    devReloadButton.type = "button";
+    devReloadButton.disabled = true;
+    devReloadButton.textContent = "Apply development update";
+    devReloadButton.style.marginTop = "4px";
+    devReloadButton.addEventListener("click", () => void applyVisibleDevReload());
+    const devReloadStatus = document.createElement("div");
+    devReloadStatus.id = DEV_RELOAD_STATUS_ID;
+    devReloadStatus.setAttribute("role", "status");
+    devReloadStatus.setAttribute("aria-live", "polite");
+    Object.assign(devReloadStatus.style, {
+      marginTop: "4px",
+      color: "#bdc1c6",
+      font: "400 10px/1.3 Roboto, Arial, sans-serif",
+    });
+    devReload.appendChild(devReloadInput);
+    devReload.appendChild(devReloadButton);
+    devReload.appendChild(devReloadStatus);
+
     panel.appendChild(controls);
     panel.appendChild(status);
     panel.appendChild(evidence);
     panel.appendChild(transcripts);
+    panel.appendChild(devReload);
     document.body.appendChild(panel);
+    void revealVisibleDevReload(devReload, devReloadInput, devReloadButton);
     setControlState(sttStatus);
     loadEngineSetting();
     updateAutomationEvidence();
@@ -977,7 +1212,46 @@
       // postChatMessage is async (it may wait for the chat panel to open), so
       // keep the message channel open by returning true. Prefix marks the
       // message as coming from the assistant (identity model "A").
-      Meet.postChatMessage(document, Meet.withAgentPrefix(message.text)).then(sendResponse);
+      const eventId = ACTION_EVENT_ID_RE.test(message.eventId || "") ? message.eventId : null;
+      const meetingCode = currentCode;
+      const operation = chatPostQueue
+        .catch(() => {})
+        .then(async () => {
+          if (
+            !active ||
+            currentCode !== meetingCode ||
+            !currentMeetingCode() ||
+            !Meet.isInMeeting(document)
+          ) {
+            return { ok: false, eventId, reason: "meeting_not_active" };
+          }
+          const result = await Meet.postChatMessage(document, Meet.withAgentPrefix(message.text));
+          return {
+            ...result,
+            eventId,
+            ...(result?.ok ? { postedAtMs: Date.now() } : {}),
+          };
+        });
+      chatPostQueue = operation.catch(() => {});
+      operation
+        .then(sendResponse)
+        .catch(() => sendResponse({ ok: false, eventId, reason: "chat_post_failed" }));
+      return true;
+    }
+    if (message.type === "ACTION_START_CONFIGURED") {
+      const payload = message.payload;
+      if (
+        !active ||
+        !payload ||
+        !ACTION_ROUTE_VALUES.has(payload.engineSetting) ||
+        typeof payload.sessionId !== "string" ||
+        !payload.sessionId ||
+        payload.sessionId.length > 200
+      ) {
+        sendResponse({ ok: false, error: "invalid_action_start" });
+        return false;
+      }
+      void startConfiguredStt(payload).then(sendResponse);
       return true;
     }
     if (message.type === "AUDIO_CHECK_STATUS") {

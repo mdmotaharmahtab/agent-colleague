@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "id": "action-meeting-audio-v1",
+  "title": "Fictional migration-readiness action meeting",
+  "synthetic": true,
+  "syntheticLabel": "SYNTHETIC TEXT-TO-SPEECH AUDIO. No human was recorded. Four anonymous fictional colleagues are rendered by the OpenAI speech API for an automated real-Google-Meet product evaluation.",
+  "acceptanceClass": "diagnostic_input_preparation_only",
+  "acceptanceNote": "Generating or directly replaying this fixture is input preparation only. The fixture contributes milestone evidence only after it traverses an authenticated Google Meet and the production UsefulNote extension through visible Start and Stop controls.",
+  "provider": {
+    "endpoint": "https://api.openai.com/v1/audio/speech",
+    "method": "POST",
+    "model": "gpt-4o-mini-tts-2025-12-15",
+    "responseFormat": "wav"
+  },
+  "audio": {
+    "outputSampleRate": 48000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "leadInMs": 0,
+    "tailMs": 500,
+    "peakTarget": 0.89
+  },
+  "targetDurationMs": {
+    "min": 70000,
+    "max": 85000
+  },
+  "providerBound": {
+    "driverLeadSilenceMs": 30000,
+    "driverTailSilenceMs": 2000,
+    "absoluteMs": 120000
+  },
+  "overlapPolicy": {
+    "maxOverlapMs": 600,
+    "maxOverlapCount": 2,
+    "maxOverlapRatio": 0.05
+  },
+  "requiredPhenomena": [
+    "ordinary_discussion",
+    "ambiguity",
+    "negated_action",
+    "explicit_action",
+    "late_correction",
+    "repeat",
+    "interruption",
+    "overlap",
+    "date",
+    "number"
+  ],
+  "speakers": [
+    {
+      "id": "maya",
+      "label": "Maya",
+      "role": "product lead",
+      "voice": "ash",
+      "instructions": "Fictional product lead in a normal office sprint meeting. Clear neutral American English, calm and collaborative, moderate pace. Corrections should sound natural and decisive. No music, noise, or sound effects."
+    },
+    {
+      "id": "jon",
+      "label": "Jon",
+      "role": "engineering lead",
+      "voice": "echo",
+      "instructions": "Fictional engineering lead in a normal office sprint meeting. Matter-of-fact neutral American English, moderate pace, concise and natural. No music, noise, or sound effects."
+    },
+    {
+      "id": "priya",
+      "label": "Priya",
+      "role": "business analyst",
+      "voice": "coral",
+      "instructions": "Fictional business analyst in a normal office sprint meeting. Friendly neutral American English, slightly brisk pace. The interruption should be polite and natural. No music, noise, or sound effects."
+    },
+    {
+      "id": "eli",
+      "label": "Eli",
+      "role": "designer",
+      "voice": "sage",
+      "instructions": "Fictional designer in a normal office sprint meeting. Relaxed neutral American English, moderate pace, clear negation when saying not to create a task. No music, noise, or sound effects."
+    }
+  ],
+  "turns": [
+    {
+      "id": "turn-01",
+      "speaker": "maya",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ordinary_discussion", "number"],
+      "text": "Let's close migration readiness. Only record actions we finally decide."
+    },
+    {
+      "id": "turn-02",
+      "speaker": "jon",
+      "gapBeforeMs": 320,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ordinary_discussion", "number"],
+      "text": "Engineering fixed the retries. Two checklist rows still use old service accounts, but tomorrow's demo is not blocked."
+    },
+    {
+      "id": "turn-03",
+      "speaker": "priya",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 450,
+      "phenomena": ["interruption", "overlap", "ordinary_discussion"],
+      "text": "Sorry to interrupt. Finance cleared the sandbox invoice, so budget is no longer blocked."
+    },
+    {
+      "id": "turn-04",
+      "speaker": "maya",
+      "gapBeforeMs": 350,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ambiguity"],
+      "text": "Could someone follow up with finance on the renewal note? We have not chosen an owner or due date."
+    },
+    {
+      "id": "turn-05",
+      "speaker": "eli",
+      "gapBeforeMs": 320,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["negated_action", "ordinary_discussion"],
+      "text": "Do not create a bug for uneven demo spacing. It is not a prototype action."
+    },
+    {
+      "id": "turn-06",
+      "speaker": "maya",
+      "gapBeforeMs": 380,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["explicit_action", "date", "number"],
+      "text": "Decided action. Priya, update the migration checklist's two service-account rows by Thursday, September seventeenth."
+    },
+    {
+      "id": "turn-07",
+      "speaker": "priya",
+      "gapBeforeMs": 260,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ordinary_discussion", "number"],
+      "text": "I can take it."
+    },
+    {
+      "id": "turn-08",
+      "speaker": "maya",
+      "gapBeforeMs": 300,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["late_correction", "date"],
+      "text": "Correction. Jon owns the migration checklist, not Priya. It is due Friday, September eighteenth."
+    },
+    {
+      "id": "turn-09",
+      "speaker": "jon",
+      "gapBeforeMs": 260,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["repeat", "date"],
+      "text": "I own that same checklist action for Friday, September eighteenth. Do not create another item."
+    },
+    {
+      "id": "turn-10",
+      "speaker": "maya",
+      "gapBeforeMs": 320,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ambiguity", "negated_action"],
+      "text": "Leave the finance follow-up unassigned until we know its owner and due date."
+    },
+    {
+      "id": "turn-11",
+      "speaker": "eli",
+      "gapBeforeMs": 300,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["negated_action", "ordinary_discussion"],
+      "text": "No design task is needed."
+    },
+    {
+      "id": "turn-12",
+      "speaker": "maya",
+      "gapBeforeMs": 340,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["repeat", "ambiguity", "negated_action", "ordinary_discussion", "number"],
+      "text": "We have one checklist action, one finance question, and no design or bug action."
+    }
+  ],
+  "terms": [
+    "migration readiness",
+    "service account",
+    "sandbox invoice",
+    "renewal note",
+    "migration checklist",
+    "Thursday, September seventeenth",
+    "Friday, September eighteenth"
+  ]
+}

@@ -84,6 +84,7 @@ function loadPopup({
   state = stoppedState(),
   audioState = idleAudioCheck(),
   handleRuntime,
+  handleTabMessage,
   getMediaStreamId,
   settings = { engine: "deepgram" },
 } = {}) {
@@ -111,14 +112,17 @@ function loadPopup({
     tabs: {
       query: vi.fn(async () => [{ id: 42, url: "https://meet.google.com/abc-defg-hij" }]),
       sendMessage: vi.fn((_tabId, message, callback) => {
+        const handled = handleTabMessage ? handleTabMessage(message) : undefined;
         callback(
-          message.type === "GET_STATUS"
-            ? {
-                active,
-                meetingCode: active ? "abc-defg-hij" : null,
-                transcript: [],
-              }
-            : { ok: true },
+          handled !== undefined
+            ? handled
+            : message.type === "GET_STATUS"
+              ? {
+                  active,
+                  meetingCode: active ? "abc-defg-hij" : null,
+                  transcript: [],
+                }
+              : { ok: true },
         );
       }),
     },
@@ -398,6 +402,67 @@ describe("popup lifecycle rendering", () => {
     expect(openaiInput.parentElement.textContent).toContain("Local prototype only");
     expect(openaiInput.parentElement.textContent).toContain("ephemeral-token broker");
     expect(manifest.host_permissions).toContain("https://api.openai.com/*");
+  });
+
+  it("starts an action route through the Meet content control without tab capture or keys", async () => {
+    const actionState = {
+      sessionId: "new-session",
+      tabId: 42,
+      meetingCode: "abc-defg-hij",
+      status: "running",
+      running: true,
+      mode: "action",
+      engines: [],
+      transcripts: {},
+      providers: {},
+      action: {
+        routeId: "openai-live-delegated",
+        events: [],
+        communications: [],
+      },
+      error: null,
+    };
+    const { chrome, dom, runtimeMessages } = loadPopup({
+      settings: { engine: "openai-live-delegated" },
+      handleTabMessage(message) {
+        if (message.type === "ACTION_START_CONFIGURED") {
+          return { ok: true, session: actionState };
+        }
+        return undefined;
+      },
+    });
+    const options = [...dom.window.document.getElementById("engine").options].map(
+      (option) => option.value,
+    );
+    expect(options).toEqual(
+      expect.arrayContaining([
+        "openai-live-delegated",
+        "openai-realtime-direct",
+        "openai-live-transcribe-cascade",
+        "openai-whisper-cascade",
+        "assemblyai-cascade",
+        "gemini-live-direct",
+      ]),
+    );
+    const toggle = dom.window.document.getElementById("stt-toggle");
+    await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+    toggle.click();
+    await vi.waitFor(() =>
+      expect(
+        chrome.tabs.sendMessage.mock.calls.some(
+          ([, message]) => message.type === "ACTION_START_CONFIGURED",
+        ),
+      ).toBe(true),
+    );
+    const start = chrome.tabs.sendMessage.mock.calls.find(
+      ([, message]) => message.type === "ACTION_START_CONFIGURED",
+    )[1];
+    expect(start).toEqual({
+      type: "ACTION_START_CONFIGURED",
+      payload: { sessionId: "new-session", engineSetting: "openai-live-delegated" },
+    });
+    expect(chrome.tabCapture.getMediaStreamId).not.toHaveBeenCalled();
+    expect(runtimeMessages.some((message) => message.type === "STT_START")).toBe(false);
   });
 
   it("starts an OpenAI-only session with the stored key and selected tab stream", async () => {

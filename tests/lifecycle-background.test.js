@@ -12,7 +12,7 @@ const backgroundSource = readFileSync(
 const Meet = globalThis.UsefulNoteMeet;
 const SttState = globalThis.UsefulNoteSttState;
 const CURRENT_SOURCE_MARKER =
-  "sha256:ed8f17ff31a681ae71794a375338fa19f1c7ee8264bfdc4b4765b216d37ecf79";
+  "sha256:35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
 const TARGET_SOURCE_MARKER = `sha256:${"1".repeat(64)}`;
 
 function clone(value) {
@@ -587,6 +587,343 @@ describe("background STT lifecycle", () => {
     await expect(harness.dispatch({ type: "BRIDGE_GET_STATE" }, sender)).resolves.toMatchObject({
       runs: [],
     });
+  });
+
+  it("runs a direct action route, serializes natural Meet chat, deduplicates it, and retains completion", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) => {
+        if (message.type === "START") {
+          return {
+            ok: true,
+            sessionId: message.sessionId,
+            providers: {},
+            action: {
+              status: "ready",
+              routeId: message.action.routeId,
+              runId: message.action.runId,
+              inputSampleRate: 24000,
+            },
+          };
+        }
+        return ready(message);
+      },
+      handleTabMessage: async (_tabId, message) => {
+        if (message.type === "POST_CHAT") {
+          return {
+            ok: true,
+            method: "button",
+            eventId: message.eventId,
+            postedAtMs: Date.now(),
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "listener-run", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    const started = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "action-session", engineSetting: "openai-live-delegated" },
+      },
+      owner,
+    );
+    expect(started).toMatchObject({
+      ok: true,
+      session: {
+        mode: "action",
+        action: { routeId: "openai-live-delegated", status: "running" },
+      },
+    });
+    const actionStart = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(actionStart).toMatchObject({
+      engines: [],
+      keys: {},
+      action: {
+        routeId: "openai-live-delegated",
+        relayUrl: "ws://127.0.0.1:43127/v1/action",
+        fixtureId: "action-meeting-v1",
+        decisionAnchor: { endMs: 55080 },
+      },
+    });
+    expect(JSON.stringify(actionStart.action)).not.toMatch(/api.?key|authorization|secret/i);
+    expect(actionStart.action).not.toHaveProperty("sourceAudioStartedAtMs");
+    const runId = actionStart.action.runId;
+    await harness.dispatch(
+      {
+        type: "ACTION_RELAY_EVENT",
+        sessionId: "action-session",
+        payload: {
+          version: 1,
+          runId,
+          sessionId: "action-session",
+          eventId: "action-ready-1",
+          atMs: Date.now(),
+          type: "ready",
+          routeId: "openai-live-delegated",
+          inputSampleRate: 24000,
+          model: "gpt-live-1",
+          backendModel: "gpt-5.5",
+        },
+      },
+      {},
+    );
+    await harness.dispatch(
+      {
+        type: "ACTION_RELAY_EVENT",
+        sessionId: "action-session",
+        payload: {
+          version: 1,
+          runId,
+          sessionId: "action-session",
+          eventId: "communication-clarify-1",
+          atMs: Date.now(),
+          type: "event",
+          event: {
+            type: "communication",
+            kind: "clarification",
+            text: "Who should own the finance follow-up, and when is it due?",
+            intent: "clarify_action",
+            requestedFields: ["owner", "due_date"],
+            requiresDeliveryReceipt: true,
+          },
+        },
+      },
+      {},
+    );
+    const toolEvent = {
+      version: 1,
+      runId,
+      sessionId: "action-session",
+      eventId: "tool-execution-1",
+      atMs: Date.now(),
+      type: "event",
+      event: {
+        type: "tool_execution",
+        name: "upsert_action_item",
+        relatedCallId: "call-1",
+        committedAtMs: Date.now(),
+        mutationApplied: true,
+        resultCode: "action_committed",
+      },
+    };
+    await harness.dispatch(
+      {
+        type: "ACTION_RELAY_EVENT",
+        sessionId: "action-session",
+        payload: {
+          ...toolEvent,
+          eventId: "tool-received-1",
+          event: {
+            type: "provider",
+            data: { type: "tool.call.completed", correlation: { callId: "call-1" } },
+          },
+        },
+      },
+      {},
+    );
+    const acknowledgement = {
+      version: 1,
+      runId,
+      sessionId: "action-session",
+      eventId: "communication-ack-1",
+      atMs: Date.now(),
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "acknowledgement",
+        text: "Yes, I will update the migration checklist for Friday.",
+        intent: {
+          request_id: "action-meeting-v1-checklist",
+          title: "Update the migration checklist",
+          owner: "Jon",
+          due_date: "2026-09-18",
+        },
+        relatedCallId: "call-1",
+        requiresDeliveryReceipt: true,
+      },
+    };
+    await harness.dispatch(
+      { type: "ACTION_RELAY_EVENT", sessionId: "action-session", payload: acknowledgement },
+      {},
+    );
+    await harness.dispatch(
+      { type: "ACTION_RELAY_EVENT", sessionId: "action-session", payload: acknowledgement },
+      {},
+    );
+    expect(harness.tabMessages.filter((entry) => entry.message.type === "POST_CHAT")).toHaveLength(
+      2,
+    );
+    expect(
+      harness.tabMessages.find((entry) => entry.message.eventId === "communication-ack-1"),
+    ).toMatchObject({
+      tabId: 42,
+      message: {
+        eventId: "communication-ack-1",
+        text: "Yes, I will update the migration checklist for Friday.",
+      },
+    });
+    expect(
+      harness.offscreenMessages.filter(
+        (message) =>
+          message.type === "ACTION_COMMUNICATION_DELIVERED" &&
+          message.eventId === "communication-ack-1",
+      ).length,
+    ).toBeGreaterThanOrEqual(1);
+
+    await harness.dispatch(
+      { type: "ACTION_RELAY_EVENT", sessionId: "action-session", payload: toolEvent },
+      {},
+    );
+
+    const completionCommunication = {
+      version: 1,
+      runId,
+      sessionId: "action-session",
+      eventId: "communication-complete-1",
+      atMs: Date.now(),
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "completion",
+        text: "I added the migration checklist action for Jon, due Friday, September eighteenth.",
+        relatedCallId: "call-1",
+        verifiedResult: {
+          request_id: "action-meeting-v1-checklist",
+          title: "Update the migration checklist",
+          owner: "Jon",
+          due_date: "2026-09-18",
+        },
+        requiresDeliveryReceipt: true,
+      },
+    };
+    await harness.dispatch(
+      {
+        type: "ACTION_RELAY_EVENT",
+        sessionId: "action-session",
+        payload: completionCommunication,
+      },
+      {},
+    );
+    await harness.dispatch(
+      {
+        type: "ACTION_RELAY_EVENT",
+        sessionId: "action-session",
+        payload: {
+          version: 1,
+          runId,
+          sessionId: "action-session",
+          eventId: "action-complete-1",
+          atMs: Date.now(),
+          type: "complete",
+          snapshot: { counters: { mutationsCommitted: 1 } },
+        },
+      },
+      {},
+    );
+    await harness.dispatch({ type: "STT_STOP_OWNED" }, owner);
+    const retained = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(retained.action).toMatchObject({
+      routeId: "openai-live-delegated",
+      model: "gpt-live-1",
+      backendModel: "gpt-5.5",
+      status: "complete",
+      counters: { delivered: 3 },
+      snapshot: { counters: { mutationsCommitted: 1 } },
+    });
+    expect(retained.action.communications.map((entry) => entry.status)).toEqual([
+      "delivered",
+      "delivered",
+      "delivered",
+    ]);
+    expect(retained.action.communications[0]).toMatchObject({
+      requestedFields: ["owner", "due_date"],
+      visible: true,
+    });
+    expect(retained.action.communications[1]).toMatchObject({
+      visible: true,
+      intent: {
+        request_id: "action-meeting-v1-checklist",
+        title: "Update the migration checklist",
+        owner: "Jon",
+        due_date: "2026-09-18",
+      },
+      deliveredAtMs: expect.any(Number),
+    });
+    expect(retained.action.communications[2].verifiedResult).toEqual({
+      request_id: "action-meeting-v1-checklist",
+      title: "Update the migration checklist",
+      owner: "Jon",
+      due_date: "2026-09-18",
+    });
+  });
+
+  it("configures cascade action routes with only their required transient STT key and model", async () => {
+    const harness = createHarness({
+      localStore: { openaiKey: "openai-cascade-key" },
+      handleOffscreen: async (message) => {
+        if (message.type === "START") {
+          return {
+            ok: true,
+            sessionId: message.sessionId,
+            providers: {
+              openai: {
+                status: "ready",
+                model: "gpt-realtime-whisper",
+                pcmSampleRate: 24000,
+              },
+            },
+            action: {
+              status: "ready",
+              routeId: message.action.routeId,
+              runId: message.action.runId,
+              inputSampleRate: 24000,
+            },
+          };
+        }
+        return ready(message);
+      },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "listener-run", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: { sessionId: "cascade-session", engineSetting: "openai-whisper-cascade" },
+        },
+        owner,
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      session: {
+        mode: "action",
+        action: {
+          perception: { model: "gpt-realtime-whisper", pcmSampleRate: 24000 },
+        },
+      },
+    });
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start.engines).toEqual(["openai"]);
+    expect(start.keys).toEqual({ openai: "openai-cascade-key" });
+    expect(start.action).toMatchObject({
+      routeId: "openai-whisper-cascade",
+      perceptionEngine: "openai",
+      perceptionModel: "gpt-realtime-whisper",
+    });
+    expect(start.action).not.toHaveProperty("openaiKey");
   });
 
   it("rejects cross-tab and late listener PCM and cleans the bridge on owned stop", async () => {

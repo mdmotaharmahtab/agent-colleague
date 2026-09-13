@@ -21,7 +21,7 @@
 
     <section class="panel">
       <div class="row">
-        <div class="label">Streaming transcription</div>
+        <div class="label">Live meeting assistant</div>
         <button id="stt-toggle" class="button button--sm" disabled>Start</button>
       </div>
       <p id="stt-status" class="result"></p>
@@ -54,6 +54,14 @@
         <option value="openai">OpenAI GPT-Live-Transcribe</option>
         <option value="compare">Compare (Deepgram + AssemblyAI)</option>
         <option value="compare-openai">Compare (OpenAI + AssemblyAI)</option>
+        <option value="openai-live-delegated">GPT-Live + GPT-5.5 actions</option>
+        <option value="openai-realtime-direct">GPT-Realtime 2.1 actions</option>
+        <option value="openai-live-transcribe-cascade">
+          GPT-Live-Transcribe + GPT-5.5 actions
+        </option>
+        <option value="openai-whisper-cascade">GPT-Realtime-Whisper + GPT-5.5 actions</option>
+        <option value="assemblyai-cascade">AssemblyAI + GPT-5.5 actions</option>
+        <option value="gemini-live-direct">Gemini Live actions</option>
       </select>
       <label class="label label--sub" for="deepgram-key">Deepgram API key</label>
       <input id="deepgram-key" class="input" type="password" placeholder="dg_..." />

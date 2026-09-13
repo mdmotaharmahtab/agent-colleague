@@ -6,12 +6,21 @@
   "use strict";
 
   const Audio = self.UsefulNoteAudio;
+  const ActionRelay = self.UsefulNoteActionRelay;
   const providers = {
     deepgram: self.UsefulNoteDeepgram,
     assemblyai: self.UsefulNoteAssemblyAI,
     openai: self.UsefulNoteOpenAI,
   };
   const FINALIZE_TIMEOUT_MS = 1500;
+  const ACTION_FINALIZE_TIMEOUT_MS = 15000;
+  const ACTION_POST_DRAIN_TIMEOUT_MS = 2500;
+  const ACTION_CASCADE_ROUTES = new Set([
+    "openai-live-transcribe-cascade",
+    "openai-whisper-cascade",
+    "assemblyai-cascade",
+  ]);
+  const ACTION_TRANSCRIPT_MAX_CHARS = 12000;
   const AUDIO_CHECK_DURATION_MS = 1800;
   const AUDIO_CHECK_SAMPLE_INTERVAL_MS = 50;
   const TURN_COMMIT_RMS_THRESHOLD = Audio.AUDIO_HEALTH_RMS_THRESHOLD;
@@ -37,6 +46,17 @@
       }
     } catch {
       // The background worker may be restarting; later provider events retry naturally.
+    }
+  }
+
+  function postAsync(message) {
+    try {
+      return Promise.resolve(chrome.runtime.sendMessage(message)).catch(() => ({
+        ok: false,
+        error: "background_unavailable",
+      }));
+    } catch {
+      return Promise.resolve({ ok: false, error: "background_unavailable" });
     }
   }
 
@@ -121,6 +141,81 @@
     post({ type: "STT_TRANSCRIPT", sessionId: session.sessionId, payload: correlated });
   }
 
+  function forwardAction(session, envelope) {
+    if (
+      !owns(session) ||
+      session.mode !== "action" ||
+      !["starting", "running", "stopping"].includes(session.status)
+    ) {
+      return;
+    }
+    if (envelope?.type === "event") {
+      const event = envelope.event;
+      const providerType = event?.type === "provider" ? event.data?.type : null;
+      let counter = null;
+      let sampleEvery = 0;
+      if (event?.type === "audio_receipt") {
+        counter = "audioReceipts";
+        sampleEvery = 50;
+      } else if (providerType === "input.transcript" && event.data?.isFinal !== true) {
+        counter = "interimInputTranscripts";
+        sampleEvery = 25;
+      } else if (providerType === "model.text.delta") {
+        counter = "modelTextDeltas";
+        sampleEvery = 0;
+      } else if (providerType === "model.output_transcript" && event.data?.isFinal !== true) {
+        counter = "interimOutputTranscripts";
+        sampleEvery = 25;
+      } else if (providerType === "output.audio.dropped") {
+        counter = "droppedOutputAudio";
+        sampleEvery = 50;
+      }
+      if (counter) {
+        session.actionHighFrequency[counter] += 1;
+        const observedCount = session.actionHighFrequency[counter];
+        if (sampleEvery === 0 || (observedCount !== 1 && observedCount % sampleEvery !== 0)) {
+          return;
+        }
+        envelope = {
+          ...envelope,
+          event: {
+            ...event,
+            extensionAggregate: { kind: counter, observedCount },
+          },
+        };
+      }
+    }
+    const pending = postAsync({
+      type: "ACTION_RELAY_EVENT",
+      sessionId: session.sessionId,
+      payload: envelope,
+    });
+    session.pendingActionPosts.add(pending);
+    pending.finally(() => session.pendingActionPosts.delete(pending));
+  }
+
+  function forwardProviderTranscript(session, payload) {
+    forward(session, payload);
+    if (
+      session.mode !== "action" ||
+      !ACTION_CASCADE_ROUTES.has(session.action?.routeId) ||
+      payload?.isFinal !== true ||
+      typeof payload.text !== "string" ||
+      !payload.text.trim()
+    ) {
+      return;
+    }
+    const identity =
+      typeof payload.providerEventKey === "string" && payload.providerEventKey
+        ? payload.providerEventKey
+        : `${payload.provider || "provider"}:${payload.providerTurnId || session.sequences[payload.provider] || session.actionTranscriptOrder + 1}`;
+    const prior = session.actionTranscriptParts.get(identity);
+    session.actionTranscriptParts.set(identity, {
+      order: prior?.order || ++session.actionTranscriptOrder,
+      text: payload.text.replace(/\s+/g, " ").trim().slice(0, ACTION_TRANSCRIPT_MAX_CHARS),
+    });
+  }
+
   function stopMediaStream(stream) {
     if (!stream) return;
     for (const track of stream.getTracks()) {
@@ -134,9 +229,24 @@
 
   function feedPcmFrame(session, input, sourceSampleRate) {
     if (!owns(session) || session.status !== "running") return;
+    const inputRms = Audio.rms(input);
+    if (session.mode === "action") {
+      if (session.actionSourceStartedAtMs === null) {
+        if (inputRms <= TURN_COMMIT_RMS_THRESHOLD) return;
+        try {
+          const sourceStartedAtMs = Date.now();
+          session.actionClient.sourceStarted(sourceStartedAtMs);
+          session.actionSourceStartedAtMs = sourceStartedAtMs;
+        } catch (error) {
+          failSession(session, error, session.action?.routeId);
+          return;
+        }
+      }
+      session.actionSourceSamples += input.length;
+      session.actionSourceSampleRate = sourceSampleRate;
+    }
     const pcmBySampleRate = new Map();
-    const frameHasSpeech =
-      session.commitStates.size > 0 && Audio.rms(input) > TURN_COMMIT_RMS_THRESHOLD;
+    const frameHasSpeech = session.commitStates.size > 0 && inputRms > TURN_COMMIT_RMS_THRESHOLD;
     for (const client of session.pcmClients) {
       const commitState = session.commitStates.get(client);
       let sendFrame = true;
@@ -167,8 +277,17 @@
         pcm = Audio.toPcm16(input, sourceSampleRate, targetSampleRate);
         pcmBySampleRate.set(targetSampleRate, pcm);
       }
-      client.sendAudio(pcm);
-      if (commitAfterFrame) client.commitAudio();
+      try {
+        client.sendAudio(pcm);
+        if (commitAfterFrame) client.commitAudio();
+      } catch (error) {
+        failSession(
+          session,
+          error,
+          client === session.actionClient ? session.action?.routeId : client.name,
+        );
+        return;
+      }
     }
   }
 
@@ -337,12 +456,69 @@
     }
     session.teardownPromise = (async () => {
       session.status = "stopping";
-      session.controller.abort();
+      const gracefulAction = finalize && session.mode === "action";
+      if (!gracefulAction) session.controller.abort();
       const clients = session.clients.splice(0);
-      if (finalize) {
+      let finalized = true;
+      if (gracefulAction) {
+        const actionClient = session.actionClient;
+        const perceptionClients = clients.filter((client) => client !== actionClient);
+        const perceptionResults = await Promise.allSettled(
+          perceptionClients.map((client) =>
+            Promise.resolve(client.close({ timeoutMs: FINALIZE_TIMEOUT_MS })),
+          ),
+        );
+        finalized = perceptionResults.every(
+          (result) => result.status === "fulfilled" && result.value?.timedOut !== true,
+        );
+        if (
+          finalized &&
+          ACTION_CASCADE_ROUTES.has(session.action?.routeId) &&
+          !session.actionTranscriptSubmitted
+        ) {
+          const transcript = [...session.actionTranscriptParts.values()]
+            .sort((left, right) => left.order - right.order)
+            .map((entry) => entry.text)
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(-ACTION_TRANSCRIPT_MAX_CHARS);
+          const endMs =
+            session.actionSourceSampleRate > 0
+              ? Math.round((session.actionSourceSamples * 1000) / session.actionSourceSampleRate)
+              : 0;
+          if (!transcript || endMs < session.action.decisionAnchor.endMs) {
+            finalized = false;
+            session.failure ||= "action_transcript_incomplete";
+          } else {
+            try {
+              actionClient.finishInput();
+              actionClient.sendFinalTranscript({ text: transcript, startMs: 0, endMs });
+              session.actionTranscriptSubmitted = true;
+            } catch {
+              finalized = false;
+              session.failure ||= "action_transcript_submit_failed";
+            }
+          }
+        }
+        if (finalized && actionClient) {
+          const actionResult = await Promise.resolve(
+            actionClient.close({ timeoutMs: ACTION_FINALIZE_TIMEOUT_MS }),
+          ).catch(() => ({ timedOut: true }));
+          finalized = actionResult?.timedOut !== true;
+        } else if (actionClient) {
+          actionClient.abort();
+        }
+        if (!actionClient) finalized = false;
+        if (!finalized) session.failure ||= "action_drain_failed";
+      } else if (finalize) {
         await Promise.allSettled(
           clients.map((client) =>
-            Promise.resolve(client.close({ timeoutMs: FINALIZE_TIMEOUT_MS })).catch(() => {}),
+            Promise.resolve(
+              client.close({
+                timeoutMs: FINALIZE_TIMEOUT_MS,
+              }),
+            ),
           ),
         );
       } else {
@@ -355,10 +531,22 @@
           }
         }
       }
+      if (gracefulAction) session.controller.abort();
+      if (session.pendingActionPosts.size) {
+        let timer;
+        await Promise.race([
+          Promise.allSettled([...session.pendingActionPosts]),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, ACTION_POST_DRAIN_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(timer));
+      }
+      session.actionClient = null;
       await disconnectGraph(session);
       if (owns(session)) {
         activeSession = null;
       }
+      return finalized;
     })();
     return session.teardownPromise;
   }
@@ -404,6 +592,8 @@
       expectedBridgeSequence: 1,
       bridgeSampleRate: null,
       bridgeSamples: 0,
+      mode: message.action ? "action" : "transcription",
+      action: message.action || null,
       status: "starting",
       controller: new AbortController(),
       clients: [],
@@ -419,6 +609,21 @@
       sequences: Object.fromEntries((message.engines || []).map((engine) => [engine, 0])),
       pcmClients: [],
       commitStates: new Map(),
+      pendingActionPosts: new Set(),
+      actionClient: null,
+      actionTranscriptParts: new Map(),
+      actionTranscriptOrder: 0,
+      actionTranscriptSubmitted: false,
+      actionSourceSamples: 0,
+      actionSourceSampleRate: null,
+      actionSourceStartedAtMs: null,
+      actionHighFrequency: {
+        audioReceipts: 0,
+        interimInputTranscripts: 0,
+        modelTextDeltas: 0,
+        interimOutputTranscripts: 0,
+        droppedOutputAudio: 0,
+      },
     };
     activeSession = session;
 
@@ -450,15 +655,22 @@
             if (track.addEventListener) track.addEventListener("ended", onEnded);
           }
 
-          const graphSampleRate = Math.max(
-            Audio.TARGET_SAMPLE_RATE,
-            ...message.engines.map((engine) => {
-              const sampleRate = providers[engine]?.INPUT_SAMPLE_RATE;
-              return Number.isSafeInteger(sampleRate) && sampleRate > 0
-                ? sampleRate
-                : Audio.TARGET_SAMPLE_RATE;
-            }),
-          );
+          const graphSampleRate =
+            session.mode === "action"
+              ? Math.max(
+                  Audio.TARGET_SAMPLE_RATE,
+                  ActionRelay?.inputSampleRateFor(message.action?.routeId) ||
+                    Audio.TARGET_SAMPLE_RATE,
+                )
+              : Math.max(
+                  Audio.TARGET_SAMPLE_RATE,
+                  ...message.engines.map((engine) => {
+                    const sampleRate = providers[engine]?.INPUT_SAMPLE_RATE;
+                    return Number.isSafeInteger(sampleRate) && sampleRate > 0
+                      ? sampleRate
+                      : Audio.TARGET_SAMPLE_RATE;
+                  }),
+                );
           session.audioContext = new AudioContext({ sampleRate: graphSampleRate });
           if (
             !Number.isFinite(session.audioContext.sampleRate) ||
@@ -475,6 +687,42 @@
           session.sourceNode.connect(session.audioContext.destination);
         }
 
+        if (session.mode === "action") {
+          if (!ActionRelay) throw new Error("action_relay_unavailable");
+          const client = await ActionRelay.createClient({
+            url: message.action.relayUrl,
+            routeId: message.action.routeId,
+            runId: message.action.runId,
+            sessionId: session.sessionId,
+            fixtureId: message.action.fixtureId,
+            decisionAnchor: message.action.decisionAnchor,
+            allowedCalls: message.action.allowedCalls,
+            signal: session.controller.signal,
+            onEvent: (envelope) => forwardAction(session, envelope),
+            onComplete: (envelope) => forwardAction(session, envelope),
+            onError: (error, details) => {
+              if (details?.fatal === true) failSession(session, error, message.action.routeId);
+            },
+            onClose: (details) => {
+              if (["starting", "running"].includes(session.status)) {
+                const suffix = details && details.code ? ` (${details.code})` : "";
+                failSession(session, `action_relay_closed${suffix}`, message.action.routeId);
+              }
+            },
+          });
+          assertStarting(session);
+          session.clients.push(client);
+          session.actionClient = client;
+          session.providers[message.action.routeId] = {
+            status: "ready",
+            model: client.model,
+            ...(client.backendModel ? { backendModel: client.backendModel } : {}),
+            transport: client.audioTransport,
+            inputKind: client.inputKind,
+            pcmSampleRate: client.pcmSampleRate,
+          };
+        }
+
         const clientPromises = message.engines.map(async (engine) => {
           const provider = providers[engine];
           const apiKey = message.keys && message.keys[engine];
@@ -488,9 +736,12 @@
           const client = await provider.createClient({
             apiKey,
             sampleRate: providerSampleRate,
+            ...(session.mode === "action" && message.action?.perceptionEngine === engine
+              ? { model: message.action.perceptionModel }
+              : {}),
             mediaStream: session.mediaStream,
             signal: session.controller.signal,
-            onTranscript: (payload) => forward(session, payload),
+            onTranscript: (payload) => forwardProviderTranscript(session, payload),
             onError: (error) => failSession(session, error, engine),
             onClose: (details) => {
               if (["starting", "running"].includes(session.status)) {
@@ -557,6 +808,20 @@
           ok: true,
           sessionId: session.sessionId,
           providers: { ...session.providers },
+          ...(session.mode === "action"
+            ? {
+                action: {
+                  status: "ready",
+                  routeId: message.action.routeId,
+                  runId: message.action.runId,
+                  inputSampleRate: session.clients[0]?.pcmSampleRate,
+                  model: session.actionClient?.model,
+                  ...(session.actionClient?.backendModel
+                    ? { backendModel: session.actionClient.backendModel }
+                    : {}),
+                },
+              }
+            : {}),
         };
       } catch (error) {
         const messageText = session.failure || errorText(error);
@@ -667,8 +932,66 @@
       return { ok: true, sessionId: message.sessionId, stale: true };
     }
     session.status = "stopping";
-    await teardown(session, true);
+    const finalized = await teardown(session, true);
+    return {
+      ok: finalized,
+      sessionId: message.sessionId,
+      ...(finalized ? {} : { error: session.failure || "action_drain_failed" }),
+    };
+  }
+
+  function actionCommunicationDelivered(message) {
+    const session = activeSession;
+    const client = session?.actionClient;
+    if (
+      !session ||
+      session.mode !== "action" ||
+      session.sessionId !== message.sessionId ||
+      !["running", "stopping"].includes(session.status) ||
+      typeof client?.communicationDelivered !== "function"
+    ) {
+      return { ok: false, sessionId: message.sessionId, error: "action_session_mismatch" };
+    }
+    const accepted = client.communicationDelivered(message.eventId, message.deliveredAtMs);
+    return { ok: accepted, sessionId: message.sessionId, eventId: message.eventId };
+  }
+
+  function actionSnapshot(message) {
+    const session = activeSession;
+    const client = session?.actionClient;
+    if (
+      !session ||
+      session.mode !== "action" ||
+      session.sessionId !== message.sessionId ||
+      typeof client?.requestSnapshot !== "function"
+    ) {
+      return { ok: false, sessionId: message.sessionId, error: "action_session_mismatch" };
+    }
+    client.requestSnapshot();
     return { ok: true, sessionId: message.sessionId };
+  }
+
+  function actionFinalTranscript(message) {
+    const session = activeSession;
+    const client = session?.actionClient;
+    if (
+      !session ||
+      session.mode !== "action" ||
+      session.sessionId !== message.sessionId ||
+      session.status !== "running" ||
+      typeof client?.finishInput !== "function" ||
+      typeof client?.sendFinalTranscript !== "function"
+    ) {
+      return { ok: false, sessionId: message.sessionId, error: "action_session_mismatch" };
+    }
+    client.finishInput();
+    const sequence = client.sendFinalTranscript({
+      text: message.text,
+      startMs: message.startMs,
+      endMs: message.endMs,
+    });
+    session.actionTranscriptSubmitted = true;
+    return { ok: true, sessionId: message.sessionId, sequence };
   }
 
   function bridgePcm(message) {
@@ -734,6 +1057,15 @@
         sessionId: activeSession.sessionId,
         status: activeSession.status,
         providers: { ...activeSession.providers },
+        ...(activeSession.mode === "action"
+          ? {
+              mode: "action",
+              action: {
+                routeId: activeSession.action.routeId,
+                runId: activeSession.action.runId,
+              },
+            }
+          : {}),
       },
     };
   }
@@ -758,6 +1090,13 @@
     if (message.type === "START") operation = start(message);
     if (message.type === "STOP") operation = stop(message);
     if (message.type === "BRIDGE_PCM") operation = Promise.resolve(bridgePcm(message));
+    if (message.type === "ACTION_COMMUNICATION_DELIVERED") {
+      operation = Promise.resolve(actionCommunicationDelivered(message));
+    }
+    if (message.type === "ACTION_SNAPSHOT") operation = Promise.resolve(actionSnapshot(message));
+    if (message.type === "ACTION_FINAL_TRANSCRIPT") {
+      operation = Promise.resolve(actionFinalTranscript(message));
+    }
     if (message.type === "STATUS") operation = Promise.resolve(status());
     if (message.type === "AUDIO_CHECK_CAPTURE") operation = startAudioCheck(message);
     if (message.type === "AUDIO_CHECK_CANCEL") operation = stopAudioCheck(message);

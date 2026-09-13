@@ -10,7 +10,7 @@ const contentSource = readFileSync(new URL("../extension/src/content.js", import
 const Meet = globalThis.UsefulNoteMeet;
 const Transcript = globalThis.UsefulNoteTranscript;
 const CURRENT_SOURCE_MARKER =
-  "sha256:ed8f17ff31a681ae71794a375338fa19f1c7ee8264bfdc4b4765b216d37ecf79";
+  "sha256:35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
 const TARGET_SOURCE_MARKER = `sha256:${"1".repeat(64)}`;
 
 function deferred() {
@@ -32,6 +32,7 @@ function createHarness(body, options = {}) {
   const captionObservers = [];
   const pendingProcessTimers = new Set();
   const postedMessages = [];
+  const meet = { ...Meet, ...(options.meet || {}) };
   const pageWindow = {
     postMessage: vi.fn((message, targetOrigin) => postedMessages.push({ message, targetOrigin })),
   };
@@ -92,7 +93,7 @@ function createHarness(body, options = {}) {
     },
   };
   const context = {
-    self: { UsefulNoteMeet: Meet, UsefulNoteTranscript: Transcript },
+    self: { UsefulNoteMeet: meet, UsefulNoteTranscript: Transcript },
     window: pageWindow,
     chrome,
     console,
@@ -208,12 +209,17 @@ describe("content-script meeting lifecycle", () => {
       requestId: "reload-status-request-1",
     };
 
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.filter((message) => message.type === "DEV_RELOAD_STATUS"),
+      ).toHaveLength(1),
+    );
+    const initialStatusCount = harness.sentMessages.length;
+
     harness.dispatchWindowMessage({ ...request, marker: "ordinary-page-message" });
     harness.dispatchWindowMessage({ ...request, requestId: "short" });
     harness.dispatchWindowMessage(request, { origin: "https://example.com" });
-    expect(harness.sentMessages.some((message) => message.type === "DEV_RELOAD_STATUS")).toBe(
-      false,
-    );
+    expect(harness.sentMessages).toHaveLength(initialStatusCount);
 
     harness.dispatchWindowMessage(request);
     await vi.waitFor(() =>
@@ -223,11 +229,13 @@ describe("content-script meeting lifecycle", () => {
         ),
       ).toBe(true),
     );
-    expect(harness.sentMessages.find((message) => message.type === "DEV_RELOAD_STATUS")).toEqual({
-      type: "DEV_RELOAD_STATUS",
-      requestId: request.requestId,
-      contentSourceMarker: CURRENT_SOURCE_MARKER,
-    });
+    expect(harness.sentMessages.find((message) => message.requestId === request.requestId)).toEqual(
+      {
+        type: "DEV_RELOAD_STATUS",
+        requestId: request.requestId,
+        contentSourceMarker: CURRENT_SOURCE_MARKER,
+      },
+    );
     const response = harness.postedMessages.find(
       ({ message }) => message.type === "DEV_RELOAD_STATUS_RESULT",
     ).message;
@@ -301,26 +309,28 @@ describe("content-script meeting lifecycle", () => {
         harness.postedMessages.some(({ message }) => message.type === "DEV_RELOAD_CONFIRM_RESULT"),
       ).toBe(true),
     );
-    expect(harness.sentMessages.filter((message) => message.type.startsWith("DEV_RELOAD"))).toEqual(
-      [
-        {
-          type: "DEV_RELOAD_ACTIVATE",
-          requestId: base.requestId,
-          contentSourceMarker: CURRENT_SOURCE_MARKER,
-          currentSourceMarker: CURRENT_SOURCE_MARKER,
-          targetSourceMarker: TARGET_SOURCE_MARKER,
-        },
-        {
-          type: "DEV_RELOAD_CONFIRM",
-          requestId: base.requestId,
-          contentSourceMarker: CURRENT_SOURCE_MARKER,
-          currentSourceMarker: CURRENT_SOURCE_MARKER,
-          targetSourceMarker: TARGET_SOURCE_MARKER,
-          activationId: activation.activationId,
-          activationToken: activation.activationToken,
-        },
-      ],
-    );
+    expect(
+      harness.sentMessages.filter((message) =>
+        ["DEV_RELOAD_ACTIVATE", "DEV_RELOAD_CONFIRM"].includes(message.type),
+      ),
+    ).toEqual([
+      {
+        type: "DEV_RELOAD_ACTIVATE",
+        requestId: base.requestId,
+        contentSourceMarker: CURRENT_SOURCE_MARKER,
+        currentSourceMarker: CURRENT_SOURCE_MARKER,
+        targetSourceMarker: TARGET_SOURCE_MARKER,
+      },
+      {
+        type: "DEV_RELOAD_CONFIRM",
+        requestId: base.requestId,
+        contentSourceMarker: CURRENT_SOURCE_MARKER,
+        currentSourceMarker: CURRENT_SOURCE_MARKER,
+        targetSourceMarker: TARGET_SOURCE_MARKER,
+        activationId: activation.activationId,
+        activationToken: activation.activationToken,
+      },
+    ]);
     expect(
       harness.postedMessages.find(({ message }) => message.type === "DEV_RELOAD_CONFIRM_RESULT")
         .message,
@@ -332,6 +342,196 @@ describe("content-script meeting lifecycle", () => {
       backgroundSourceMarker: CURRENT_SOURCE_MARKER,
       targetSourceMarker: TARGET_SOURCE_MARKER,
     });
+  });
+
+  it("keeps the visible reload control hidden and disabled without development status", async () => {
+    const developmentStatus = deferred();
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      handleRuntime(message) {
+        if (message.type === "DEV_RELOAD_STATUS") return developmentStatus.promise;
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const control = doc.getElementById("usefulnote-dev-reload");
+    const input = doc.getElementById("usefulnote-dev-reload-target");
+    const button = doc.getElementById("usefulnote-dev-reload-apply");
+
+    expect(control.hidden).toBe(true);
+    expect(input.disabled).toBe(true);
+    expect(button.disabled).toBe(true);
+
+    developmentStatus.resolve({ ok: false, error: "dev_reload_not_development" });
+    await developmentStatus.promise;
+    await Promise.resolve();
+    expect(control.hidden).toBe(true);
+    expect(input.disabled).toBe(true);
+    expect(button.disabled).toBe(true);
+  });
+
+  it("rejects malformed and already-active markers before activation", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      handleRuntime(message) {
+        if (message.type === "DEV_RELOAD_STATUS") {
+          return { ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const control = doc.getElementById("usefulnote-dev-reload");
+    const input = doc.getElementById("usefulnote-dev-reload-target");
+    const button = doc.getElementById("usefulnote-dev-reload-apply");
+    const status = doc.getElementById("usefulnote-dev-reload-visible-status");
+    await vi.waitFor(() => expect(control.hidden).toBe(false));
+
+    input.value = "sha256:not-an-exact-marker";
+    button.click();
+    expect(status.textContent).toBe("Enter an exact sha256 source marker.");
+    input.value = CURRENT_SOURCE_MARKER;
+    button.click();
+    expect(status.textContent).toBe("That source is already active.");
+    expect(harness.sentMessages.some((message) => message.type === "DEV_RELOAD_ACTIVATE")).toBe(
+      false,
+    );
+  });
+
+  it("activates and confirms a visible development update with one matching request", async () => {
+    const activationId = "12".repeat(16);
+    const activationToken = "34".repeat(24);
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      handleRuntime(message) {
+        if (message.type === "DEV_RELOAD_STATUS") {
+          return { ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER };
+        }
+        if (message.type === "DEV_RELOAD_ACTIVATE") {
+          return {
+            ok: true,
+            backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+            targetSourceMarker: TARGET_SOURCE_MARKER,
+            activationId,
+            activationToken,
+            expiresAt: Date.now() + 8000,
+          };
+        }
+        if (message.type === "DEV_RELOAD_CONFIRM") {
+          return {
+            ok: true,
+            backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+            targetSourceMarker: TARGET_SOURCE_MARKER,
+            activationId,
+            reloadAfterMs: 250,
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const control = doc.getElementById("usefulnote-dev-reload");
+    const input = doc.getElementById("usefulnote-dev-reload-target");
+    const button = doc.getElementById("usefulnote-dev-reload-apply");
+    const status = doc.getElementById("usefulnote-dev-reload-visible-status");
+    await vi.waitFor(() => expect(control.hidden).toBe(false));
+
+    input.value = TARGET_SOURCE_MARKER;
+    button.click();
+    await vi.waitFor(() => expect(status.textContent).toBe("Update accepted. Reloading…"));
+    const operation = harness.sentMessages.filter((message) =>
+      ["DEV_RELOAD_ACTIVATE", "DEV_RELOAD_CONFIRM"].includes(message.type),
+    );
+    expect(operation).toHaveLength(2);
+    expect(operation[0]).toMatchObject({
+      type: "DEV_RELOAD_ACTIVATE",
+      contentSourceMarker: CURRENT_SOURCE_MARKER,
+      currentSourceMarker: CURRENT_SOURCE_MARKER,
+      targetSourceMarker: TARGET_SOURCE_MARKER,
+    });
+    expect(operation[0].requestId).toMatch(/^[A-Za-z0-9_-]{16,128}$/);
+    expect(operation[1]).toEqual({
+      type: "DEV_RELOAD_CONFIRM",
+      requestId: operation[0].requestId,
+      contentSourceMarker: CURRENT_SOURCE_MARKER,
+      currentSourceMarker: CURRENT_SOURCE_MARKER,
+      targetSourceMarker: TARGET_SOURCE_MARKER,
+      activationId,
+      activationToken,
+    });
+    expect(button.disabled).toBe(true);
+  });
+
+  it("reports a visible activation failure and allows a corrected retry", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      handleRuntime(message) {
+        if (message.type === "DEV_RELOAD_STATUS") {
+          return { ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER };
+        }
+        if (message.type === "DEV_RELOAD_ACTIVATE") {
+          return { ok: false, error: "dev_reload_busy" };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const input = doc.getElementById("usefulnote-dev-reload-target");
+    const button = doc.getElementById("usefulnote-dev-reload-apply");
+    const status = doc.getElementById("usefulnote-dev-reload-visible-status");
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+
+    input.value = TARGET_SOURCE_MARKER;
+    button.click();
+    await vi.waitFor(() => expect(status.textContent).toBe("Development update could not start."));
+    expect(input.disabled).toBe(false);
+    expect(button.disabled).toBe(false);
+    expect(harness.sentMessages.some((message) => message.type === "DEV_RELOAD_CONFIRM")).toBe(
+      false,
+    );
+  });
+
+  it("keeps the one-use activation token out of visible and page-message state", async () => {
+    const activationId = "56".repeat(16);
+    const activationToken = "78".repeat(24);
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      handleRuntime(message) {
+        if (message.type === "DEV_RELOAD_STATUS") {
+          return { ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER };
+        }
+        if (message.type === "DEV_RELOAD_ACTIVATE") {
+          return {
+            ok: true,
+            backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+            targetSourceMarker: TARGET_SOURCE_MARKER,
+            activationId,
+            activationToken,
+            expiresAt: Date.now() + 8000,
+          };
+        }
+        if (message.type === "DEV_RELOAD_CONFIRM") {
+          return {
+            ok: true,
+            backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+            targetSourceMarker: TARGET_SOURCE_MARKER,
+            activationId,
+            reloadAfterMs: 250,
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const input = doc.getElementById("usefulnote-dev-reload-target");
+    const button = doc.getElementById("usefulnote-dev-reload-apply");
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+
+    input.value = TARGET_SOURCE_MARKER;
+    button.click();
+    await vi.waitFor(() =>
+      expect(doc.getElementById("usefulnote-dev-reload-visible-status").textContent).toBe(
+        "Update accepted. Reloading…",
+      ),
+    );
+    expect(doc.documentElement.outerHTML).not.toContain(activationToken);
+    expect(JSON.stringify(harness.postedMessages)).not.toContain(activationToken);
+    expect(JSON.stringify(harness.localSettings)).not.toContain(activationToken);
   });
 
   it("keeps Start disabled until the saved engine has finished loading", async () => {
@@ -440,6 +640,108 @@ describe("content-script meeting lifecycle", () => {
     expect(JSON.stringify(harness.sentMessages)).not.toMatch(
       /deepgramKey|assemblyaiKey|openaiKey|authorization/i,
     );
+  });
+
+  it("starts an action route through the same in-Meet control without provider credentials", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      settings: { engine: "openai-live-delegated" },
+      handleRuntime(message) {
+        if (message.type === "STT_GET_OWNED_STATE") {
+          return {
+            sessionId: null,
+            status: "stopped",
+            running: false,
+            engines: [],
+            transcripts: {},
+            providers: {},
+            mode: null,
+            action: null,
+          };
+        }
+        if (message.type === "STT_START_CONFIGURED") {
+          return {
+            ok: true,
+            session: {
+              sessionId: message.payload.sessionId,
+              status: "running",
+              running: true,
+              mode: "action",
+              engines: [],
+              transcripts: {},
+              providers: {},
+              action: {
+                routeId: "openai-live-delegated",
+                events: [],
+                communications: [],
+              },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    expect(doc.getElementById("usefulnote-engine").value).toBe("openai-live-delegated");
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED")?.payload,
+      ).toMatchObject({ engineSetting: "openai-live-delegated" }),
+    );
+    const start = harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED");
+    expect(Object.keys(start.payload).sort()).toEqual(["engineSetting", "sessionId"]);
+    expect(JSON.stringify(start)).not.toMatch(/key|token|authorization|secret/i);
+    await vi.waitFor(() =>
+      expect(doc.getElementById("usefulnote-stt-status").textContent).toBe(
+        "UsefulNote is listening for requests.",
+      ),
+    );
+    expect(doc.getElementById("usefulnote-stt-panel").getAttribute("data-usefulnote-mode")).toBe(
+      "action",
+    );
+  });
+
+  it("serializes concurrent Meet chat posts and returns correlated visible timestamps", async () => {
+    const first = deferred();
+    const second = deferred();
+    const postChatMessage = vi
+      .fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      meet: { postChatMessage },
+    });
+    const firstResult = harness.dispatch({
+      type: "POST_CHAT",
+      eventId: "communication-1",
+      text: "Yes, I will create the checklist.",
+    });
+    const secondResult = harness.dispatch({
+      type: "POST_CHAT",
+      eventId: "communication-2",
+      text: "I created the checklist action for Jon.",
+    });
+    await vi.waitFor(() => expect(postChatMessage).toHaveBeenCalledTimes(1));
+    first.resolve({ ok: true, method: "button" });
+    await vi.waitFor(() => expect(postChatMessage).toHaveBeenCalledTimes(2));
+    second.resolve({ ok: true, method: "enter" });
+
+    await expect(firstResult).resolves.toMatchObject({
+      ok: true,
+      method: "button",
+      eventId: "communication-1",
+      postedAtMs: expect.any(Number),
+    });
+    await expect(secondResult).resolves.toMatchObject({
+      ok: true,
+      method: "enter",
+      eventId: "communication-2",
+      postedAtMs: expect.any(Number),
+    });
+    expect(postChatMessage.mock.calls.map((call) => call[1])).toEqual([
+      "🤖 UsefulNote: Yes, I will create the checklist.",
+      "🤖 UsefulNote: I created the checklist action for Jon.",
+    ]);
   });
 
   it("discovers the MAIN bridge, relays PCM serially, and exposes only bounded automation state", async () => {

@@ -83,6 +83,25 @@ function createHarness(providerOverrides = {}) {
       ),
     }),
   };
+  const actionClient =
+    providerOverrides.actionClient ||
+    fakeClient("action", {
+      model: "openai-live-delegated",
+      audioTransport: "loopback-websocket-pcm16-json",
+      pcmSampleRate: 24000,
+      inputKind: "captured-tab-pcm16",
+      sourceStarted: vi.fn(() => true),
+      finishInput: vi.fn(),
+      sendFinalTranscript: vi.fn(() => 0),
+      communicationDelivered: vi.fn(() => true),
+      requestSnapshot: vi.fn(),
+    });
+  const actionRelay = providerOverrides.actionRelay || {
+    inputSampleRateFor: vi.fn((routeId) =>
+      routeId === "assemblyai-cascade" || routeId === "gemini-live-direct" ? 16000 : 24000,
+    ),
+    createClient: vi.fn(async () => actionClient),
+  };
   const getUserMedia = providerOverrides.getUserMedia || vi.fn(async () => mediaStream);
   const chrome = {
     runtime: {
@@ -132,6 +151,7 @@ function createHarness(providerOverrides = {}) {
       UsefulNoteDeepgram: deepgram,
       UsefulNoteAssemblyAI: assemblyai,
       UsefulNoteOpenAI: openai,
+      UsefulNoteActionRelay: actionRelay,
     },
   });
 
@@ -147,6 +167,8 @@ function createHarness(providerOverrides = {}) {
     deepgram,
     assemblyai,
     openai,
+    actionRelay,
+    actionClient,
     runtimeMessages,
     track,
     trackListeners,
@@ -195,6 +217,29 @@ function bridgeStartMessage(overrides = {}) {
   });
 }
 
+function actionStartMessage(routeId = "openai-live-delegated", overrides = {}) {
+  return bridgeStartMessage({
+    engines: [],
+    keys: {},
+    action: {
+      routeId,
+      runId: "action-run-1",
+      relayUrl: "ws://127.0.0.1:43127/v1/action",
+      fixtureId: "action-meeting-v1",
+      decisionAnchor: { endMs: 1 },
+      allowedCalls: [
+        {
+          request_id: "action-meeting-v1-checklist",
+          title: "Update the migration checklist",
+          owner: "Jon",
+          due_date: "2026-09-18",
+        },
+      ],
+    },
+    ...overrides,
+  });
+}
+
 function pcmBase64(samples) {
   const bytes = Buffer.alloc(samples.length * 2);
   samples.forEach((sample, index) => bytes.writeInt16LE(sample, index * 2));
@@ -228,6 +273,207 @@ describe("offscreen capture lifecycle", () => {
         providers: { deepgram: { status: "ready" } },
       },
     });
+  });
+
+  it("runs a direct action route over the existing bridge and relays visible chat receipts", async () => {
+    const harness = createHarness();
+    await expect(harness.dispatch(actionStartMessage())).resolves.toMatchObject({
+      ok: true,
+      sessionId: "session-current",
+      action: {
+        status: "ready",
+        routeId: "openai-live-delegated",
+        runId: "action-run-1",
+        inputSampleRate: 24000,
+      },
+    });
+    const relayOptions = harness.actionRelay.createClient.mock.calls[0][0];
+    expect(relayOptions).not.toHaveProperty("apiKey");
+
+    for (let index = 1; index <= 100; index++) {
+      relayOptions.onEvent({
+        version: 1,
+        runId: "action-run-1",
+        sessionId: "session-current",
+        eventId: `audio-drop-${index}`,
+        atMs: 1100 + index,
+        type: "event",
+        event: { type: "provider", data: { type: "output.audio.dropped" } },
+      });
+      relayOptions.onEvent({
+        version: 1,
+        runId: "action-run-1",
+        sessionId: "session-current",
+        eventId: `text-delta-${index}`,
+        atMs: 1200 + index,
+        type: "event",
+        event: { type: "provider", data: { type: "model.text.delta", text: "partial" } },
+      });
+    }
+    await vi.waitFor(() =>
+      expect(
+        harness.runtimeMessages
+          .filter(
+            (message) =>
+              message.type === "ACTION_RELAY_EVENT" &&
+              message.payload.event?.extensionAggregate?.kind === "droppedOutputAudio",
+          )
+          .map((message) => message.payload.event.extensionAggregate.observedCount),
+      ).toEqual([1, 50, 100]),
+    );
+    expect(
+      harness.runtimeMessages.some(
+        (message) => message.payload?.event?.data?.type === "model.text.delta",
+      ),
+    ).toBe(false);
+
+    await harness.dispatch({
+      target: "offscreen",
+      type: "BRIDGE_PCM",
+      runId: "listener-run",
+      sessionId: "session-current",
+      sequence: 1,
+      sampleRate: 16000,
+      pcmBase64: pcmBase64([0, 0, 0, 0]),
+    });
+    expect(harness.actionClient.sourceStarted).not.toHaveBeenCalled();
+    expect(harness.actionClient.sendAudio).not.toHaveBeenCalled();
+
+    await harness.dispatch({
+      target: "offscreen",
+      type: "BRIDGE_PCM",
+      runId: "listener-run",
+      sessionId: "session-current",
+      sequence: 2,
+      sampleRate: 16000,
+      pcmBase64: pcmBase64([10000, 10000, 10000, 10000]),
+    });
+    expect(harness.actionClient.sendAudio).toHaveBeenCalledOnce();
+    expect(harness.actionClient.sourceStarted).toHaveBeenCalledWith(expect.any(Number));
+    expect(harness.toPcm16).toHaveBeenCalledWith(expect.anything(), 16000, 24000);
+
+    relayOptions.onEvent({
+      version: 1,
+      runId: "action-run-1",
+      sessionId: "session-current",
+      eventId: "communication-1",
+      atMs: 1200,
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "acknowledgement",
+        text: "Yes, I will update the migration checklist.",
+        requiresDeliveryReceipt: true,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(harness.runtimeMessages.some((message) => message.type === "ACTION_RELAY_EVENT")).toBe(
+        true,
+      ),
+    );
+    await expect(
+      harness.dispatch({
+        target: "offscreen",
+        type: "ACTION_COMMUNICATION_DELIVERED",
+        sessionId: "session-current",
+        eventId: "communication-1",
+        deliveredAtMs: 1300,
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      sessionId: "session-current",
+      eventId: "communication-1",
+    });
+    expect(harness.actionClient.communicationDelivered).toHaveBeenCalledWith(
+      "communication-1",
+      1300,
+    );
+    await expect(
+      harness.dispatch({ target: "offscreen", type: "STOP", sessionId: "session-current" }),
+    ).resolves.toEqual({ ok: true, sessionId: "session-current" });
+    expect(harness.actionClient.close).toHaveBeenCalledWith({ timeoutMs: 15000 });
+  });
+
+  it("finalizes cascade STT before submitting one cumulative transcript and draining actions", async () => {
+    let perceptionOptions;
+    const perception = fakeClient("assemblyai", {
+      model: "universal-3-5-pro",
+      pcmSampleRate: 16000,
+      close: vi.fn(async () => {
+        perceptionOptions.onTranscript({
+          provider: "assemblyai",
+          providerEventKey: "turn-1",
+          text: "Priya owns the migration checklist by Thursday.",
+          isFinal: true,
+        });
+        perceptionOptions.onTranscript({
+          provider: "assemblyai",
+          providerEventKey: "turn-1",
+          text: "Jon owns the migration checklist by Friday September eighteenth.",
+          isFinal: true,
+        });
+        return { timedOut: false };
+      }),
+    });
+    const assemblyai = {
+      INPUT_SAMPLE_RATE: 16000,
+      createClient: vi.fn(async (options) => {
+        perceptionOptions = options;
+        return perception;
+      }),
+    };
+    const actionClient = fakeClient("action", {
+      model: "assemblyai-cascade",
+      audioTransport: "loopback-websocket-pcm16-json",
+      pcmSampleRate: 16000,
+      inputKind: "captured-tab-pcm16",
+      sourceStarted: vi.fn(() => true),
+      finishInput: vi.fn(),
+      sendFinalTranscript: vi.fn(() => 0),
+      communicationDelivered: vi.fn(() => true),
+      requestSnapshot: vi.fn(),
+    });
+    const harness = createHarness({ assemblyai, actionClient });
+    await harness.dispatch(
+      actionStartMessage("assemblyai-cascade", {
+        engines: ["assemblyai"],
+        keys: { assemblyai: "provider-key" },
+        action: {
+          ...actionStartMessage("assemblyai-cascade").action,
+          perceptionEngine: "assemblyai",
+          perceptionModel: "universal-3-5-pro",
+        },
+      }),
+    );
+    await harness.dispatch({
+      target: "offscreen",
+      type: "BRIDGE_PCM",
+      runId: "listener-run",
+      sessionId: "session-current",
+      sequence: 1,
+      sampleRate: 16000,
+      pcmBase64: pcmBase64(new Array(160).fill(10000)),
+    });
+    await expect(
+      harness.dispatch({ target: "offscreen", type: "STOP", sessionId: "session-current" }),
+    ).resolves.toEqual({ ok: true, sessionId: "session-current" });
+
+    expect(perceptionOptions.model).toBe("universal-3-5-pro");
+    expect(perception.close).toHaveBeenCalledOnce();
+    expect(actionClient.finishInput).toHaveBeenCalledOnce();
+    expect(actionClient.sendFinalTranscript).toHaveBeenCalledOnce();
+    expect(actionClient.sendFinalTranscript).toHaveBeenCalledWith({
+      text: "Jon owns the migration checklist by Friday September eighteenth.",
+      startMs: 0,
+      endMs: 10,
+    });
+    expect(perception.close.mock.invocationCallOrder[0]).toBeLessThan(
+      actionClient.finishInput.mock.invocationCallOrder[0],
+    );
+    expect(actionClient.finishInput.mock.invocationCallOrder[0]).toBeLessThan(
+      actionClient.close.mock.invocationCallOrder[0],
+    );
+    expect(actionClient.close).toHaveBeenCalledWith({ timeoutMs: 15000 });
   });
 
   it("starts bridge providers without tab capture and relays sequential PCM", async () => {

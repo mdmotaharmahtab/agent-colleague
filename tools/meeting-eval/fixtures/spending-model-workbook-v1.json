@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "title": "Spending model structure",
+  "context": "Controlled UsefulNote prototype fixture. Final values include the correction made during the meeting.",
+  "rows": [
+    {
+      "structureId": "SM-001",
+      "component": "Base platform",
+      "costBasis": "Monthly fixed",
+      "amount": 120000,
+      "currency": "USD",
+      "notes": "Core platform and support."
+    },
+    {
+      "structureId": "SM-002",
+      "component": "Usage services",
+      "costBasis": "Per active user",
+      "amount": 18.5,
+      "currency": "USD",
+      "notes": "Corrected from 20.00 during the controlled meeting fixture."
+    },
+    {
+      "structureId": "SM-003",
+      "component": "Implementation",
+      "costBasis": "One-time",
+      "amount": 45000,
+      "currency": "USD",
+      "notes": "Initial configuration and phased rollout."
+    }
+  ]
+}

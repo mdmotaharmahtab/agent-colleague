@@ -140,7 +140,7 @@ function clientSecretResponse(value = "ek_unit-test-ephemeral-token") {
   return { ok: true, status: 200, json: vi.fn(async () => ({ value })) };
 }
 
-describe("OpenAI GPT-Live-Transcribe adapter", () => {
+describe("OpenAI realtime transcription adapter", () => {
   beforeEach(() => {
     FakePeerConnection.instances = [];
     FakePeerConnection.nextIceGatheringState = "complete";
@@ -188,6 +188,128 @@ describe("OpenAI GPT-Live-Transcribe adapter", () => {
       ...Array.from({ length: 15 }, (_, index) => `term-${index}`),
     ]);
     expect(JSON.stringify(config)).not.toMatch(/api[_-]?key|authorization/i);
+  });
+
+  it("exports an immutable exact model allowlist and preserves the existing default", () => {
+    expect(OpenAI.MODEL).toBe("gpt-live-transcribe");
+    expect(OpenAI.REALTIME_WHISPER_MODEL).toBe("gpt-realtime-whisper");
+    expect(OpenAI.SUPPORTED_MODELS).toEqual(["gpt-live-transcribe", "gpt-realtime-whisper"]);
+    expect(Object.isFrozen(OpenAI.SUPPORTED_MODELS)).toBe(true);
+    expect(OpenAI.resolveModel()).toBe("gpt-live-transcribe");
+    expect(OpenAI.buildClientSecretRequest().session).toEqual(OpenAI.buildSessionConfig());
+  });
+
+  it("builds a model-appropriate Realtime Whisper session without unsupported context fields", () => {
+    const secretMarker = "must-not-enter-whisper-session";
+    const request = OpenAI.buildClientSecretRequest({
+      model: "gpt-realtime-whisper",
+      prompt: secretMarker,
+      keywords: [secretMarker],
+    });
+
+    expect(request).toEqual({
+      expires_after: { anchor: "created_at", seconds: 60 },
+      session: {
+        type: "transcription",
+        audio: {
+          input: {
+            format: { type: "audio/pcm", rate: 24000 },
+            transcription: {
+              model: "gpt-realtime-whisper",
+              delay: "low",
+            },
+            turn_detection: null,
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(request)).not.toContain(secretMarker);
+    expect(request.session.audio.input.transcription).not.toHaveProperty("prompt");
+    expect(request.session.audio.input.transcription).not.toHaveProperty("keywords");
+  });
+
+  it("rejects an unknown model before network or transport setup without echoing it", async () => {
+    const fetchMock = vi.fn();
+    const privateModelValue = "unknown-model-with-private-marker";
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      OpenAI.createClient({
+        apiKey: "unit-test-project-key",
+        model: privateModelValue,
+        onTranscript: vi.fn(),
+      }),
+    ).rejects.toThrow("OpenAI transcription model unsupported");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    await expect(
+      OpenAI.createClient({
+        apiKey: "unit-test-project-key",
+        model: privateModelValue,
+        onTranscript: vi.fn(),
+      }).catch((error) => error.message),
+    ).resolves.not.toContain(privateModelValue);
+  });
+
+  it("reports Realtime Whisper metadata and parses its standard transcript events", async () => {
+    const fetchMock = vi.fn(async () => clientSecretResponse());
+    const onTranscript = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const pending = OpenAI.createClient({
+      apiKey: "unit-test-project-key",
+      model: "gpt-realtime-whisper",
+      prompt: "not-supported-for-this-model",
+      keywords: ["not-supported-for-this-model"],
+      onTranscript,
+    });
+
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const request = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(request.session.audio.input.transcription).toEqual({
+      model: "gpt-realtime-whisper",
+      delay: "low",
+    });
+    expect(fetchMock.mock.calls[0][1].body).not.toContain("unit-test-project-key");
+    expect(fetchMock.mock.calls[0][1].body).not.toContain("not-supported-for-this-model");
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message({ type: "session.created", session: { id: "sess-whisper" } });
+    const client = await pending;
+    expect(client.model).toBe("gpt-realtime-whisper");
+
+    socket.message({
+      type: "conversation.item.input_audio_transcription.delta",
+      item_id: "whisper-turn",
+      content_index: 0,
+      delta: "Create ",
+    });
+    socket.message({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "whisper-turn",
+      content_index: 0,
+      transcript: "Create the ticket.",
+    });
+    expect(onTranscript).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        provider: "openai",
+        providerSessionId: "sess-whisper",
+        providerTurnId: "whisper-turn",
+        text: "Create ",
+        isFinal: false,
+      }),
+    );
+    expect(onTranscript).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        provider: "openai",
+        providerSessionId: "sess-whisper",
+        providerTurnId: "whisper-turn",
+        text: "Create the ticket.",
+        isFinal: true,
+      }),
+    );
+    await client.close();
   });
 
   it("accumulates deltas by item and emits a correlated final transcript", () => {

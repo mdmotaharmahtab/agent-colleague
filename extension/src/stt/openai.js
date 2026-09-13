@@ -25,6 +25,8 @@
 
   const NAME = "openai";
   const MODEL = "gpt-live-transcribe";
+  const REALTIME_WHISPER_MODEL = "gpt-realtime-whisper";
+  const SUPPORTED_MODELS = Object.freeze([MODEL, REALTIME_WHISPER_MODEL]);
   const CLIENT_SECRET_URL = "https://api.openai.com/v1/realtime/client_secrets";
   const WEBSOCKET_URL = "wss://api.openai.com/v1/realtime?intent=transcription";
   const WEBRTC_SESSION_URL = "https://api.openai.com/v1/realtime/calls";
@@ -46,6 +48,14 @@
   const MAX_TRACKED_ITEM_ORDINALS = 4096;
   const ICE_GATHER_TIMEOUT_MS = 2000;
   const SETUP_TIMEOUT_MS = 25000;
+
+  function resolveModel(value) {
+    const model = value === undefined ? MODEL : value;
+    if (!SUPPORTED_MODELS.includes(model)) {
+      throw new Error("OpenAI transcription model unsupported");
+    }
+    return model;
+  }
 
   function boundedPrompt(value) {
     const prompt = typeof value === "string" && value.trim() ? value : DEFAULT_PROMPT;
@@ -72,17 +82,22 @@
   /** Exact browser-session configuration used by the prototype adapter. */
   function buildSessionConfig(options) {
     const opts = options || {};
+    const model = resolveModel(opts.model);
+    const transcription =
+      model === REALTIME_WHISPER_MODEL
+        ? { model, delay: "low" }
+        : {
+            model,
+            prompt: boundedPrompt(opts.prompt),
+            keywords: boundedKeywords(opts.keywords),
+            delay: "low",
+          };
     return {
       type: "transcription",
       audio: {
         input: {
           format: { type: "audio/pcm", rate: INPUT_SAMPLE_RATE },
-          transcription: {
-            model: MODEL,
-            prompt: boundedPrompt(opts.prompt),
-            keywords: boundedKeywords(opts.keywords),
-            delay: "low",
-          },
+          transcription,
           turn_detection: null,
         },
       },
@@ -228,6 +243,13 @@
    */
   function createWebRtcClient(config) {
     return new Promise((resolveReady, rejectReady) => {
+      let model;
+      try {
+        model = resolveModel(config?.model);
+      } catch (error) {
+        rejectReady(error);
+        return;
+      }
       const sourceStream = config && config.mediaStream;
       const audioTracks =
         sourceStream && typeof sourceStream.getAudioTracks === "function"
@@ -327,7 +349,7 @@
 
       const client = {
         name: NAME,
-        model: MODEL,
+        model,
         audioTransport: WEBRTC_AUDIO_TRANSPORT,
         inputKind: "captured-tab-audio-track",
         authenticationBoundary: WEBRTC_AUTHENTICATION_BOUNDARY,
@@ -495,6 +517,13 @@
    */
   function createClient(config) {
     return new Promise((resolveReady, rejectReady) => {
+      let model;
+      try {
+        model = resolveModel(config?.model);
+      } catch (error) {
+        rejectReady(error);
+        return;
+      }
       if (typeof config?.apiKey !== "string" || !config.apiKey) {
         rejectReady(new Error("OpenAI API key missing"));
         return;
@@ -636,7 +665,7 @@
 
       const client = {
         name: NAME,
-        model: MODEL,
+        model,
         audioTransport: AUDIO_TRANSPORT,
         pcmSampleRate: INPUT_SAMPLE_RATE,
         inputKind: "captured-tab-pcm16",
@@ -822,6 +851,8 @@
   return {
     NAME,
     MODEL,
+    REALTIME_WHISPER_MODEL,
+    SUPPORTED_MODELS,
     CLIENT_SECRET_URL,
     WEBSOCKET_URL,
     WEBRTC_SESSION_URL,
@@ -840,6 +871,7 @@
     MAX_ITEM_ORDINAL,
     MAX_TRACKED_ITEM_ORDINALS,
     SETUP_TIMEOUT_MS,
+    resolveModel,
     buildSessionConfig,
     buildClientSecretRequest,
     createTranscriptState,

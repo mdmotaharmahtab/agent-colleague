@@ -13,7 +13,21 @@
     deepgram: "Deepgram",
     assemblyai: "AssemblyAI",
     openai: "OpenAI GPT-Live-Transcribe",
+    "openai-live-delegated": "GPT-Live + GPT-5.5",
+    "openai-realtime-direct": "GPT-Realtime 2.1",
+    "openai-live-transcribe-cascade": "GPT-Live-Transcribe + GPT-5.5",
+    "openai-whisper-cascade": "GPT-Realtime-Whisper + GPT-5.5",
+    "assemblyai-cascade": "AssemblyAI + GPT-5.5",
+    "gemini-live-direct": "Gemini Live",
   };
+  const ACTION_ROUTE_VALUES = new Set([
+    "openai-live-delegated",
+    "openai-realtime-direct",
+    "openai-live-transcribe-cascade",
+    "openai-whisper-cascade",
+    "assemblyai-cascade",
+    "gemini-live-direct",
+  ]);
   const TRANSCRIPT_PLACEHOLDER = "Turn on captions in Meet to build the transcript.";
 
   const statusEl = document.getElementById("status");
@@ -555,6 +569,20 @@
     gridEngines = "";
   }
 
+  function renderActionState(action) {
+    clearSttGrid();
+    const box = document.createElement("div");
+    box.className = "stt-box";
+    const communications = Array.isArray(action?.communications)
+      ? action.communications.slice(-12)
+      : [];
+    const messages = communications
+      .filter((entry) => entry?.status === "delivered" && typeof entry.text === "string")
+      .map((entry) => entry.text);
+    box.textContent = messages.length ? messages.join("\n") : "Listening for a meeting request.";
+    sttGrid.appendChild(box);
+  }
+
   function newSessionId() {
     if (self.crypto && typeof self.crypto.randomUUID === "function") {
       return self.crypto.randomUUID();
@@ -589,14 +617,15 @@
     setSttStatus("Starting…");
     const settings = await getSettings();
     if (startToken !== localStartToken) return;
-    const engines = enginesFor(settings.engine);
+    const actionRoute = ACTION_ROUTE_VALUES.has(settings.engine) ? settings.engine : null;
+    const engines = actionRoute ? [] : enginesFor(settings.engine);
     const configuredKeys = {
       deepgram: settings.deepgramKey,
       assemblyai: settings.assemblyaiKey,
       openai: settings.openaiKey,
     };
     const keys = Object.fromEntries(engines.map((engine) => [engine, configuredKeys[engine]]));
-    const missing = engines.filter((e) => !keys[e]);
+    const missing = actionRoute ? [] : engines.filter((e) => !keys[e]);
     if (missing.length) {
       pendingStartSessionId = null;
       setSttControl("error");
@@ -617,6 +646,22 @@
       pendingStartSessionId = null;
       setSttControl("error");
       setSttStatus("Join the Google Meet before starting transcription.", false);
+      return;
+    }
+    if (actionRoute) {
+      const res = await sendToContent(tab.id, {
+        type: "ACTION_START_CONFIGURED",
+        payload: { sessionId, engineSetting: actionRoute },
+      });
+      if (startToken !== localStartToken) return;
+      pendingStartSessionId = null;
+      if (res?.ok) {
+        setSttControl("running");
+        setSttStatus(`UsefulNote is listening with ${ENGINE_LABELS[actionRoute]}.`);
+      } else {
+        setSttControl("error");
+        setSttStatus(`Could not start: ${res ? res.error : "no response"}`, false);
+      }
       return;
     }
     // Obtain the tab-audio stream id here, in the popup's user-gesture context
@@ -671,12 +716,23 @@
     if (response && response.ok) {
       setSttControl(response.session?.status || "stopped");
       setSttStatus("Stopped.");
-      if (response.session?.engines?.length) {
+      if (response.session?.mode === "action") {
+        renderActionState(response.session.action);
+      } else if (response.session?.engines?.length) {
         renderSttTranscripts(response.session.engines, response.session.transcripts);
       }
     } else if (response?.session?.status === "stopping") {
       setSttControl("stopping");
       setSttStatus("Stopping capture and releasing resources…");
+    } else if (response?.session?.status === "error") {
+      setSttControl("error");
+      if (response.session.mode === "action") renderActionState(response.session.action);
+      setSttStatus(
+        response.session.mode === "action"
+          ? "UsefulNote could not finish this request. Latest action evidence retained."
+          : "Transcription stopped with an error.",
+        false,
+      );
     } else {
       setSttControl("error");
       setSttStatus(`Could not stop: ${response ? response.error : "no response"}`, false);
@@ -696,23 +752,36 @@
     }
     activeSessionId = state.sessionId || activeSessionId;
     setSttControl(state.status || (state.running ? "running" : "stopped"));
-    if (state.engines && state.engines.length) {
+    if (state.mode === "action") {
+      renderActionState(state.action);
+    } else if (state.engines && state.engines.length) {
       renderSttTranscripts(state.engines, state.transcripts);
     } else {
       clearSttGrid();
     }
     if (state.status === "running") {
       setSttStatus(
-        `Transcribing with ${state.engines.map((e) => ENGINE_LABELS[e] || e).join(" + ")}…`,
+        state.mode === "action"
+          ? `UsefulNote is listening with ${ENGINE_LABELS[state.action?.routeId] || state.action?.routeId || "the local action runner"}.`
+          : `Transcribing with ${state.engines.map((e) => ENGINE_LABELS[e] || e).join(" + ")}…`,
       );
     } else if (state.status === "starting") {
-      setSttStatus("Starting…");
+      setSttStatus(state.mode === "action" ? "Connecting to the action runner…" : "Starting…");
     } else if (state.status === "stopping") {
-      setSttStatus("Stopping…");
+      setSttStatus(state.mode === "action" ? "Finishing the current request…" : "Stopping…");
     } else if (state.status === "error") {
-      setSttStatus(`Transcription stopped: ${state.error || "unknown error"}`, false);
+      setSttStatus(
+        state.mode === "action"
+          ? `UsefulNote stopped: ${state.error || "unknown error"}`
+          : `Transcription stopped: ${state.error || "unknown error"}`,
+        false,
+      );
     } else if (state.sessionId) {
-      setSttStatus("Stopped. Latest transcript retained.");
+      setSttStatus(
+        state.mode === "action"
+          ? "Stopped. Latest action result retained."
+          : "Stopped. Latest transcript retained.",
+      );
     }
   }
 

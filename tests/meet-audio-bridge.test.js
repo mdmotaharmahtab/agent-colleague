@@ -11,7 +11,7 @@ const ACTIVATION_KEY = "usefulnote.meetAudioBridge.v1";
 const ACTIVATION_MARKER = "usefulnote-meet-audio-activation-v1";
 const MESSAGE_MARKER = "usefulnote-meet-audio-bridge-v1";
 const CURRENT_SOURCE_MARKER =
-  "sha256:ed8f17ff31a681ae71794a375338fa19f1c7ee8264bfdc4b4765b216d37ecf79";
+  "sha256:35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
 
 class FakeTrack {
   constructor(id, kind = "audio") {
