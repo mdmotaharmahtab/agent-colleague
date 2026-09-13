@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 1,
+  "id": "sprint-meeting-v1",
+  "title": "Anonymous four-person office sprint check-in",
+  "synthetic": true,
+  "syntheticLabel": "SYNTHETIC TEXT-TO-SPEECH AUDIO. No human was recorded. Every speaker is an anonymous fictional role rendered by the OpenAI speech API.",
+  "acceptanceClass": "diagnostic_input_preparation_only",
+  "acceptanceNote": "Generating or replaying this fixture directly against a provider prepares diagnostic input. It never completes a UsefulNote milestone, never selects the product provider, and never substitutes for authenticated real-Meet evidence produced through the production extension.",
+  "provider": {
+    "endpoint": "https://api.openai.com/v1/audio/speech",
+    "method": "POST",
+    "model": "gpt-4o-mini-tts-2025-12-15",
+    "responseFormat": "wav"
+  },
+  "audio": {
+    "outputSampleRate": 48000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "leadInMs": 0,
+    "tailMs": 400,
+    "peakTarget": 0.89
+  },
+  "targetDurationMs": {
+    "min": 58000,
+    "max": 72000
+  },
+  "providerBound": {
+    "driverLeadSilenceMs": 45000,
+    "driverTailSilenceMs": 2000,
+    "absoluteMs": 120000
+  },
+  "overlapPolicy": {
+    "maxOverlapMs": 600,
+    "maxOverlapCount": 3,
+    "maxOverlapRatio": 0.05
+  },
+  "requiredPhenomena": [
+    "status",
+    "blocker",
+    "correction",
+    "polite_interruption",
+    "overlap",
+    "date",
+    "number",
+    "decision",
+    "action_item"
+  ],
+  "speakers": [
+    {
+      "id": "S1",
+      "label": "Speaker 1",
+      "role": "facilitator",
+      "voice": "ash",
+      "instructions": "Anonymous meeting facilitator in a quiet office. Calm, measured, neutral American English. Keep the pace brisk but unhurried and do not add background noise or sound effects."
+    },
+    {
+      "id": "S2",
+      "label": "Speaker 2",
+      "role": "backend engineer",
+      "voice": "coral",
+      "instructions": "Anonymous backend engineer giving a standup update. Confident, slightly quick, matter-of-fact neutral American English. No background noise or sound effects."
+    },
+    {
+      "id": "S3",
+      "label": "Speaker 3",
+      "role": "data engineer",
+      "voice": "echo",
+      "instructions": "Anonymous data engineer. Thoughtful and a little hesitant, neutral American English, moderate pace. Read corrections as a genuine self-correction, not as a joke. No background noise or sound effects."
+    },
+    {
+      "id": "S4",
+      "label": "Speaker 4",
+      "role": "quality engineer",
+      "voice": "sage",
+      "instructions": "Anonymous quality engineer reporting a frustrating blocker. Even-tempered but tired, neutral American English, moderate pace. No background noise or sound effects."
+    }
+  ],
+  "turns": [
+    {
+      "id": "t01",
+      "speaker": "S1",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["status"],
+      "text": "Morning, everyone. Quick sprint check-in for Halberd. Let's keep it to status, blockers, then decisions."
+    },
+    {
+      "id": "t02",
+      "speaker": "S2",
+      "gapBeforeMs": 320,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["status", "date", "number"],
+      "text": "Backend is done. The kestrel pipeline ingest landed Tuesday and it is holding at forty-two requests per second."
+    },
+    {
+      "id": "t03",
+      "speaker": "S3",
+      "gapBeforeMs": 300,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["status", "number"],
+      "text": "Data side, I finished the retention job. We are at ninety-one percent coverage."
+    },
+    {
+      "id": "t04",
+      "speaker": "S3",
+      "gapBeforeMs": 260,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["correction", "number"],
+      "text": "Sorry, correction. Ninety-four percent. I was reading the stale dashboard."
+    },
+    {
+      "id": "t05",
+      "speaker": "S4",
+      "gapBeforeMs": 320,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["blocker"],
+      "text": "QA is blocked. The staging cluster keeps dropping the UsefulNote worker mid-run."
+    },
+    {
+      "id": "t06",
+      "speaker": "S2",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 340,
+      "phenomena": ["polite_interruption", "overlap"],
+      "text": "Is that the quorum drift again?"
+    },
+    {
+      "id": "t07",
+      "speaker": "S4",
+      "gapBeforeMs": 200,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["blocker", "number"],
+      "text": "Yeah, same signature. Third time this week."
+    },
+    {
+      "id": "t08",
+      "speaker": "S1",
+      "gapBeforeMs": 260,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["polite_interruption"],
+      "text": "Sorry to cut in. How long does a restart take?"
+    },
+    {
+      "id": "t09",
+      "speaker": "S4",
+      "gapBeforeMs": 220,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["blocker", "number"],
+      "text": "About eight minutes, and we lose the whole run."
+    },
+    {
+      "id": "t10",
+      "speaker": "S3",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 300,
+      "phenomena": ["overlap"],
+      "text": "I can pin the worker to the stable node pool."
+    },
+    {
+      "id": "t11",
+      "speaker": "S1",
+      "gapBeforeMs": 340,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["decision", "date"],
+      "text": "Decision. We pin to the stable pool and cut the Halberd release candidate on March eleventh."
+    },
+    {
+      "id": "t12",
+      "speaker": "S2",
+      "gapBeforeMs": 300,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["action_item"],
+      "text": "Action item. I will patch the kestrel pipeline retry limit and open the pull request today."
+    },
+    {
+      "id": "t13",
+      "speaker": "S3",
+      "gapBeforeMs": 280,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["action_item", "date"],
+      "text": "I will own the node pinning and post the numbers by Thursday."
+    },
+    {
+      "id": "t14",
+      "speaker": "S4",
+      "gapBeforeMs": 260,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["action_item"],
+      "text": "And I will rerun the full regression once quorum drift is gone. That is everything from me."
+    }
+  ],
+  "terms": [
+    "Halberd",
+    "kestrel pipeline",
+    "UsefulNote",
+    "quorum drift",
+    "forty-two",
+    "March eleventh"
+  ]
+}

@@ -5,7 +5,7 @@ in your own browser.
 The product's working name is **UsefulNote**, so you will see that name in
 the code.
 
-This commit is a snapshot of the code on the day this became true: **Tab-audio capture and in-extension transcription**.
+This commit is a snapshot of the code on the day this became true: **A real Google Meet call transcribed end to end**.
 The newest commit has the full README.
 
 ## Timeline so far
@@ -17,6 +17,7 @@ The newest commit has the full README.
 | 2026-07-21 | Rolling meeting transcript and a labelled assistant prefix in chat                  |
 | 2026-07-21 | Streaming speech-to-text from meeting audio, with side-by-side engine comparison    |
 | 2026-09-12 | Tab-audio capture and in-extension transcription                                    |
+| 2026-09-13 | A real Google Meet call transcribed end to end                                      |
 
 ## Trying this snapshot
 

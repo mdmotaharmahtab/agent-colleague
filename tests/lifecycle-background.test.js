@@ -11,6 +11,9 @@ const backgroundSource = readFileSync(
 );
 const Meet = globalThis.UsefulNoteMeet;
 const SttState = globalThis.UsefulNoteSttState;
+const CURRENT_SOURCE_MARKER =
+  "sha256:ed8f17ff31a681ae71794a375338fa19f1c7ee8264bfdc4b4765b216d37ecf79";
+const TARGET_SOURCE_MARKER = `sha256:${"1".repeat(64)}`;
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -28,16 +31,37 @@ function deferred() {
 
 function createHarness(options = {}) {
   const store = options.store || {};
+  const localStore = options.localStore || {};
   const runtimeListeners = [];
   const removedListeners = [];
   const updatedListeners = [];
   const offscreenMessages = [];
   const tabMessages = [];
+  const tabStates = new Map(
+    (
+      options.tabs || [
+        {
+          id: 42,
+          url: "https://meet.google.com/abc-defg-hij",
+          mutedInfo: { muted: false, extensionId: null },
+        },
+        {
+          id: 77,
+          url: "https://meet.google.com/xyz-abcd-efg",
+          mutedInfo: { muted: false, extensionId: null },
+        },
+      ]
+    ).map((tab) => [tab.id, clone(tab)]),
+  );
+  let registeredScripts = clone(options.registeredScripts || []);
   let offscreenExists = Boolean(options.offscreenExists);
   let closeCount = 0;
+  let randomByte = 0;
 
   const chrome = {
     runtime: {
+      id: "usefulnote-test-extension",
+      reload: vi.fn(),
       getContexts: vi.fn(async () => {
         if (options.getContexts) return options.getContexts(offscreenExists);
         return offscreenExists ? [{ contextType: "OFFSCREEN_DOCUMENT" }] : [];
@@ -56,11 +80,30 @@ function createHarness(options = {}) {
         },
       },
     },
+    management: {
+      getSelf: vi.fn(async () => {
+        if (options.getSelf) return options.getSelf();
+        return { installType: options.installType || "development" };
+      }),
+    },
     storage: {
+      local: {
+        get: vi.fn(async (fields) => {
+          if (options.getLocal) return options.getLocal(fields);
+          return Object.fromEntries(fields.map((field) => [field, localStore[field]]));
+        }),
+      },
       session: {
-        get: vi.fn(async () => ({ stt: clone(store.stt) })),
+        get: vi.fn(async (fields) =>
+          Object.fromEntries(
+            (fields || Object.keys(store)).map((field) => [field, clone(store[field])]),
+          ),
+        ),
         set: vi.fn(async (value) => {
-          if (Object.hasOwn(value, "stt")) store.stt = clone(value.stt);
+          if (options.setSession) await options.setSession(value);
+          for (const [field, storedValue] of Object.entries(value)) {
+            store[field] = clone(storedValue);
+          }
         }),
       },
     },
@@ -78,7 +121,23 @@ function createHarness(options = {}) {
     tabs: {
       sendMessage: vi.fn(async (tabId, message) => {
         tabMessages.push({ tabId, message });
+        if (options.handleTabMessage) return options.handleTabMessage(tabId, message);
         return { ok: true };
+      }),
+      get: vi.fn(async (tabId) => {
+        if (!tabStates.has(tabId)) throw new Error("tab not found");
+        return clone(tabStates.get(tabId));
+      }),
+      update: vi.fn(async (tabId, update) => {
+        if (!tabStates.has(tabId)) throw new Error("tab not found");
+        const tab = tabStates.get(tabId);
+        if (typeof update.muted === "boolean") {
+          tab.mutedInfo = {
+            muted: update.muted,
+            extensionId: update.muted ? "usefulnote-test-extension" : null,
+          };
+        }
+        return clone(tab);
       }),
       onRemoved: {
         addListener(listener) {
@@ -91,6 +150,23 @@ function createHarness(options = {}) {
         },
       },
     },
+    scripting: {
+      getRegisteredContentScripts: vi.fn(async ({ ids }) =>
+        clone(registeredScripts.filter((script) => ids.includes(script.id))),
+      ),
+      unregisterContentScripts: vi.fn(async ({ ids }) => {
+        registeredScripts = registeredScripts.filter((script) => !ids.includes(script.id));
+      }),
+      registerContentScripts: vi.fn(async (scripts) => {
+        registeredScripts.push(...clone(scripts));
+      }),
+    },
+    tabCapture: {
+      getMediaStreamId: vi.fn(async (request) => {
+        if (options.getMediaStreamId) return options.getMediaStreamId(request);
+        return "configured-stream-id";
+      }),
+    },
   };
 
   vm.runInNewContext(backgroundSource, {
@@ -101,6 +177,15 @@ function createHarness(options = {}) {
     Promise,
     setTimeout,
     clearTimeout,
+    crypto: options.crypto || {
+      getRandomValues(bytes) {
+        for (let index = 0; index < bytes.length; index++) {
+          randomByte = (randomByte + 17) % 256;
+          bytes[index] = randomByte;
+        }
+        return bytes;
+      },
+    },
     importScripts() {},
     self: { UsefulNoteMeet: Meet, UsefulNoteSttState: SttState },
   });
@@ -120,6 +205,10 @@ function createHarness(options = {}) {
     tabMessages,
     removedListeners,
     updatedListeners,
+    tabStates,
+    get registeredScripts() {
+      return clone(registeredScripts);
+    },
     get closeCount() {
       return closeCount;
     },
@@ -155,6 +244,9 @@ function ready(message) {
   if (message.type === "AUDIO_CHECK_CANCEL") {
     return { ok: true, requestId: message.requestId };
   }
+  if (message.type === "BRIDGE_PCM") {
+    return { ok: true, sessionId: message.sessionId, sequence: message.sequence };
+  }
   return {
     ok: true,
     sessionId: message.sessionId,
@@ -171,9 +263,902 @@ function audioCheckPayload(overrides = {}) {
   };
 }
 
+function pageSender(overrides = {}) {
+  const url = overrides.url || "https://meet.google.com/abc-defg-hij";
+  return {
+    id: overrides.id || "usefulnote-test-extension",
+    frameId: overrides.frameId ?? 0,
+    url,
+    tab: {
+      id: overrides.tabId ?? 42,
+      url: overrides.tabUrl || url,
+    },
+  };
+}
+
 describe("background STT lifecycle", () => {
   beforeEach(() => vi.restoreAllMocks());
   afterEach(() => vi.useRealTimers());
+
+  it("reports the active exact-source marker only for a development install and a Meet sender", async () => {
+    const development = createHarness();
+    await expect(
+      development.dispatch(
+        {
+          type: "DEV_RELOAD_STATUS",
+          requestId: "reload-status-request-1",
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+        },
+        pageSender(),
+      ),
+    ).resolves.toEqual({ ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER });
+
+    const production = createHarness({ installType: "normal" });
+    await expect(
+      production.dispatch(
+        {
+          type: "DEV_RELOAD_STATUS",
+          requestId: "reload-status-request-2",
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+        },
+        pageSender(),
+      ),
+    ).resolves.toEqual({ ok: false, error: "dev_reload_not_development" });
+    expect(production.chrome.runtime.reload).not.toHaveBeenCalled();
+
+    await expect(
+      development.dispatch(
+        {
+          type: "DEV_RELOAD_STATUS",
+          requestId: "reload-status-request-3",
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+        },
+        pageSender({ url: "https://example.com/abc-defg-hij" }),
+      ),
+    ).resolves.toEqual({ ok: false, error: "dev_reload_invalid_request" });
+  });
+
+  it("acknowledges a one-time activation before scheduling one runtime reload", async () => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    const activationRequest = {
+      type: "DEV_RELOAD_ACTIVATE",
+      requestId: "reload-activation-request-1",
+      contentSourceMarker: CURRENT_SOURCE_MARKER,
+      currentSourceMarker: CURRENT_SOURCE_MARKER,
+      targetSourceMarker: TARGET_SOURCE_MARKER,
+    };
+    const activation = await harness.dispatch(activationRequest, pageSender());
+    expect(activation).toMatchObject({
+      ok: true,
+      backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+      targetSourceMarker: TARGET_SOURCE_MARKER,
+    });
+    expect(activation.activationId).toMatch(/^[a-f0-9]{32}$/);
+    expect(activation.activationToken).toMatch(/^[a-f0-9]{48}$/);
+
+    const confirmation = {
+      type: "DEV_RELOAD_CONFIRM",
+      requestId: activationRequest.requestId,
+      contentSourceMarker: CURRENT_SOURCE_MARKER,
+      currentSourceMarker: CURRENT_SOURCE_MARKER,
+      targetSourceMarker: TARGET_SOURCE_MARKER,
+      activationId: activation.activationId,
+      activationToken: activation.activationToken,
+    };
+    await expect(harness.dispatch(confirmation, pageSender())).resolves.toEqual({
+      ok: true,
+      backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+      targetSourceMarker: TARGET_SOURCE_MARKER,
+      activationId: activation.activationId,
+      reloadAfterMs: 250,
+    });
+    expect(harness.chrome.runtime.reload).not.toHaveBeenCalled();
+    await expect(harness.dispatch(confirmation, pageSender())).resolves.toEqual({
+      ok: false,
+      error: "dev_reload_activation_missing_or_used",
+    });
+    await vi.advanceTimersByTimeAsync(249);
+    expect(harness.chrome.runtime.reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(harness.chrome.runtime.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed for malformed, expired, cross-tab, and busy reload activation", async () => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    const base = {
+      type: "DEV_RELOAD_ACTIVATE",
+      requestId: "reload-activation-request-2",
+      contentSourceMarker: CURRENT_SOURCE_MARKER,
+      currentSourceMarker: CURRENT_SOURCE_MARKER,
+      targetSourceMarker: TARGET_SOURCE_MARKER,
+    };
+    await expect(
+      harness.dispatch({ ...base, targetSourceMarker: "bad" }, pageSender()),
+    ).resolves.toEqual({ ok: false, error: "dev_reload_invalid_request" });
+
+    const activation = await harness.dispatch(base, pageSender());
+    await vi.advanceTimersByTimeAsync(8001);
+    await expect(
+      harness.dispatch(
+        {
+          type: "DEV_RELOAD_CONFIRM",
+          requestId: base.requestId,
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+          currentSourceMarker: CURRENT_SOURCE_MARKER,
+          targetSourceMarker: TARGET_SOURCE_MARKER,
+          activationId: activation.activationId,
+          activationToken: activation.activationToken,
+        },
+        pageSender(),
+      ),
+    ).resolves.toEqual({ ok: false, error: "dev_reload_activation_expired" });
+
+    const crossTab = await harness.dispatch(
+      { ...base, requestId: "reload-activation-request-3" },
+      pageSender(),
+    );
+    await expect(
+      harness.dispatch(
+        {
+          type: "DEV_RELOAD_CONFIRM",
+          requestId: "reload-activation-request-3",
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+          currentSourceMarker: CURRENT_SOURCE_MARKER,
+          targetSourceMarker: TARGET_SOURCE_MARKER,
+          activationId: crossTab.activationId,
+          activationToken: crossTab.activationToken,
+        },
+        pageSender({ tabId: 77, url: "https://meet.google.com/xyz-abcd-efg" }),
+      ),
+    ).resolves.toEqual({ ok: false, error: "dev_reload_invalid_request" });
+
+    const busy = createHarness();
+    await busy.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "reload-busy-run", mode: "listener", state: "hooked" },
+      },
+      pageSender(),
+    );
+    await expect(busy.dispatch(base, pageSender())).resolves.toEqual({
+      ok: false,
+      error: "dev_reload_busy",
+    });
+    expect(busy.chrome.runtime.reload).not.toHaveBeenCalled();
+  });
+
+  it("registers the exact inert MAIN-world document-start bridge idempotently", async () => {
+    const harness = createHarness({
+      registeredScripts: [
+        {
+          id: "usefulnote-meet-audio-bridge",
+          matches: ["https://meet.google.com/*"],
+          js: ["wrong.js"],
+          runAt: "document_idle",
+          world: "ISOLATED",
+          persistAcrossSessions: true,
+        },
+      ],
+    });
+
+    await expect(harness.dispatch({ type: "BRIDGE_ENSURE_REGISTERED" })).resolves.toMatchObject({
+      ok: true,
+      status: "registered",
+    });
+    expect(harness.registeredScripts).toEqual([
+      {
+        id: "usefulnote-meet-audio-bridge",
+        matches: ["https://meet.google.com/*"],
+        js: ["src/meet-audio-bridge.js"],
+        runAt: "document_start",
+        world: "MAIN",
+        persistAcrossSessions: false,
+      },
+    ]);
+    const registerCalls = harness.chrome.scripting.registerContentScripts.mock.calls.length;
+    await harness.dispatch({ type: "BRIDGE_ENSURE_REGISTERED" });
+    expect(harness.chrome.scripting.registerContentScripts).toHaveBeenCalledTimes(registerCalls);
+  });
+
+  it("starts configured providers from an owned listener bridge without tabCapture", async () => {
+    const harness = createHarness({
+      localStore: { openaiKey: "openai-unit-secret" },
+      handleOffscreen: async (message) => ready(message),
+    });
+    const sender = pageSender();
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PAGE_READY",
+          payload: { runId: "listener-run", mode: "listener", state: "hooked" },
+        },
+        sender,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { state: "ready", mode: "listener" } });
+
+    const started = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "bridge-session", engineSetting: "openai" },
+      },
+      sender,
+    );
+    expect(started).toMatchObject({
+      ok: true,
+      session: {
+        sessionId: "bridge-session",
+        inputKind: "meet-page-pcm16",
+        status: "running",
+      },
+    });
+    expect(harness.chrome.tabCapture.getMediaStreamId).not.toHaveBeenCalled();
+    const offscreenStart = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(offscreenStart).toMatchObject({
+      bridgeInput: true,
+      bridgeRunId: "listener-run",
+      streamId: null,
+      sessionId: "bridge-session",
+      keys: { openai: "openai-unit-secret" },
+    });
+    expect(harness.tabMessages).toContainEqual({
+      tabId: 42,
+      message: {
+        type: "BRIDGE_CONTROL",
+        payload: {
+          runId: "listener-run",
+          mode: "listener",
+          sessionId: "bridge-session",
+          state: "start",
+        },
+      },
+    });
+
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_STATUS",
+          payload: {
+            runId: "listener-run",
+            mode: "listener",
+            sessionId: "bridge-session",
+            state: "running",
+          },
+        },
+        sender,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { state: "running" } });
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PCM",
+          payload: {
+            runId: "listener-run",
+            sessionId: "bridge-session",
+            sequence: 1,
+            sampleRate: 48000,
+            pcmBase64: "AAAA",
+          },
+        },
+        sender,
+      ),
+    ).resolves.toEqual({ ok: true, sequence: 1 });
+    expect(harness.store.meetAudioBridgeRuns[0]).toMatchObject({
+      runId: "listener-run",
+      sessionId: "bridge-session",
+      expectedSequence: 2,
+      state: "running",
+    });
+    await harness.dispatch({
+      type: "STT_TRANSCRIPT",
+      sessionId: "bridge-session",
+      payload: { provider: "openai", text: "bridge transcript", isFinal: true },
+    });
+    await expect(harness.dispatch({ type: "STT_GET_STATE" })).resolves.toMatchObject({
+      transcripts: {
+        openai: {
+          segments: [{ inputSource: { kind: "meet-page-pcm16", tabId: 42 } }],
+        },
+      },
+    });
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PCM",
+          payload: {
+            runId: "listener-run",
+            sessionId: "bridge-session",
+            sequence: 3,
+            sampleRate: 48000,
+            pcmBase64: "AAAA",
+          },
+        },
+        sender,
+      ),
+    ).resolves.toEqual({ ok: false, error: "bridge_sequence_invalid" });
+    expect(
+      harness.offscreenMessages.filter((message) => message.type === "BRIDGE_PCM"),
+    ).toHaveLength(1);
+    await expect(harness.dispatch({ type: "STT_GET_STATE" })).resolves.toMatchObject({
+      status: "stopped",
+      running: false,
+    });
+    await expect(harness.dispatch({ type: "BRIDGE_GET_STATE" }, sender)).resolves.toMatchObject({
+      runs: [],
+    });
+  });
+
+  it("rejects cross-tab and late listener PCM and cleans the bridge on owned stop", async () => {
+    const harness = createHarness({
+      localStore: { deepgramKey: "deepgram-unit-secret" },
+      handleOffscreen: async (message) => ready(message),
+    });
+    const owner = pageSender();
+    const other = pageSender({
+      tabId: 77,
+      url: "https://meet.google.com/xyz-abcd-efg",
+    });
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "listener-run", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "bridge-session", engineSetting: "deepgram" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "BRIDGE_STATUS",
+        payload: {
+          runId: "listener-run",
+          mode: "listener",
+          sessionId: "bridge-session",
+          state: "running",
+        },
+      },
+      owner,
+    );
+    const pcm = {
+      type: "BRIDGE_PCM",
+      payload: {
+        runId: "listener-run",
+        sessionId: "bridge-session",
+        sequence: 1,
+        sampleRate: 16000,
+        pcmBase64: "AAAA",
+      },
+    };
+    await expect(harness.dispatch(pcm, other)).resolves.toEqual({
+      ok: false,
+      error: "bridge_owner_mismatch",
+    });
+    await expect(harness.dispatch({ type: "STT_STOP_OWNED" }, owner)).resolves.toMatchObject({
+      ok: true,
+      session: { status: "stopped" },
+    });
+    await expect(harness.dispatch(pcm, owner)).resolves.toEqual({
+      ok: false,
+      error: "bridge_owner_mismatch",
+    });
+    await expect(harness.dispatch({ type: "BRIDGE_GET_STATE" }, owner)).resolves.toMatchObject({
+      registration: { status: "registered" },
+      runs: [],
+    });
+  });
+
+  it("releases a failed provider bridge, rejects late PCM, and permits a clean retry", async () => {
+    const harness = createHarness({
+      localStore: { deepgramKey: "deepgram-unit-secret" },
+      handleOffscreen: async (message) => ready(message),
+    });
+    const sender = pageSender();
+    const announce = () =>
+      harness.dispatch(
+        {
+          type: "BRIDGE_PAGE_READY",
+          payload: { runId: "listener-run", mode: "listener", state: "hooked" },
+        },
+        sender,
+      );
+    await announce();
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "failed-session", engineSetting: "deepgram" },
+      },
+      sender,
+    );
+
+    await expect(
+      harness.dispatch({
+        type: "STT_SESSION_FAILED",
+        sessionId: "failed-session",
+        provider: "deepgram",
+        error: "provider_connection_closed",
+      }),
+    ).resolves.toMatchObject({ ok: true, stale: false });
+    await expect(harness.dispatch({ type: "BRIDGE_GET_STATE" }, sender)).resolves.toMatchObject({
+      runs: [],
+      registration: { status: "registered" },
+    });
+    expect(harness.tabMessages).toContainEqual({
+      tabId: 42,
+      message: {
+        type: "BRIDGE_CONTROL",
+        payload: {
+          runId: "listener-run",
+          mode: "listener",
+          sessionId: "failed-session",
+          state: "cleanup",
+        },
+      },
+    });
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PCM",
+          payload: {
+            runId: "listener-run",
+            sessionId: "failed-session",
+            sequence: 1,
+            sampleRate: 16000,
+            pcmBase64: "AAAA",
+          },
+        },
+        sender,
+      ),
+    ).resolves.toEqual({ ok: false, error: "bridge_owner_mismatch" });
+
+    await announce();
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: { sessionId: "retry-session", engineSetting: "deepgram" },
+        },
+        sender,
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      session: { sessionId: "retry-session", status: "running" },
+    });
+    expect(harness.chrome.tabCapture.getMediaStreamId).not.toHaveBeenCalled();
+  });
+
+  it("releases a persisted terminal bridge when its tab navigates", async () => {
+    const now = Date.now();
+    const harness = createHarness({
+      store: {
+        stt: {
+          sessionId: "failed-session",
+          tabId: 42,
+          meetingCode: "abc-defg-hij",
+          inputKind: "meet-page-pcm16",
+          bridgeRunId: "listener-run",
+          status: "error",
+          running: false,
+          engines: ["deepgram"],
+          transcripts: { deepgram: { finalText: "", partial: "" } },
+          providers: { deepgram: { status: "error" } },
+          error: "provider_connection_closed",
+          startedAt: now - 1000,
+          stoppedAt: now,
+          updatedAt: now,
+        },
+        meetAudioBridgeRuns: [
+          {
+            runId: "listener-run",
+            mode: "listener",
+            tabId: 42,
+            meetingCode: "abc-defg-hij",
+            state: "error",
+            sessionId: "failed-session",
+            expectedSequence: 1,
+            previousMuted: null,
+            muteVerified: false,
+            muteOwned: false,
+            error: "bridge_page_failed",
+            createdAt: now - 1000,
+            expiresAt: now + 60000,
+          },
+        ],
+      },
+    });
+    harness.updatedListeners[0](42, { url: "https://example.com/after-meeting" });
+
+    await vi.waitFor(() => expect(harness.store.meetAudioBridgeRuns).toEqual([]));
+    expect(harness.tabMessages).toContainEqual({
+      tabId: 42,
+      message: {
+        type: "BRIDGE_CONTROL",
+        payload: {
+          runId: "listener-run",
+          mode: "listener",
+          sessionId: "failed-session",
+          state: "cleanup",
+        },
+      },
+    });
+  });
+
+  it("mutes a speaker tab, restores only its owned mute, and keeps the inert bridge registered", async () => {
+    const harness = createHarness();
+    const sender = pageSender();
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PAGE_READY",
+          payload: { runId: "speaker-run", mode: "speaker", state: "hooked" },
+        },
+        sender,
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      bridge: { mode: "speaker", muteVerified: true, state: "ready" },
+    });
+    expect(harness.chrome.tabs.update).toHaveBeenCalledWith(42, { muted: true });
+    expect(harness.tabStates.get(42).mutedInfo).toMatchObject({
+      muted: true,
+      extensionId: "usefulnote-test-extension",
+    });
+
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_STATUS",
+          payload: {
+            runId: "speaker-run",
+            mode: "speaker",
+            sessionId: null,
+            state: "cleaned",
+          },
+        },
+        sender,
+      ),
+    ).resolves.toMatchObject({ ok: true });
+    expect(harness.chrome.tabs.update).toHaveBeenLastCalledWith(42, { muted: false });
+    expect(harness.tabStates.get(42).mutedInfo.muted).toBe(false);
+    expect(harness.registeredScripts).toEqual([
+      expect.objectContaining({
+        id: "usefulnote-meet-audio-bridge",
+        runAt: "document_start",
+        world: "MAIN",
+      }),
+    ]);
+  });
+
+  it("does not override a later mute owner and clears speaker state when its tab closes", async () => {
+    const changedOwner = createHarness();
+    const sender = pageSender();
+    await changedOwner.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "speaker-run", mode: "speaker", state: "hooked" },
+      },
+      sender,
+    );
+    changedOwner.tabStates.get(42).mutedInfo = { muted: true, extensionId: "another-extension" };
+    await changedOwner.dispatch(
+      {
+        type: "BRIDGE_STATUS",
+        payload: {
+          runId: "speaker-run",
+          mode: "speaker",
+          sessionId: null,
+          state: "cleaned",
+        },
+      },
+      sender,
+    );
+    expect(changedOwner.chrome.tabs.update).toHaveBeenCalledTimes(1);
+    expect(changedOwner.tabStates.get(42).mutedInfo.extensionId).toBe("another-extension");
+
+    const closed = createHarness();
+    await closed.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "speaker-run", mode: "speaker", state: "hooked" },
+      },
+      sender,
+    );
+    closed.removedListeners[0](42);
+    await vi.waitFor(async () =>
+      expect(await closed.dispatch({ type: "BRIDGE_GET_STATE" })).toMatchObject({ runs: [] }),
+    );
+    await expect(closed.dispatch({ type: "BRIDGE_GET_STATE" })).resolves.toMatchObject({
+      runs: [],
+    });
+    expect(closed.chrome.tabs.update).toHaveBeenCalledTimes(1);
+    expect(closed.registeredScripts).toHaveLength(1);
+  });
+
+  it("recovers persisted speaker mute ownership after a worker restart", async () => {
+    const store = {};
+    const first = createHarness({ store });
+    const sender = pageSender();
+    await first.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "speaker-run", mode: "speaker", state: "hooked" },
+      },
+      sender,
+    );
+    expect(store.meetAudioBridgeRuns).toHaveLength(1);
+
+    const restarted = createHarness({
+      store,
+      tabs: [first.tabStates.get(42), first.tabStates.get(77)],
+    });
+    await expect(restarted.dispatch({ type: "BRIDGE_GET_STATE" }, sender)).resolves.toMatchObject({
+      runs: [{ runId: "speaker-run", mode: "speaker", muteVerified: true }],
+    });
+    await restarted.dispatch(
+      {
+        type: "BRIDGE_STATUS",
+        payload: {
+          runId: "speaker-run",
+          mode: "speaker",
+          sessionId: null,
+          state: "cleaned",
+        },
+      },
+      sender,
+    );
+    expect(restarted.chrome.tabs.update).toHaveBeenCalledWith(42, { muted: false });
+    expect(store.meetAudioBridgeRuns).toEqual([]);
+  });
+
+  it("starts from a main-frame Meet sender using only the selected saved fields", async () => {
+    const harness = createHarness({
+      localStore: {
+        deepgramKey: "unused-deepgram",
+        assemblyaiKey: "assembly-unit-secret",
+        openaiKey: "openai-unit-secret",
+      },
+      handleOffscreen: async (message) => ready(message),
+    });
+    const response = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "page-session",
+          engineSetting: "compare-openai",
+          tabId: 999,
+          meetingCode: "for-gedd-code",
+          streamId: "forged-stream",
+        },
+      },
+      pageSender(),
+    );
+
+    expect(response).toMatchObject({
+      ok: true,
+      session: {
+        sessionId: "page-session",
+        status: "running",
+        engines: ["openai", "assemblyai"],
+      },
+    });
+    expect(harness.chrome.storage.local.get).toHaveBeenCalledWith(["openaiKey", "assemblyaiKey"]);
+    expect(harness.chrome.tabCapture.getMediaStreamId).toHaveBeenCalledWith({ targetTabId: 42 });
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start).toMatchObject({
+      sessionId: "page-session",
+      tabId: 42,
+      meetingCode: "abc-defg-hij",
+      streamId: "configured-stream-id",
+      engines: ["openai", "assemblyai"],
+      keys: { openai: "openai-unit-secret", assemblyai: "assembly-unit-secret" },
+    });
+    expect(start.keys).not.toHaveProperty("deepgram");
+    expect(JSON.stringify(response)).not.toMatch(/unit-secret|deepgramKey|assemblyaiKey|openaiKey/);
+    expect(JSON.stringify(harness.store.stt)).not.toMatch(/unit-secret/);
+  });
+
+  it.each([
+    ["missing tab", {}],
+    ["subframe", pageSender({ frameId: 7 })],
+    ["non-Meet document", pageSender({ url: "https://example.com/abc-defg-hij" })],
+    ["mismatched tab URL", pageSender({ tabUrl: "https://meet.google.com/xyz-abcd-efg" })],
+  ])("rejects a configured start from an invalid %s sender", async (_label, sender) => {
+    const harness = createHarness({ localStore: { deepgramKey: "secret" } });
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: { sessionId: "page-session", engineSetting: "deepgram" },
+        },
+        sender,
+      ),
+    ).resolves.toEqual({ ok: false, error: "invalid_page_sender" });
+    expect(harness.chrome.storage.local.get).not.toHaveBeenCalled();
+    expect(harness.chrome.tabCapture.getMediaStreamId).not.toHaveBeenCalled();
+  });
+
+  it("fails before capture when the selected saved credential is missing", async () => {
+    const harness = createHarness({ localStore: { deepgramKey: "unselected" } });
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: { sessionId: "page-session", engineSetting: "openai" },
+        },
+        pageSender(),
+      ),
+    ).resolves.toEqual({ ok: false, error: "missing_api_key" });
+    expect(harness.chrome.storage.local.get).toHaveBeenCalledWith(["openaiKey"]);
+    expect(harness.chrome.tabCapture.getMediaStreamId).not.toHaveBeenCalled();
+    expect(harness.offscreenMessages.some((message) => message.type === "START")).toBe(false);
+  });
+
+  it("rejects an unknown configured engine before reading local settings", async () => {
+    const harness = createHarness({ localStore: { deepgramKey: "secret" } });
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: { sessionId: "page-session", engineSetting: "unknown-provider" },
+        },
+        pageSender(),
+      ),
+    ).resolves.toEqual({ ok: false, error: "invalid_engines" });
+    expect(harness.chrome.storage.local.get).not.toHaveBeenCalled();
+    expect(harness.chrome.tabCapture.getMediaStreamId).not.toHaveBeenCalled();
+  });
+
+  it("sanitizes a tab-capture grant failure without starting providers", async () => {
+    const harness = createHarness({
+      localStore: { openaiKey: "openai-unit-secret" },
+      getMediaStreamId: async () => {
+        throw new Error("capture denied near openai-unit-secret");
+      },
+    });
+    const response = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "page-session", engineSetting: "openai" },
+      },
+      pageSender(),
+    );
+    expect(response).toEqual({ ok: false, error: "tab_capture_unavailable" });
+    expect(JSON.stringify(response)).not.toContain("openai-unit-secret");
+    expect(harness.offscreenMessages.some((message) => message.type === "START")).toBe(false);
+  });
+
+  it.each([
+    ["page stop", { type: "STT_STOP_OWNED" }],
+    [
+      "meeting leave",
+      { type: "STT_MEETING_LEFT", meetingCode: "abc-defg-hij", reason: "presence_lost" },
+    ],
+  ])("does not resurrect a configured start cancelled by %s", async (_label, cancelMessage) => {
+    const capture = deferred();
+    const harness = createHarness({
+      localStore: { deepgramKey: "deepgram-unit-secret" },
+      getMediaStreamId: () => capture.promise,
+      handleOffscreen: async (message) => ready(message),
+    });
+    const sender = pageSender();
+    const starting = harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "page-session", engineSetting: "deepgram" },
+      },
+      sender,
+    );
+    await vi.waitFor(() => expect(harness.chrome.tabCapture.getMediaStreamId).toHaveBeenCalled());
+
+    await expect(harness.dispatch(cancelMessage, sender)).resolves.toMatchObject({ ok: true });
+    capture.resolve("late-stream-id");
+    await expect(starting).resolves.toEqual({ ok: false, error: "start_cancelled" });
+    expect(harness.offscreenMessages.some((message) => message.type === "START")).toBe(false);
+    await expect(harness.dispatch({ type: "STT_GET_STATE" })).resolves.toMatchObject({
+      status: "stopped",
+      running: false,
+    });
+  });
+
+  it("keeps retained state and stop sender-scoped across Meet tabs", async () => {
+    const harness = createHarness({
+      localStore: { deepgramKey: "deepgram-unit-secret" },
+      handleOffscreen: async (message) => ready(message),
+    });
+    const owner = pageSender();
+    const other = pageSender({
+      tabId: 77,
+      url: "https://meet.google.com/xyz-abcd-efg",
+    });
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "page-session", engineSetting: "deepgram" },
+      },
+      owner,
+    );
+    await harness.dispatch({
+      type: "STT_TRANSCRIPT",
+      sessionId: "page-session",
+      payload: { provider: "deepgram", text: "owner transcript", isFinal: true },
+    });
+
+    await expect(harness.dispatch({ type: "STT_GET_OWNED_STATE" }, other)).resolves.toEqual({
+      ok: false,
+      error: "not_session_owner",
+    });
+    await expect(harness.dispatch({ type: "STT_STOP_OWNED" }, other)).resolves.toEqual({
+      ok: false,
+      error: "not_session_owner",
+    });
+    await expect(harness.dispatch({ type: "STT_GET_OWNED_STATE" }, owner)).resolves.toMatchObject({
+      sessionId: "page-session",
+      status: "running",
+      transcripts: { deepgram: { finalText: "owner transcript" } },
+    });
+    await expect(harness.dispatch({ type: "STT_STOP_OWNED" }, owner)).resolves.toMatchObject({
+      ok: true,
+      session: { sessionId: "page-session", status: "stopped" },
+    });
+  });
+
+  it("does not return a replacement tab snapshot after an owned stop", async () => {
+    const stoppedWriteReached = deferred();
+    const releaseStoppedWrite = deferred();
+    let held = false;
+    const harness = createHarness({
+      handleOffscreen: async (message) => ready(message),
+      async setSession(value) {
+        if (!held && value.stt?.sessionId === "session-a" && value.stt?.status === "stopped") {
+          held = true;
+          stoppedWriteReached.resolve();
+          await releaseStoppedWrite.promise;
+        }
+      },
+    });
+    await harness.dispatch({
+      type: "STT_START",
+      payload: startPayload({ sessionId: "session-a" }),
+    });
+    await harness.dispatch({
+      type: "STT_TRANSCRIPT",
+      sessionId: "session-a",
+      payload: { provider: "deepgram", text: "tab A retained", isFinal: true },
+    });
+
+    const stoppingA = harness.dispatch({ type: "STT_STOP_OWNED" }, pageSender());
+    await stoppedWriteReached.promise;
+    const startingB = harness.dispatch({
+      type: "STT_START",
+      payload: startPayload({
+        sessionId: "session-b",
+        tabId: 77,
+        meetingCode: "xyz-abcd-efg",
+        streamId: "stream-b",
+      }),
+    });
+    releaseStoppedWrite.resolve();
+
+    await expect(stoppingA).resolves.toMatchObject({
+      ok: true,
+      session: {
+        sessionId: "session-a",
+        status: "stopped",
+        transcripts: { deepgram: { finalText: "tab A retained" } },
+      },
+    });
+    const stoppedResponse = await stoppingA;
+    expect(JSON.stringify(stoppedResponse)).not.toMatch(/session-b|xyz-abcd-efg/);
+    await expect(startingB).resolves.toMatchObject({
+      ok: true,
+      session: { sessionId: "session-b", tabId: 77, meetingCode: "xyz-abcd-efg" },
+    });
+  });
 
   it("accepts OpenAI as an additive engine without persisting its API key", async () => {
     const harness = createHarness({

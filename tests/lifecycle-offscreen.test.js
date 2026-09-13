@@ -119,6 +119,7 @@ function createHarness(providerOverrides = {}) {
     setInterval,
     clearInterval,
     Date,
+    atob: (value) => Buffer.from(value, "base64").toString("binary"),
     navigator: {
       mediaDevices: { getUserMedia },
     },
@@ -185,6 +186,21 @@ function audioCheckMessage(overrides = {}) {
   };
 }
 
+function bridgeStartMessage(overrides = {}) {
+  return startMessage({
+    streamId: null,
+    bridgeInput: true,
+    bridgeRunId: "listener-run",
+    ...overrides,
+  });
+}
+
+function pcmBase64(samples) {
+  const bytes = Buffer.alloc(samples.length * 2);
+  samples.forEach((sample, index) => bytes.writeInt16LE(sample, index * 2));
+  return bytes.toString("base64");
+}
+
 function processAudioFrame(harness, value, length = 4096) {
   const input = new Float32Array(length);
   input.fill(value);
@@ -212,6 +228,127 @@ describe("offscreen capture lifecycle", () => {
         providers: { deepgram: { status: "ready" } },
       },
     });
+  });
+
+  it("starts bridge providers without tab capture and relays sequential PCM", async () => {
+    const deepgramClient = fakeClient("deepgram", {
+      audioTransport: "websocket-pcm16-binary",
+      pcmSampleRate: 16000,
+    });
+    const harness = createHarness({
+      deepgram: { createClient: vi.fn(async () => deepgramClient) },
+    });
+
+    await expect(harness.dispatch(bridgeStartMessage())).resolves.toMatchObject({
+      ok: true,
+      sessionId: "session-current",
+      providers: { deepgram: { status: "ready" } },
+    });
+    expect(harness.getUserMedia).not.toHaveBeenCalled();
+    expect(harness.AudioContext).not.toHaveBeenCalled();
+
+    const first = pcmBase64([0, 16384, -16384]);
+    await expect(
+      harness.dispatch({
+        target: "offscreen",
+        type: "BRIDGE_PCM",
+        runId: "listener-run",
+        sessionId: "session-current",
+        sequence: 1,
+        sampleRate: 48000,
+        pcmBase64: first,
+      }),
+    ).resolves.toEqual({ ok: true, sessionId: "session-current", sequence: 1 });
+    expect(harness.toPcm16).toHaveBeenCalledOnce();
+    expect(harness.toPcm16.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ 0: 0, 1: expect.closeTo(0.5, 3), 2: expect.closeTo(-0.5, 3) }),
+    );
+    expect(harness.toPcm16.mock.calls[0].slice(1)).toEqual([48000, 16000]);
+    expect(deepgramClient.sendAudio).toHaveBeenCalledOnce();
+  });
+
+  it("fails closed on bridge sequence, sample-rate, format, and late-session errors", async () => {
+    for (const [label, message, error] of [
+      [
+        "sequence",
+        { sequence: 2, sampleRate: 16000, pcmBase64: "AAAA" },
+        "bridge_sequence_invalid",
+      ],
+      [
+        "sample rate",
+        { sequence: 1, sampleRate: 7999, pcmBase64: "AAAA" },
+        "bridge_sample_rate_invalid",
+      ],
+      ["format", { sequence: 1, sampleRate: 16000, pcmBase64: "%%%=" }, "bridge_pcm_invalid"],
+    ]) {
+      const harness = createHarness();
+      await harness.dispatch(bridgeStartMessage());
+      await expect(
+        harness.dispatch({
+          target: "offscreen",
+          type: "BRIDGE_PCM",
+          runId: "listener-run",
+          sessionId: "session-current",
+          ...message,
+        }),
+        label,
+      ).resolves.toMatchObject({ ok: false, error });
+      expect(
+        harness.runtimeMessages.some(
+          (runtimeMessage) =>
+            runtimeMessage.type === "STT_SESSION_FAILED" && runtimeMessage.error === error,
+        ),
+      ).toBe(true);
+    }
+
+    const stopped = createHarness();
+    await stopped.dispatch(bridgeStartMessage());
+    await stopped.dispatch({ target: "offscreen", type: "STOP", sessionId: "session-current" });
+    await expect(
+      stopped.dispatch({
+        target: "offscreen",
+        type: "BRIDGE_PCM",
+        runId: "listener-run",
+        sessionId: "session-current",
+        sequence: 1,
+        sampleRate: 16000,
+        pcmBase64: "AAAA",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      sessionId: "session-current",
+      error: "bridge_session_mismatch",
+    });
+  });
+
+  it("caps bridge PCM at 120 seconds", async () => {
+    const harness = createHarness();
+    await harness.dispatch(bridgeStartMessage());
+    const chunk = pcmBase64(Array(12000).fill(1000));
+    for (let sequence = 1; sequence <= 80; sequence++) {
+      await expect(
+        harness.dispatch({
+          target: "offscreen",
+          type: "BRIDGE_PCM",
+          runId: "listener-run",
+          sessionId: "session-current",
+          sequence,
+          sampleRate: 8000,
+          pcmBase64: chunk,
+        }),
+      ).resolves.toMatchObject({ ok: true, sequence });
+    }
+    await expect(
+      harness.dispatch({
+        target: "offscreen",
+        type: "BRIDGE_PCM",
+        runId: "listener-run",
+        sessionId: "session-current",
+        sequence: 81,
+        sampleRate: 8000,
+        pcmBase64: chunk,
+      }),
+    ).resolves.toMatchObject({ ok: false, error: "bridge_duration_exceeded" });
   });
 
   it("keeps a legacy-only PCM graph and client at 16 kHz", async () => {

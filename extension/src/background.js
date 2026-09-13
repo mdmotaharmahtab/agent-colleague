@@ -4,6 +4,8 @@
  * state-mutation queue, so a correlated STOP can cancel START immediately.
  */
 
+// Autonomous reload proof generation 1: marker-only source change.
+
 importScripts("meet.js", "stt/state.js");
 const Meet = self.UsefulNoteMeet;
 const SttState = self.UsefulNoteSttState;
@@ -14,7 +16,39 @@ const OPENAI_START_TIMEOUT_MS = 30000;
 const STOP_TIMEOUT_MS = 2500;
 const AUDIO_CHECK_TIMEOUT_MS = 6000;
 const VALID_ENGINES = new Set(["deepgram", "assemblyai", "openai"]);
+const LOCAL_FIELD_FOR_ENGINE = Object.freeze({
+  deepgram: "deepgramKey",
+  assemblyai: "assemblyaiKey",
+  openai: "openaiKey",
+});
+const BRIDGE_SCRIPT_ID = "usefulnote-meet-audio-bridge";
+const BRIDGE_RUNS_STORAGE_KEY = "meetAudioBridgeRuns";
+const BRIDGE_SCRIPT_SPEC = Object.freeze({
+  id: BRIDGE_SCRIPT_ID,
+  matches: ["https://meet.google.com/*"],
+  js: ["src/meet-audio-bridge.js"],
+  runAt: "document_start",
+  world: "MAIN",
+  persistAcrossSessions: false,
+});
+const BRIDGE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const BRIDGE_MAX_PCM_BASE64_CHARS = 32768;
+const BRIDGE_STATES = new Set([
+  "hooked",
+  "ready",
+  "providers_ready",
+  "running",
+  "complete",
+  "error",
+  "cleaned",
+]);
 const ACTIVE_AUDIO_CHECK_STATUSES = new Set(["starting", "running", "stopping"]);
+const SOURCE_MARKER =
+  "sha256:" + "ed8f17ff31a681ae71794a375338fa19f1c7ee8264bfdc4b4765b216d37ecf79";
+const SOURCE_MARKER_RE = /^sha256:[a-f0-9]{64}$/;
+const DEV_RELOAD_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
+const DEV_RELOAD_ACTIVATION_TTL_MS = 8000;
+const DEV_RELOAD_DELAY_MS = 250;
 
 let offscreenReady = null;
 let offscreenOwnerSessionId = null;
@@ -24,11 +58,22 @@ let recoveryPromise = null;
 let recoveryComplete = false;
 let stateQueue = Promise.resolve();
 let currentAttempt = null;
+let currentConfiguredAttempt = null;
 const cleanupTasks = new Map();
 let offscreenAudioCheckRequestId = null;
 let currentAudioCheckAttempt = null;
 const audioCleanupTasks = new Map();
 let audioCheckState = stoppedAudioCheck();
+const bridgeRuns = new Map();
+const bridgeQueues = new Map();
+let bridgeRegistrationPromise = null;
+let bridgeRegistrationState = { status: "unknown", error: null };
+let bridgeRunsLoaded = false;
+let bridgeRunsLoadPromise = null;
+let bridgeSaveQueue = Promise.resolve();
+let devReloadActivation = null;
+let acknowledgedDevReload = null;
+let devReloadScheduled = false;
 
 function now() {
   return Date.now();
@@ -248,6 +293,611 @@ async function sessionSnapshot() {
   await stateQueue.catch(() => {});
   const session = await loadSession();
   return JSON.parse(JSON.stringify(session));
+}
+
+function sanitizeProviderForPage(provider) {
+  if (!provider || typeof provider !== "object") return {};
+  const safe = {};
+  for (const field of ["status", "streamId", "model", "transport", "inputKind"]) {
+    if (typeof provider[field] === "string") safe[field] = provider[field];
+  }
+  for (const field of ["lastSequence", "lastTranscriptAt", "lastTurnId", "pcmSampleRate"]) {
+    if (Number.isFinite(provider[field])) safe[field] = provider[field];
+  }
+  if (typeof provider.speakerLabels === "boolean") safe.speakerLabels = provider.speakerLabels;
+  if (Array.isArray(provider.lastSpeakerLabels)) {
+    safe.lastSpeakerLabels = provider.lastSpeakerLabels
+      .filter((value) => typeof value === "string" || Number.isFinite(value))
+      .slice(-64);
+  }
+  return safe;
+}
+
+function sanitizeSessionForPage(raw) {
+  const session = normalizeSession(raw);
+  const engines = session.engines.filter((engine) => VALID_ENGINES.has(engine));
+  return {
+    sessionId: session.sessionId,
+    inputKind: session.sessionId
+      ? ["meet-tab-audio", "meet-page-pcm16"].includes(session.inputKind)
+        ? session.inputKind
+        : "meet-tab-audio"
+      : null,
+    status: session.status,
+    running: session.running,
+    engines,
+    transcripts: Object.fromEntries(
+      engines.map((engine) => [engine, SttState.normalizeEntry(session.transcripts[engine])]),
+    ),
+    providers: Object.fromEntries(
+      engines.map((engine) => [engine, sanitizeProviderForPage(session.providers[engine])]),
+    ),
+    error: session.status === "error" ? "transcription_failed" : null,
+    startedAt: Number.isFinite(session.startedAt) ? session.startedAt : null,
+    stoppedAt: Number.isFinite(session.stoppedAt) ? session.stoppedAt : null,
+    updatedAt: Number.isFinite(session.updatedAt) ? session.updatedAt : null,
+  };
+}
+
+function sanitizeOperationForPage(result) {
+  if (!result || typeof result !== "object") return { ok: false, error: "operation_failed" };
+  const allowedErrors = new Set([
+    "audio_check_busy",
+    "configured_start_busy",
+    "missing_api_key",
+    "resource_cleanup_pending",
+    "session_busy",
+    "start_cancelled",
+  ]);
+  return {
+    ok: result.ok === true,
+    ...(result.already === true ? { already: true } : {}),
+    ...(result.stale === true ? { stale: true } : {}),
+    ...(typeof result.error === "string"
+      ? { error: allowedErrors.has(result.error) ? result.error : "operation_failed" }
+      : {}),
+    ...(result.session ? { session: sanitizeSessionForPage(result.session) } : {}),
+  };
+}
+
+function sanitizeOwnedOperationForPage(result, identity, expectedSessionId, fallbackSession) {
+  if (result?.session) {
+    const session = normalizeSession(result.session);
+    if (session.sessionId !== expectedSessionId || !ownsPageSession(session, identity)) {
+      if (fallbackSession) {
+        return sanitizeOperationForPage({ ...result, session: fallbackSession });
+      }
+      return { ok: false, error: "not_session_owner" };
+    }
+  }
+  return sanitizeOperationForPage(result);
+}
+
+function pageSenderIdentity(sender) {
+  if (!sender?.tab || !Number.isInteger(sender.tab.id) || sender.frameId !== 0) {
+    return { ok: false, error: "invalid_page_sender" };
+  }
+  const documentCode = Meet.getMeetingCode(sender.url);
+  const tabCode = Meet.getMeetingCode(sender.tab.url);
+  if (!documentCode || !tabCode || documentCode !== tabCode) {
+    return { ok: false, error: "invalid_page_sender" };
+  }
+  return { ok: true, tabId: sender.tab.id, meetingCode: documentCode };
+}
+
+function devReloadSenderIdentity(sender) {
+  if (sender?.id !== chrome.runtime.id) {
+    return { ok: false, error: "dev_reload_invalid_request" };
+  }
+  const identity = pageSenderIdentity(sender);
+  return identity.ok ? identity : { ok: false, error: "dev_reload_invalid_request" };
+}
+
+async function requireDevelopmentInstall() {
+  if (!chrome.management?.getSelf) {
+    return { ok: false, error: "dev_reload_not_available" };
+  }
+  try {
+    const selfInfo = await chrome.management.getSelf();
+    return selfInfo?.installType === "development"
+      ? { ok: true }
+      : { ok: false, error: "dev_reload_not_development" };
+  } catch {
+    return { ok: false, error: "dev_reload_not_available" };
+  }
+}
+
+function validDevReloadBase(message) {
+  return Boolean(
+    DEV_RELOAD_REQUEST_ID_RE.test(message?.requestId || "") &&
+    message.contentSourceMarker === SOURCE_MARKER,
+  );
+}
+
+function randomHex(byteLength) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function devReloadBusy() {
+  await Promise.all([ensureRecovered(), ensureBridgeRunsLoaded()]);
+  const session = await sessionSnapshot();
+  return Boolean(
+    SttState.isActiveStatus(session.status) ||
+    currentAttempt ||
+    currentConfiguredAttempt ||
+    cleanupTasks.size > 0 ||
+    offscreenOwnerSessionId ||
+    ACTIVE_AUDIO_CHECK_STATUSES.has(audioCheckState.status) ||
+    currentAudioCheckAttempt ||
+    audioCleanupTasks.size > 0 ||
+    offscreenAudioCheckRequestId ||
+    bridgeRuns.size > 0 ||
+    bridgeQueues.size > 0,
+  );
+}
+
+async function devReloadStatus(message, sender) {
+  const identity = devReloadSenderIdentity(sender);
+  if (!identity.ok || !validDevReloadBase(message)) {
+    return { ok: false, error: "dev_reload_invalid_request" };
+  }
+  const development = await requireDevelopmentInstall();
+  if (!development.ok) return development;
+  return { ok: true, backgroundSourceMarker: SOURCE_MARKER };
+}
+
+async function activateDevReload(message, sender) {
+  const identity = devReloadSenderIdentity(sender);
+  if (
+    !identity.ok ||
+    !validDevReloadBase(message) ||
+    message.currentSourceMarker !== SOURCE_MARKER ||
+    !SOURCE_MARKER_RE.test(message.targetSourceMarker || "") ||
+    message.targetSourceMarker === SOURCE_MARKER
+  ) {
+    return { ok: false, error: "dev_reload_invalid_request" };
+  }
+  const development = await requireDevelopmentInstall();
+  if (!development.ok) return development;
+  if (devReloadScheduled || acknowledgedDevReload) {
+    return { ok: false, error: "dev_reload_busy" };
+  }
+  if (devReloadActivation?.expiresAt > now()) {
+    return { ok: false, error: "dev_reload_activation_busy" };
+  }
+  devReloadActivation = null;
+  if (await devReloadBusy()) return { ok: false, error: "dev_reload_busy" };
+
+  devReloadActivation = {
+    requestId: message.requestId,
+    activationId: randomHex(16),
+    activationToken: randomHex(24),
+    tabId: identity.tabId,
+    meetingCode: identity.meetingCode,
+    currentSourceMarker: SOURCE_MARKER,
+    targetSourceMarker: message.targetSourceMarker,
+    expiresAt: now() + DEV_RELOAD_ACTIVATION_TTL_MS,
+  };
+  return {
+    ok: true,
+    backgroundSourceMarker: SOURCE_MARKER,
+    targetSourceMarker: devReloadActivation.targetSourceMarker,
+    activationId: devReloadActivation.activationId,
+    activationToken: devReloadActivation.activationToken,
+    expiresAt: devReloadActivation.expiresAt,
+  };
+}
+
+async function confirmDevReload(message, sender) {
+  const identity = devReloadSenderIdentity(sender);
+  if (!identity.ok || !validDevReloadBase(message)) {
+    return { ok: false, error: "dev_reload_invalid_request" };
+  }
+  const development = await requireDevelopmentInstall();
+  if (!development.ok) return development;
+  const activation = devReloadActivation;
+  if (!activation) {
+    return { ok: false, error: "dev_reload_activation_missing_or_used" };
+  }
+  devReloadActivation = null;
+  if (activation.expiresAt <= now()) {
+    return { ok: false, error: "dev_reload_activation_expired" };
+  }
+  if (
+    activation.requestId !== message.requestId ||
+    activation.activationId !== message.activationId ||
+    activation.activationToken !== message.activationToken ||
+    activation.tabId !== identity.tabId ||
+    activation.meetingCode !== identity.meetingCode ||
+    activation.currentSourceMarker !== message.currentSourceMarker ||
+    activation.targetSourceMarker !== message.targetSourceMarker
+  ) {
+    return { ok: false, error: "dev_reload_invalid_request" };
+  }
+  if (devReloadScheduled || acknowledgedDevReload || (await devReloadBusy())) {
+    return { ok: false, error: "dev_reload_busy" };
+  }
+  acknowledgedDevReload = {
+    activationId: activation.activationId,
+    targetSourceMarker: activation.targetSourceMarker,
+  };
+  return {
+    ok: true,
+    backgroundSourceMarker: SOURCE_MARKER,
+    targetSourceMarker: activation.targetSourceMarker,
+    activationId: activation.activationId,
+    reloadAfterMs: DEV_RELOAD_DELAY_MS,
+  };
+}
+
+function scheduleAcknowledgedDevReload(activationId) {
+  if (acknowledgedDevReload?.activationId !== activationId || devReloadScheduled) return;
+  acknowledgedDevReload = null;
+  devReloadScheduled = true;
+  setTimeout(() => {
+    try {
+      chrome.runtime.reload();
+    } catch {
+      devReloadScheduled = false;
+    }
+  }, DEV_RELOAD_DELAY_MS);
+}
+
+function ownsPageSession(session, identity) {
+  return session.tabId === identity.tabId && session.meetingCode === identity.meetingCode;
+}
+
+function configuredEngines(engineSetting) {
+  if (typeof engineSetting !== "string" || !engineSetting) return null;
+  const engines = SttState.enginesFor(engineSetting);
+  if (
+    !Array.isArray(engines) ||
+    !engines.length ||
+    new Set(engines).size !== engines.length ||
+    engines.some((engine) => !VALID_ENGINES.has(engine))
+  ) {
+    return null;
+  }
+  return engines;
+}
+
+function configuredAttemptOwnedBy(identity) {
+  return Boolean(
+    currentConfiguredAttempt &&
+    currentConfiguredAttempt.tabId === identity.tabId &&
+    currentConfiguredAttempt.meetingCode === identity.meetingCode,
+  );
+}
+
+function cancelConfiguredAttempt(tabId, meetingCode) {
+  if (
+    currentConfiguredAttempt &&
+    currentConfiguredAttempt.tabId === tabId &&
+    (!meetingCode || currentConfiguredAttempt.meetingCode === meetingCode)
+  ) {
+    currentConfiguredAttempt.cancelled = true;
+    return true;
+  }
+  return false;
+}
+
+function persistedBridgeRun(run) {
+  return {
+    runId: run.runId,
+    mode: run.mode,
+    tabId: run.tabId,
+    meetingCode: run.meetingCode,
+    state: run.state,
+    sessionId: run.sessionId || null,
+    expectedSequence: run.expectedSequence,
+    previousMuted: run.previousMuted,
+    muteVerified: Boolean(run.muteVerified),
+    muteOwned: Boolean(run.muteOwned),
+    error: run.error || null,
+    createdAt: run.createdAt,
+    expiresAt: run.expiresAt,
+  };
+}
+
+function normalizePersistedBridgeRun(raw) {
+  if (
+    !raw ||
+    !BRIDGE_ID_RE.test(raw.runId || "") ||
+    !["listener", "speaker"].includes(raw.mode) ||
+    !Number.isInteger(raw.tabId) ||
+    typeof raw.meetingCode !== "string" ||
+    Meet.getMeetingCode(`https://meet.google.com/${raw.meetingCode}`) !== raw.meetingCode ||
+    !BRIDGE_STATES.has(raw.state) ||
+    !Number.isSafeInteger(raw.expectedSequence) ||
+    raw.expectedSequence < 1 ||
+    !Number.isFinite(raw.expiresAt)
+  ) {
+    return null;
+  }
+  return {
+    runId: raw.runId,
+    mode: raw.mode,
+    tabId: raw.tabId,
+    meetingCode: raw.meetingCode,
+    state: raw.state,
+    sessionId: BRIDGE_ID_RE.test(raw.sessionId || "") ? raw.sessionId : null,
+    expectedSequence: raw.expectedSequence,
+    previousMuted: typeof raw.previousMuted === "boolean" ? raw.previousMuted : null,
+    muteVerified: Boolean(raw.muteVerified),
+    muteOwned: Boolean(raw.muteOwned),
+    error: typeof raw.error === "string" ? raw.error.slice(0, 64) : null,
+    createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : now(),
+    expiresAt: raw.expiresAt,
+  };
+}
+
+async function saveBridgeRuns() {
+  const snapshot = [...bridgeRuns.values()].map(persistedBridgeRun);
+  const operation = bridgeSaveQueue
+    .catch(() => {})
+    .then(() =>
+      chrome.storage.session.set({
+        [BRIDGE_RUNS_STORAGE_KEY]: snapshot,
+      }),
+    );
+  bridgeSaveQueue = operation.catch(() => {});
+  await operation;
+}
+
+async function ensureBridgeRunsLoaded() {
+  if (bridgeRunsLoaded) return;
+  if (!bridgeRunsLoadPromise) {
+    const pending = (async () => {
+      const data = await chrome.storage.session.get([BRIDGE_RUNS_STORAGE_KEY]);
+      const stored = Array.isArray(data[BRIDGE_RUNS_STORAGE_KEY])
+        ? data[BRIDGE_RUNS_STORAGE_KEY]
+        : [];
+      for (const value of stored) {
+        const run = normalizePersistedBridgeRun(value);
+        if (run) bridgeRuns.set(run.runId, run);
+      }
+      bridgeRunsLoaded = true;
+      const expired = [...bridgeRuns.values()].filter((run) => run.expiresAt <= now());
+      for (const run of expired) {
+        await releaseBridgeRun(run.runId, "bridge_expired");
+      }
+    })().finally(() => {
+      if (bridgeRunsLoadPromise === pending) bridgeRunsLoadPromise = null;
+    });
+    bridgeRunsLoadPromise = pending;
+  }
+  await bridgeRunsLoadPromise;
+}
+
+function bridgeSpecMatches(script) {
+  return Boolean(
+    script &&
+    script.id === BRIDGE_SCRIPT_SPEC.id &&
+    script.runAt === BRIDGE_SCRIPT_SPEC.runAt &&
+    script.world === BRIDGE_SCRIPT_SPEC.world &&
+    script.persistAcrossSessions === false &&
+    JSON.stringify(script.matches) === JSON.stringify(BRIDGE_SCRIPT_SPEC.matches) &&
+    JSON.stringify(script.js) === JSON.stringify(BRIDGE_SCRIPT_SPEC.js),
+  );
+}
+
+async function ensureBridgeRegistration() {
+  if (!chrome.scripting?.registerContentScripts) {
+    bridgeRegistrationState = { status: "unavailable", error: "registration_unavailable" };
+    return { ok: false, ...bridgeRegistrationState };
+  }
+  if (!bridgeRegistrationPromise) {
+    const pending = (async () => {
+      try {
+        const scripts = await chrome.scripting.getRegisteredContentScripts({
+          ids: [BRIDGE_SCRIPT_ID],
+        });
+        if (scripts.length !== 1 || !bridgeSpecMatches(scripts[0])) {
+          if (scripts.length) {
+            await chrome.scripting.unregisterContentScripts({ ids: [BRIDGE_SCRIPT_ID] });
+          }
+          await chrome.scripting.registerContentScripts([{ ...BRIDGE_SCRIPT_SPEC }]);
+        }
+        bridgeRegistrationState = { status: "registered", error: null };
+        return { ok: true, ...bridgeRegistrationState };
+      } catch {
+        bridgeRegistrationState = { status: "error", error: "registration_failed" };
+        return { ok: false, ...bridgeRegistrationState };
+      }
+    })().finally(() => {
+      if (bridgeRegistrationPromise === pending) bridgeRegistrationPromise = null;
+    });
+    bridgeRegistrationPromise = pending;
+  }
+  return bridgeRegistrationPromise;
+}
+
+function sanitizeBridgeRun(run) {
+  return {
+    runId: run.runId,
+    mode: run.mode,
+    state: run.state,
+    sessionId: run.sessionId || null,
+    expectedSequence: run.expectedSequence,
+    muteVerified: run.mode === "speaker" ? Boolean(run.muteVerified) : null,
+    error: run.error || null,
+  };
+}
+
+function bridgeStateSnapshot(runs = [...bridgeRuns.values()]) {
+  return {
+    registration: { ...bridgeRegistrationState },
+    runs: runs.map(sanitizeBridgeRun),
+  };
+}
+
+function bridgeRunForIdentity(identity, mode) {
+  return [...bridgeRuns.values()].find(
+    (run) =>
+      run.tabId === identity.tabId &&
+      run.meetingCode === identity.meetingCode &&
+      (!mode || run.mode === mode),
+  );
+}
+
+async function verifiedTab(tabId) {
+  if (!chrome.tabs?.get) return null;
+  try {
+    return await chrome.tabs.get(tabId);
+  } catch {
+    return null;
+  }
+}
+
+async function muteSpeakerRun(run, senderTab) {
+  const before = (await verifiedTab(run.tabId)) || senderTab;
+  run.previousMuted = Boolean(before?.mutedInfo?.muted);
+  if (run.previousMuted) {
+    run.muteVerified = true;
+    run.muteOwned = false;
+    return true;
+  }
+  let updated;
+  try {
+    updated = await chrome.tabs.update(run.tabId, { muted: true });
+  } catch {
+    return false;
+  }
+  const after = updated?.mutedInfo?.muted ? updated : await verifiedTab(run.tabId);
+  run.muteVerified = Boolean(after?.mutedInfo?.muted);
+  run.muteOwned = Boolean(run.muteVerified && after?.mutedInfo?.extensionId === chrome.runtime.id);
+  if (run.muteVerified && run.muteOwned) return true;
+  try {
+    await chrome.tabs.update(run.tabId, { muted: false });
+  } catch {
+    // The failed verification remains visible and cleanup retains the run.
+  }
+  run.muteVerified = false;
+  run.muteOwned = false;
+  return false;
+}
+
+async function restoreSpeakerMute(run, tabClosed) {
+  if (run.mode !== "speaker" || !run.muteOwned || run.previousMuted || tabClosed) return true;
+  const tab = await verifiedTab(run.tabId);
+  if (!tab) return tabClosed;
+  if (!tab.mutedInfo?.muted || tab.mutedInfo.extensionId !== chrome.runtime.id) return true;
+  try {
+    const updated = await chrome.tabs.update(run.tabId, { muted: false });
+    return updated?.mutedInfo?.muted === false;
+  } catch {
+    return false;
+  }
+}
+
+async function releaseBridgeRun(runId, reason, options = {}) {
+  const run = bridgeRuns.get(runId);
+  if (!run) return { ok: true, stale: true };
+  if (options.sendControl !== false && !options.tabClosed) {
+    try {
+      await chrome.tabs.sendMessage(run.tabId, {
+        type: "BRIDGE_CONTROL",
+        payload: {
+          runId: run.runId,
+          mode: run.mode,
+          sessionId: run.sessionId || null,
+          state: "cleanup",
+        },
+      });
+    } catch {
+      // Navigation may already have removed the content script.
+    }
+  }
+  const muteRestored = await restoreSpeakerMute(run, Boolean(options.tabClosed));
+  if (!muteRestored) {
+    run.state = "error";
+    run.error = "mute_restore_failed";
+    await saveBridgeRuns();
+    return { ok: false, error: run.error };
+  }
+  bridgeRuns.delete(runId);
+  bridgeQueues.delete(runId);
+  await saveBridgeRuns();
+  return { ok: true, reason: typeof reason === "string" ? reason : "bridge_released" };
+}
+
+async function releaseBridgeRunsForTab(tabId, meetingCode, reason, options = {}) {
+  await ensureBridgeRunsLoaded();
+  const runs = [...bridgeRuns.values()].filter(
+    (run) => run.tabId === tabId && (!meetingCode || run.meetingCode === meetingCode),
+  );
+  return Promise.all(runs.map((run) => releaseBridgeRun(run.runId, reason, options)));
+}
+
+async function registerBridgePage(payload, sender) {
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return identity;
+  if (
+    !payload ||
+    !BRIDGE_ID_RE.test(payload.runId || "") ||
+    !["listener", "speaker"].includes(payload.mode) ||
+    payload.state !== "hooked"
+  ) {
+    return { ok: false, error: "invalid_bridge_ready" };
+  }
+  await ensureBridgeRunsLoaded();
+  const registration = await ensureBridgeRegistration();
+  if (!registration.ok) return registration;
+  const existing = bridgeRuns.get(payload.runId);
+  if (
+    existing &&
+    (existing.tabId !== identity.tabId ||
+      existing.meetingCode !== identity.meetingCode ||
+      existing.mode !== payload.mode)
+  ) {
+    return { ok: false, error: "bridge_owner_mismatch" };
+  }
+  const otherForTab = [...bridgeRuns.values()].find(
+    (run) => run.runId !== payload.runId && run.tabId === identity.tabId,
+  );
+  if (otherForTab) return { ok: false, error: "bridge_tab_busy" };
+  const run = existing || {
+    runId: payload.runId,
+    mode: payload.mode,
+    tabId: identity.tabId,
+    meetingCode: identity.meetingCode,
+    state: "hooked",
+    sessionId: null,
+    expectedSequence: 1,
+    previousMuted: null,
+    muteVerified: false,
+    muteOwned: false,
+    error: null,
+    createdAt: now(),
+    expiresAt: now() + 15 * 60 * 1000,
+  };
+  bridgeRuns.set(run.runId, run);
+  if (run.mode === "speaker" && !run.muteVerified) {
+    if (!(await muteSpeakerRun(run, sender.tab))) {
+      run.state = "error";
+      run.error = "mute_verification_failed";
+      await saveBridgeRuns();
+      return { ok: false, error: run.error, bridge: sanitizeBridgeRun(run) };
+    }
+  }
+  run.state = "ready";
+  run.error = null;
+  await saveBridgeRuns();
+  return { ok: true, bridge: sanitizeBridgeRun(run), registration: { ...bridgeRegistrationState } };
+}
+
+async function bridgeStateForSender(sender) {
+  await ensureBridgeRunsLoaded();
+  if (!sender?.tab) return bridgeStateSnapshot();
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return identity;
+  return bridgeStateSnapshot(
+    [...bridgeRuns.values()].filter(
+      (run) => run.tabId === identity.tabId && run.meetingCode === identity.meetingCode,
+    ),
+  );
 }
 
 function errorText(error) {
@@ -651,7 +1301,11 @@ function validateStart(payload) {
   ) {
     return "invalid_meeting_code";
   }
-  if (!payload.streamId || typeof payload.streamId !== "string") return "missing_stream_id";
+  if (payload.bridgeInput === true) {
+    if (!BRIDGE_ID_RE.test(payload.bridgeRunId || "")) return "missing_bridge_run_id";
+  } else if (!payload.streamId || typeof payload.streamId !== "string") {
+    return "missing_stream_id";
+  }
   if (!Array.isArray(payload.engines) || !payload.engines.length) return "missing_engines";
   const engines = [...new Set(payload.engines)];
   if (engines.length !== payload.engines.length || engines.some((e) => !VALID_ENGINES.has(e))) {
@@ -659,6 +1313,121 @@ function validateStart(payload) {
   }
   if (!payload.keys || engines.some((engine) => !payload.keys[engine])) return "missing_api_key";
   return null;
+}
+
+async function startConfiguredStt(request, sender) {
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return identity;
+  if (!request || typeof request !== "object") {
+    return { ok: false, error: "missing_start_payload" };
+  }
+  if (
+    typeof request.sessionId !== "string" ||
+    !request.sessionId ||
+    request.sessionId.length > 200
+  ) {
+    return { ok: false, error: "missing_session_id" };
+  }
+  const engines = configuredEngines(request.engineSetting);
+  if (!engines) return { ok: false, error: "invalid_engines" };
+  if (currentConfiguredAttempt) return { ok: false, error: "configured_start_busy" };
+
+  const attempt = {
+    sessionId: request.sessionId,
+    tabId: identity.tabId,
+    meetingCode: identity.meetingCode,
+    cancelled: false,
+  };
+  currentConfiguredAttempt = attempt;
+  try {
+    await ensureRecovered();
+    await ensureBridgeRunsLoaded();
+    if (attempt.cancelled || currentConfiguredAttempt !== attempt) {
+      return { ok: false, error: "start_cancelled" };
+    }
+    const existing = await sessionSnapshot();
+    if (SttState.isActiveStatus(existing.status)) {
+      return { ok: false, error: "session_busy" };
+    }
+
+    const fields = engines.map((engine) => LOCAL_FIELD_FOR_ENGINE[engine]);
+    let settings;
+    try {
+      settings = await chrome.storage.local.get(fields);
+    } catch {
+      return { ok: false, error: "settings_unavailable" };
+    }
+    if (attempt.cancelled || currentConfiguredAttempt !== attempt) {
+      return { ok: false, error: "start_cancelled" };
+    }
+    const keys = Object.fromEntries(
+      engines.map((engine) => {
+        const value = settings?.[LOCAL_FIELD_FOR_ENGINE[engine]];
+        return [engine, typeof value === "string" ? value.trim() : ""];
+      }),
+    );
+    if (engines.some((engine) => !keys[engine])) {
+      return { ok: false, error: "missing_api_key" };
+    }
+
+    const bridge = bridgeRunForIdentity(identity, "listener");
+    let streamId = null;
+    if (bridge) {
+      if (bridge.state !== "ready" || bridge.sessionId) {
+        return { ok: false, error: "bridge_not_ready" };
+      }
+    } else {
+      try {
+        streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: identity.tabId });
+      } catch {
+        return { ok: false, error: "tab_capture_unavailable" };
+      }
+      if (attempt.cancelled || currentConfiguredAttempt !== attempt) {
+        return { ok: false, error: "start_cancelled" };
+      }
+      if (typeof streamId !== "string" || !streamId) {
+        return { ok: false, error: "tab_capture_unavailable" };
+      }
+    }
+
+    const result = await startStt({
+      sessionId: attempt.sessionId,
+      tabId: identity.tabId,
+      meetingCode: identity.meetingCode,
+      streamId,
+      engines,
+      keys,
+      ...(bridge ? { bridgeInput: true, bridgeRunId: bridge.runId } : {}),
+    });
+    if (bridge && result.ok) {
+      bridge.sessionId = attempt.sessionId;
+      bridge.state = "providers_ready";
+      await saveBridgeRuns();
+      let controlled = false;
+      try {
+        const response = await chrome.tabs.sendMessage(identity.tabId, {
+          type: "BRIDGE_CONTROL",
+          payload: {
+            runId: bridge.runId,
+            mode: "listener",
+            sessionId: attempt.sessionId,
+            state: "start",
+          },
+        });
+        controlled = response?.ok === true;
+      } catch {
+        controlled = false;
+      }
+      if (!controlled) {
+        await stopStt({ sessionId: attempt.sessionId, reason: "bridge_control_unavailable" });
+        await releaseBridgeRun(bridge.runId, "bridge_control_unavailable");
+        return { ok: false, error: "bridge_control_unavailable" };
+      }
+    }
+    return sanitizeOwnedOperationForPage(result, identity, attempt.sessionId);
+  } finally {
+    if (currentConfiguredAttempt === attempt) currentConfiguredAttempt = null;
+  }
 }
 
 async function startStt(payload) {
@@ -698,6 +1467,8 @@ async function startStt(payload) {
       sessionId: payload.sessionId,
       tabId: payload.tabId,
       meetingCode: payload.meetingCode,
+      inputKind: payload.bridgeInput ? "meet-page-pcm16" : "meet-tab-audio",
+      bridgeRunId: payload.bridgeInput ? payload.bridgeRunId : null,
       status: "starting",
       running: false,
       engines: payload.engines.slice(),
@@ -795,7 +1566,9 @@ async function stopStt(request) {
   if (!sessionId) {
     return { ok: false, error: "missing_session_id" };
   }
+  await ensureBridgeRunsLoaded();
 
+  let ownedBridgeRunId = null;
   const admission = await mutateSession((session) => {
     if (session.sessionId !== sessionId) {
       return "stale";
@@ -805,6 +1578,9 @@ async function stopStt(request) {
     }
     if (currentAttempt && currentAttempt.sessionId === sessionId) {
       currentAttempt.cancelled = true;
+    }
+    if (BRIDGE_ID_RE.test(session.bridgeRunId || "")) {
+      ownedBridgeRunId = session.bridgeRunId;
     }
     session.status = "stopping";
     return "stop";
@@ -816,6 +1592,9 @@ async function stopStt(request) {
 
   const cleaned = await teardownOffscreen(sessionId, request.reason);
   if (cleaned) await settleSessionAfterCleanup(sessionId, "stopped");
+  if (ownedBridgeRunId) {
+    await releaseBridgeRun(ownedBridgeRunId, request.reason || "stt_stopped");
+  }
   return {
     ok: cleaned,
     ...(cleaned ? {} : { error: "resource_cleanup_pending" }),
@@ -826,12 +1605,17 @@ async function stopStt(request) {
 async function failSession(message) {
   const sessionId = message && message.sessionId;
   const failure = errorText(message && message.error);
+  await ensureBridgeRunsLoaded();
+  let ownedBridgeRunId = null;
   const shouldTeardown = await mutateSession((session) => {
     if (session.sessionId !== sessionId || !["starting", "running"].includes(session.status)) {
       return false;
     }
     if (currentAttempt && currentAttempt.sessionId === sessionId) {
       currentAttempt.cancelled = true;
+    }
+    if (BRIDGE_ID_RE.test(session.bridgeRunId || "")) {
+      ownedBridgeRunId = session.bridgeRunId;
     }
     // Keep the session busy until its owned offscreen resources are gone; a new
     // START must not race the old cleanup and have its document closed.
@@ -849,6 +1633,9 @@ async function failSession(message) {
   if (shouldTeardown) {
     const cleaned = await teardownOffscreen(sessionId, failure);
     if (cleaned) await settleSessionAfterCleanup(sessionId, "error");
+    if (ownedBridgeRunId) {
+      await releaseBridgeRun(ownedBridgeRunId, "provider_session_failed");
+    }
     return { ok: cleaned, stale: false, ...(cleaned ? {} : { error: "resource_cleanup_pending" }) };
   }
   return { ok: false, stale: true };
@@ -902,7 +1689,7 @@ async function applyTranscript(message) {
       meetingCode: session.meetingCode,
       captureSessionId: session.sessionId,
       providerStreamId: streamId,
-      inputSource: { kind: "meet-tab-audio", tabId: session.tabId },
+      inputSource: { kind: session.inputKind || "meet-tab-audio", tabId: session.tabId },
       participant: {
         status: "unknown",
         id: null,
@@ -1153,12 +1940,240 @@ async function stopOwnedSession(tabId, meetingCode, reason) {
   return stopStt({ sessionId: session.sessionId, reason });
 }
 
+function pendingPageSession(attempt, status = "starting") {
+  return sanitizeSessionForPage({
+    sessionId: attempt?.sessionId || null,
+    tabId: attempt?.tabId || null,
+    meetingCode: attempt?.meetingCode || null,
+    status,
+    running: false,
+    engines: [],
+    transcripts: {},
+    providers: {},
+    error: null,
+    startedAt: null,
+    stoppedAt: status === "stopped" ? now() : null,
+    updatedAt: now(),
+  });
+}
+
+async function ownedPageState(sender) {
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return identity;
+  await ensureRecovered();
+  const session = await sessionSnapshot();
+  if (configuredAttemptOwnedBy(identity)) {
+    if (
+      session.sessionId === currentConfiguredAttempt.sessionId &&
+      ownsPageSession(session, identity)
+    ) {
+      return sanitizeSessionForPage(session);
+    }
+    return pendingPageSession(currentConfiguredAttempt);
+  }
+  if (currentConfiguredAttempt || (session.sessionId && !ownsPageSession(session, identity))) {
+    return { ok: false, error: "not_session_owner" };
+  }
+  return sanitizeSessionForPage(session);
+}
+
+async function stopOwnedPageSession(sender) {
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return identity;
+  const cancelled = cancelConfiguredAttempt(identity.tabId, identity.meetingCode);
+  await ensureRecovered();
+  const session = await sessionSnapshot();
+  if (session.sessionId && !ownsPageSession(session, identity)) {
+    if (cancelled) {
+      return { ok: true, session: pendingPageSession(null, "stopped") };
+    }
+    return { ok: false, error: "not_session_owner" };
+  }
+  if (SttState.isActiveStatus(session.status)) {
+    const expectedSessionId = session.sessionId;
+    const result = await stopStt({ sessionId: expectedSessionId, reason: "page_user_stopped" });
+    const fallbackStatus = result.ok ? "stopped" : "stopping";
+    const fallbackSession = {
+      ...session,
+      status: fallbackStatus,
+      running: false,
+      providers: Object.fromEntries(
+        session.engines.map((engine) => [
+          engine,
+          { ...session.providers[engine], status: fallbackStatus },
+        ]),
+      ),
+      stoppedAt: fallbackStatus === "stopped" ? now() : session.stoppedAt,
+      updatedAt: now(),
+    };
+    return sanitizeOwnedOperationForPage(result, identity, expectedSessionId, fallbackSession);
+  }
+  if (cancelled && !session.sessionId) {
+    return { ok: true, session: pendingPageSession(null, "stopped") };
+  }
+  return { ok: true, session: sanitizeSessionForPage(session) };
+}
+
+async function updateBridgeStatus(payload, sender) {
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return identity;
+  if (
+    !payload ||
+    !BRIDGE_ID_RE.test(payload.runId || "") ||
+    !["listener", "speaker"].includes(payload.mode) ||
+    !BRIDGE_STATES.has(payload.state)
+  ) {
+    return { ok: false, error: "invalid_bridge_status" };
+  }
+  await ensureBridgeRunsLoaded();
+  const run = bridgeRuns.get(payload.runId);
+  if (!run || !ownsPageSession(run, identity) || run.mode !== payload.mode) {
+    return { ok: false, error: "bridge_owner_mismatch" };
+  }
+  if (run.sessionId && payload.sessionId !== run.sessionId) {
+    return { ok: false, error: "bridge_session_mismatch" };
+  }
+  if (!run.sessionId && payload.sessionId) {
+    return { ok: false, error: "bridge_session_mismatch" };
+  }
+  run.state = payload.state;
+  run.error = payload.state === "error" ? "bridge_page_failed" : null;
+  await saveBridgeRuns();
+  if (payload.state === "error") {
+    if (run.sessionId) {
+      const session = await sessionSnapshot();
+      if (session.sessionId === run.sessionId && ownsPageSession(session, identity)) {
+        await stopStt({ sessionId: run.sessionId, reason: "bridge_page_failed" });
+      }
+    }
+    await releaseBridgeRun(run.runId, "bridge_page_failed", { sendControl: false });
+  } else if (payload.state === "cleaned") {
+    if (run.sessionId) {
+      const session = await sessionSnapshot();
+      if (session.sessionId === run.sessionId && ownsPageSession(session, identity)) {
+        await stopStt({ sessionId: run.sessionId, reason: "bridge_page_cleaned" });
+      }
+    }
+    await releaseBridgeRun(run.runId, "bridge_page_cleaned", { sendControl: false });
+  }
+  return { ok: true, bridge: sanitizeBridgeRun(run) };
+}
+
+function validBridgePcm(payload) {
+  return Boolean(
+    payload &&
+    BRIDGE_ID_RE.test(payload.runId || "") &&
+    BRIDGE_ID_RE.test(payload.sessionId || "") &&
+    Number.isSafeInteger(payload.sequence) &&
+    payload.sequence > 0 &&
+    Number.isSafeInteger(payload.sampleRate) &&
+    payload.sampleRate >= 8000 &&
+    payload.sampleRate <= 96000 &&
+    typeof payload.pcmBase64 === "string" &&
+    payload.pcmBase64.length > 0 &&
+    payload.pcmBase64.length <= BRIDGE_MAX_PCM_BASE64_CHARS &&
+    payload.pcmBase64.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(payload.pcmBase64),
+  );
+}
+
+function relayBridgePcm(payload, sender) {
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return Promise.resolve(identity);
+  if (!validBridgePcm(payload)) {
+    return ensureBridgeRunsLoaded().then(async () => {
+      const run = bridgeRuns.get(payload?.runId);
+      if (
+        run?.mode === "listener" &&
+        ownsPageSession(run, identity) &&
+        run.sessionId === payload?.sessionId
+      ) {
+        run.state = "error";
+        run.error = "invalid_bridge_pcm";
+        await saveBridgeRuns();
+        await stopStt({ sessionId: run.sessionId, reason: run.error });
+      }
+      return { ok: false, error: "invalid_bridge_pcm" };
+    });
+  }
+  const prior = bridgeQueues.get(payload.runId) || Promise.resolve();
+  const operation = prior
+    .catch(() => {})
+    .then(async () => {
+      await ensureBridgeRunsLoaded();
+      const run = bridgeRuns.get(payload.runId);
+      if (
+        !run ||
+        run.mode !== "listener" ||
+        !ownsPageSession(run, identity) ||
+        run.sessionId !== payload.sessionId ||
+        !["providers_ready", "running"].includes(run.state)
+      ) {
+        return { ok: false, error: "bridge_owner_mismatch" };
+      }
+      if (payload.sequence !== run.expectedSequence) {
+        run.state = "error";
+        run.error = "bridge_sequence_invalid";
+        await saveBridgeRuns();
+        await stopStt({ sessionId: run.sessionId, reason: run.error });
+        return { ok: false, error: "bridge_sequence_invalid" };
+      }
+      let response;
+      try {
+        response = await chrome.runtime.sendMessage({
+          target: "offscreen",
+          type: "BRIDGE_PCM",
+          runId: run.runId,
+          sessionId: run.sessionId,
+          sequence: payload.sequence,
+          sampleRate: payload.sampleRate,
+          pcmBase64: payload.pcmBase64,
+        });
+      } catch {
+        response = { ok: false, error: "bridge_input_failed" };
+      }
+      if (!response?.ok) {
+        run.state = "error";
+        run.error = "bridge_input_failed";
+        await stopStt({ sessionId: run.sessionId, reason: run.error });
+        return { ok: false, error: run.error };
+      }
+      run.expectedSequence += 1;
+      run.state = "running";
+      await saveBridgeRuns();
+      return { ok: true, sequence: payload.sequence };
+    });
+  bridgeQueues.set(
+    payload.runId,
+    operation.catch(() => {}),
+  );
+  return operation;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== "string") {
     return false;
   }
 
   let operation = null;
+  if (message.type === "DEV_RELOAD_STATUS") operation = devReloadStatus(message, sender);
+  if (message.type === "DEV_RELOAD_ACTIVATE") operation = activateDevReload(message, sender);
+  if (message.type === "DEV_RELOAD_CONFIRM") operation = confirmDevReload(message, sender);
+  if (message.type === "BRIDGE_ENSURE_REGISTERED") operation = ensureBridgeRegistration();
+  if (message.type === "BRIDGE_GET_STATE")
+    operation = Promise.resolve(bridgeStateForSender(sender));
+  if (message.type === "BRIDGE_PAGE_READY") operation = registerBridgePage(message.payload, sender);
+  if (message.type === "BRIDGE_STATUS") operation = updateBridgeStatus(message.payload, sender);
+  if (message.type === "BRIDGE_PCM") operation = relayBridgePcm(message.payload, sender);
+  if (message.type === "STT_START_CONFIGURED") {
+    operation = startConfiguredStt(message.payload, sender);
+  }
+  if (message.type === "STT_STOP_OWNED") {
+    const identity = pageSenderIdentity(sender);
+    if (identity.ok) cancelConfiguredAttempt(identity.tabId, identity.meetingCode);
+    operation = stopOwnedPageSession(sender);
+  }
+  if (message.type === "STT_GET_OWNED_STATE") operation = ownedPageState(sender);
   if (message.type === "STT_START")
     operation = ensureRecovered().then(() => startStt(message.payload));
   if (message.type === "STT_STOP")
@@ -1175,28 +2190,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "AUDIO_CHECK_GET_STATE")
     operation = ensureRecovered().then(audioCheckSnapshot);
   if (message.type === "STT_MEETING_LEFT" && sender.tab) {
-    operation = ensureRecovered().then(() =>
-      stopOwnedSession(sender.tab.id, message.meetingCode, message.reason),
-    );
+    cancelConfiguredAttempt(sender.tab.id, message.meetingCode);
+    operation = ensureRecovered().then(async () => {
+      const result = await stopOwnedSession(sender.tab.id, message.meetingCode, message.reason);
+      await releaseBridgeRunsForTab(
+        sender.tab.id,
+        message.meetingCode,
+        message.reason || "meeting_left",
+      );
+      return result;
+    });
   }
   if (!operation) {
     return false;
   }
   operation
-    .then((result) => sendResponse(result))
+    .then((result) => {
+      sendResponse(result);
+      if (message.type === "DEV_RELOAD_CONFIRM" && result?.ok === true) {
+        scheduleAcknowledgedDevReload(result.activationId);
+      }
+    })
     .catch((error) => sendResponse({ ok: false, error: errorText(error) }));
   return true;
 });
 
 if (chrome.tabs?.onRemoved) {
   chrome.tabs.onRemoved.addListener((tabId) => {
+    cancelConfiguredAttempt(tabId, null);
     ensureRecovered()
-      .then(() =>
-        Promise.all([
+      .then(async () => {
+        await Promise.all([
           stopOwnedSession(tabId, null, "tab_closed"),
           stopOwnedAudioCheck(tabId, "tab_closed"),
-        ]),
-      )
+        ]);
+        await releaseBridgeRunsForTab(tabId, null, "tab_closed", { tabClosed: true });
+      })
       .catch(() => {});
   });
 }
@@ -1206,23 +2235,45 @@ if (chrome.tabs?.onUpdated) {
     if (typeof changeInfo.url !== "string") {
       return;
     }
+    const nextCode = Meet.getMeetingCode(changeInfo.url);
+    if (
+      currentConfiguredAttempt?.tabId === tabId &&
+      nextCode !== currentConfiguredAttempt.meetingCode
+    ) {
+      cancelConfiguredAttempt(tabId, currentConfiguredAttempt.meetingCode);
+    }
     ensureRecovered()
+      .then(ensureBridgeRunsLoaded)
       .then(sessionSnapshot)
       .then((session) => {
-        const nextCode = Meet.getMeetingCode(changeInfo.url);
         const audioStop = stopOwnedAudioCheck(tabId, "tab_navigated");
-        if (
+        const activeSessionWillReleaseBridge =
           SttState.isActiveStatus(session.status) &&
           session.tabId === tabId &&
-          nextCode !== session.meetingCode
-        ) {
+          nextCode !== session.meetingCode;
+        const bridgeStop = Promise.all(
+          [...bridgeRuns.values()]
+            .filter(
+              (run) =>
+                run.tabId === tabId &&
+                run.meetingCode !== nextCode &&
+                !(activeSessionWillReleaseBridge && run.runId === session.bridgeRunId),
+            )
+            .map((run) => releaseBridgeRun(run.runId, "tab_navigated")),
+        );
+        if (activeSessionWillReleaseBridge) {
           return Promise.all([
             stopStt({ sessionId: session.sessionId, reason: "tab_navigated" }),
             audioStop,
+            bridgeStop,
           ]);
         }
-        return audioStop;
+        return Promise.all([audioStop, bridgeStop]);
       })
       .catch(() => {});
   });
+}
+
+if (chrome.scripting?.registerContentScripts) {
+  ensureBridgeRegistration().catch(() => {});
 }

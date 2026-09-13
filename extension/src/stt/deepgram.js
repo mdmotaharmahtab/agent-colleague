@@ -18,6 +18,7 @@
   "use strict";
 
   const NAME = "deepgram";
+  const MODEL = "nova-3";
 
   function secondsToMs(value) {
     return typeof value === "number" && Number.isFinite(value) ? Math.round(value * 1000) : null;
@@ -26,7 +27,7 @@
   function buildStreamUrl(options) {
     const opts = options || {};
     const params = new URLSearchParams({
-      model: opts.model || "nova-3",
+      model: opts.model || MODEL,
       language: opts.language || "en",
       encoding: "linear16",
       sample_rate: String(opts.sampleRate || 16000),
@@ -176,6 +177,10 @@
 
       const client = {
         name: NAME,
+        model: MODEL,
+        speakerLabels: true,
+        audioTransport: "websocket-pcm16-binary",
+        pcmSampleRate: config.sampleRate || 16000,
         sendAudio(pcmBuffer) {
           if (ws.readyState === WebSocket.OPEN) ws.send(pcmBuffer);
         },
@@ -249,5 +254,5 @@
     });
   }
 
-  return { NAME, buildStreamUrl, parseMessage, createClient };
+  return { NAME, MODEL, buildStreamUrl, parseMessage, createClient };
 });

@@ -16,6 +16,8 @@
   const AUDIO_CHECK_SAMPLE_INTERVAL_MS = 50;
   const TURN_COMMIT_RMS_THRESHOLD = Audio.AUDIO_HEALTH_RMS_THRESHOLD;
   const TURN_COMMIT_SILENCE_MS = 700;
+  const BRIDGE_MAX_DURATION_MS = 120000;
+  const BRIDGE_MAX_PCM_BASE64_CHARS = 32768;
 
   let activeSession = null;
   let activeAudioCheck = null;
@@ -104,7 +106,7 @@
       meetingCode: session.meetingCode,
       captureSessionId: session.sessionId,
       providerStreamId: streamId,
-      inputSource: { kind: "meet-tab-audio", tabId: session.tabId },
+      inputSource: { kind: session.inputKind, tabId: session.tabId },
       participant: {
         status: "unknown",
         id: null,
@@ -127,6 +129,73 @@
       } catch {
         // Continue releasing the remaining tracks if one is already invalid.
       }
+    }
+  }
+
+  function feedPcmFrame(session, input, sourceSampleRate) {
+    if (!owns(session) || session.status !== "running") return;
+    const pcmBySampleRate = new Map();
+    const frameHasSpeech =
+      session.commitStates.size > 0 && Audio.rms(input) > TURN_COMMIT_RMS_THRESHOLD;
+    for (const client of session.pcmClients) {
+      const commitState = session.commitStates.get(client);
+      let sendFrame = true;
+      let commitAfterFrame = false;
+      if (commitState) {
+        if (frameHasSpeech) {
+          commitState.hasSpeech = true;
+          commitState.silentSamples = 0;
+        } else if (!commitState.hasSpeech) {
+          sendFrame = false;
+        } else {
+          commitState.silentSamples += input.length;
+          const silenceSamples = (sourceSampleRate * TURN_COMMIT_SILENCE_MS) / 1000;
+          if (commitState.silentSamples >= silenceSamples) {
+            commitAfterFrame = true;
+            commitState.hasSpeech = false;
+            commitState.silentSamples = 0;
+          }
+        }
+      }
+      if (!sendFrame) continue;
+      const targetSampleRate =
+        Number.isSafeInteger(client.pcmSampleRate) && client.pcmSampleRate > 0
+          ? client.pcmSampleRate
+          : Audio.TARGET_SAMPLE_RATE;
+      let pcm = pcmBySampleRate.get(targetSampleRate);
+      if (!pcm) {
+        pcm = Audio.toPcm16(input, sourceSampleRate, targetSampleRate);
+        pcmBySampleRate.set(targetSampleRate, pcm);
+      }
+      client.sendAudio(pcm);
+      if (commitAfterFrame) client.commitAudio();
+    }
+  }
+
+  function decodeBridgePcm(value) {
+    if (
+      typeof value !== "string" ||
+      !value ||
+      value.length > BRIDGE_MAX_PCM_BASE64_CHARS ||
+      value.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(value)
+    ) {
+      return null;
+    }
+    try {
+      const binary = atob(value);
+      if (!binary.length || binary.length % 2 !== 0) return null;
+      const input = new Float32Array(binary.length / 2);
+      for (let index = 0; index < input.length; index++) {
+        const low = binary.charCodeAt(index * 2);
+        const high = binary.charCodeAt(index * 2 + 1);
+        const unsigned = low | (high << 8);
+        const signed = unsigned >= 0x8000 ? unsigned - 0x10000 : unsigned;
+        input[index] = signed < 0 ? signed / 0x8000 : signed / 0x7fff;
+      }
+      return input;
+    } catch {
+      return null;
     }
   }
 
@@ -329,6 +398,12 @@
       sessionId: message.sessionId,
       meetingCode: message.meetingCode,
       tabId: message.tabId,
+      inputKind: message.bridgeInput ? "meet-page-pcm16" : "meet-tab-audio",
+      bridgeInput: message.bridgeInput === true,
+      bridgeRunId: message.bridgeInput ? message.bridgeRunId : null,
+      expectedBridgeSequence: 1,
+      bridgeSampleRate: null,
+      bridgeSamples: 0,
       status: "starting",
       controller: new AbortController(),
       clients: [],
@@ -342,59 +417,63 @@
       startPromise: null,
       failure: null,
       sequences: Object.fromEntries((message.engines || []).map((engine) => [engine, 0])),
+      pcmClients: [],
+      commitStates: new Map(),
     };
     activeSession = session;
 
     session.startPromise = (async () => {
       try {
-        const mediaStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            mandatory: {
-              chromeMediaSource: "tab",
-              chromeMediaSourceId: message.streamId,
+        if (!session.bridgeInput) {
+          const mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              mandatory: {
+                chromeMediaSource: "tab",
+                chromeMediaSourceId: message.streamId,
+              },
             },
-          },
-        });
-        try {
+          });
+          try {
+            assertStarting(session);
+          } catch (error) {
+            // STOP can finish while the browser is still resolving permission or
+            // capture setup. Tracks returned afterward are not owned by the
+            // already-completed teardown, so release them here.
+            stopMediaStream(mediaStream);
+            throw error;
+          }
+          session.mediaStream = mediaStream;
+
+          for (const track of session.mediaStream.getTracks()) {
+            const onEnded = () => failSession(session, "capture_track_ended", null);
+            session.trackHandlers.set(track, onEnded);
+            if (track.addEventListener) track.addEventListener("ended", onEnded);
+          }
+
+          const graphSampleRate = Math.max(
+            Audio.TARGET_SAMPLE_RATE,
+            ...message.engines.map((engine) => {
+              const sampleRate = providers[engine]?.INPUT_SAMPLE_RATE;
+              return Number.isSafeInteger(sampleRate) && sampleRate > 0
+                ? sampleRate
+                : Audio.TARGET_SAMPLE_RATE;
+            }),
+          );
+          session.audioContext = new AudioContext({ sampleRate: graphSampleRate });
+          if (
+            !Number.isFinite(session.audioContext.sampleRate) ||
+            session.audioContext.sampleRate < graphSampleRate
+          ) {
+            throw new Error("audio_graph_sample_rate_unavailable");
+          }
+          if (session.audioContext.state === "suspended") {
+            await session.audioContext.resume();
+          }
           assertStarting(session);
-        } catch (error) {
-          // STOP can finish while the browser is still resolving permission or
-          // capture setup. Tracks returned afterward are not owned by the
-          // already-completed teardown, so release them here.
-          stopMediaStream(mediaStream);
-          throw error;
+          session.sourceNode = session.audioContext.createMediaStreamSource(session.mediaStream);
+          // Tab capture mutes normal playback; restore it through this graph.
+          session.sourceNode.connect(session.audioContext.destination);
         }
-        session.mediaStream = mediaStream;
-
-        for (const track of session.mediaStream.getTracks()) {
-          const onEnded = () => failSession(session, "capture_track_ended", null);
-          session.trackHandlers.set(track, onEnded);
-          if (track.addEventListener) track.addEventListener("ended", onEnded);
-        }
-
-        const graphSampleRate = Math.max(
-          Audio.TARGET_SAMPLE_RATE,
-          ...message.engines.map((engine) => {
-            const sampleRate = providers[engine]?.INPUT_SAMPLE_RATE;
-            return Number.isSafeInteger(sampleRate) && sampleRate > 0
-              ? sampleRate
-              : Audio.TARGET_SAMPLE_RATE;
-          }),
-        );
-        session.audioContext = new AudioContext({ sampleRate: graphSampleRate });
-        if (
-          !Number.isFinite(session.audioContext.sampleRate) ||
-          session.audioContext.sampleRate < graphSampleRate
-        ) {
-          throw new Error("audio_graph_sample_rate_unavailable");
-        }
-        if (session.audioContext.state === "suspended") {
-          await session.audioContext.resume();
-        }
-        assertStarting(session);
-        session.sourceNode = session.audioContext.createMediaStreamSource(session.mediaStream);
-        // Tab capture mutes normal playback; restore it through this graph.
-        session.sourceNode.connect(session.audioContext.destination);
 
         const clientPromises = message.engines.map(async (engine) => {
           const provider = providers[engine];
@@ -438,6 +517,9 @@
               ? { transport: client.audioTransport }
               : {}),
             ...(typeof client.inputKind === "string" ? { inputKind: client.inputKind } : {}),
+            ...(typeof client.speakerLabels === "boolean"
+              ? { speakerLabels: client.speakerLabels }
+              : {}),
             ...(Number.isSafeInteger(client.pcmSampleRate) && client.pcmSampleRate > 0
               ? { pcmSampleRate: client.pcmSampleRate }
               : {}),
@@ -447,59 +529,25 @@
         await Promise.all(clientPromises);
         assertStarting(session);
 
-        const pcmClients = session.clients.filter(
+        session.pcmClients = session.clients.filter(
           (client) => client.audioTransport !== "webrtc-track",
         );
-        const commitStates = new Map(
-          pcmClients
+        if (session.bridgeInput && session.pcmClients.length !== session.clients.length) {
+          throw new Error("bridge_transport_unsupported");
+        }
+        session.commitStates = new Map(
+          session.pcmClients
             .filter((client) => typeof client.commitAudio === "function")
             .map((client) => [client, { hasSpeech: false, silentSamples: 0 }]),
         );
-        if (pcmClients.length) {
+        if (!session.bridgeInput && session.pcmClients.length) {
           // ScriptProcessor remains a compatibility bridge until AudioWorklet
           // work is scoped. WebRTC-track providers consume the captured track
           // directly and must never receive a duplicate PCM feed.
           session.processor = session.audioContext.createScriptProcessor(4096, 1, 1);
           session.processor.onaudioprocess = (event) => {
-            if (!owns(session) || session.status !== "running") return;
             const input = event.inputBuffer.getChannelData(0);
-            const pcmBySampleRate = new Map();
-            const frameHasSpeech =
-              commitStates.size > 0 && Audio.rms(input) > TURN_COMMIT_RMS_THRESHOLD;
-            for (const client of pcmClients) {
-              const commitState = commitStates.get(client);
-              let sendFrame = true;
-              let commitAfterFrame = false;
-              if (commitState) {
-                if (frameHasSpeech) {
-                  commitState.hasSpeech = true;
-                  commitState.silentSamples = 0;
-                } else if (!commitState.hasSpeech) {
-                  sendFrame = false;
-                } else {
-                  commitState.silentSamples += input.length;
-                  const silenceSamples =
-                    (session.audioContext.sampleRate * TURN_COMMIT_SILENCE_MS) / 1000;
-                  if (commitState.silentSamples >= silenceSamples) {
-                    commitAfterFrame = true;
-                    commitState.hasSpeech = false;
-                    commitState.silentSamples = 0;
-                  }
-                }
-              }
-              if (!sendFrame) continue;
-              const targetSampleRate =
-                Number.isSafeInteger(client.pcmSampleRate) && client.pcmSampleRate > 0
-                  ? client.pcmSampleRate
-                  : Audio.TARGET_SAMPLE_RATE;
-              let pcm = pcmBySampleRate.get(targetSampleRate);
-              if (!pcm) {
-                pcm = Audio.toPcm16(input, session.audioContext.sampleRate, targetSampleRate);
-                pcmBySampleRate.set(targetSampleRate, pcm);
-              }
-              client.sendAudio(pcm);
-              if (commitAfterFrame) client.commitAudio();
-            }
+            feedPcmFrame(session, input, session.audioContext.sampleRate);
           };
           session.sourceNode.connect(session.processor);
           session.processor.connect(session.audioContext.destination);
@@ -623,6 +671,50 @@
     return { ok: true, sessionId: message.sessionId };
   }
 
+  function bridgePcm(message) {
+    const session = activeSession;
+    if (
+      !session ||
+      !session.bridgeInput ||
+      session.sessionId !== message.sessionId ||
+      session.bridgeRunId !== message.runId ||
+      session.status !== "running"
+    ) {
+      return { ok: false, sessionId: message.sessionId, error: "bridge_session_mismatch" };
+    }
+    if (
+      !Number.isSafeInteger(message.sequence) ||
+      message.sequence !== session.expectedBridgeSequence
+    ) {
+      failSession(session, "bridge_sequence_invalid", null);
+      return { ok: false, sessionId: message.sessionId, error: "bridge_sequence_invalid" };
+    }
+    if (
+      !Number.isSafeInteger(message.sampleRate) ||
+      message.sampleRate < 8000 ||
+      message.sampleRate > 96000 ||
+      (session.bridgeSampleRate !== null && session.bridgeSampleRate !== message.sampleRate)
+    ) {
+      failSession(session, "bridge_sample_rate_invalid", null);
+      return { ok: false, sessionId: message.sessionId, error: "bridge_sample_rate_invalid" };
+    }
+    const input = decodeBridgePcm(message.pcmBase64);
+    if (!input) {
+      failSession(session, "bridge_pcm_invalid", null);
+      return { ok: false, sessionId: message.sessionId, error: "bridge_pcm_invalid" };
+    }
+    const nextSamples = session.bridgeSamples + input.length;
+    if (nextSamples > (message.sampleRate * BRIDGE_MAX_DURATION_MS) / 1000) {
+      failSession(session, "bridge_duration_exceeded", null);
+      return { ok: false, sessionId: message.sessionId, error: "bridge_duration_exceeded" };
+    }
+    session.bridgeSampleRate = message.sampleRate;
+    session.bridgeSamples = nextSamples;
+    session.expectedBridgeSequence += 1;
+    feedPcmFrame(session, input, message.sampleRate);
+    return { ok: true, sessionId: session.sessionId, sequence: message.sequence };
+  }
+
   async function stopAudioCheck(message) {
     const check = activeAudioCheck;
     if (!check || check.requestId !== message.requestId) {
@@ -665,6 +757,7 @@
     let operation = null;
     if (message.type === "START") operation = start(message);
     if (message.type === "STOP") operation = stop(message);
+    if (message.type === "BRIDGE_PCM") operation = Promise.resolve(bridgePcm(message));
     if (message.type === "STATUS") operation = Promise.resolve(status());
     if (message.type === "AUDIO_CHECK_CAPTURE") operation = startAudioCheck(message);
     if (message.type === "AUDIO_CHECK_CANCEL") operation = stopAudioCheck(message);

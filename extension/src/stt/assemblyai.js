@@ -16,6 +16,8 @@
   "use strict";
 
   const NAME = "assemblyai";
+  const MODEL = "universal-3-5-pro";
+  const SPEAKER_LABELS = true;
 
   function optionalNumber(value) {
     return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -73,6 +75,8 @@
     const params = new URLSearchParams({
       sample_rate: String(opts.sampleRate || 16000),
       format_turns: "true",
+      speech_model: MODEL,
+      speaker_labels: String(SPEAKER_LABELS),
       token,
     });
     return `wss://streaming.assemblyai.com/v3/ws?${params.toString()}`;
@@ -197,6 +201,10 @@
 
       const client = {
         name: NAME,
+        model: MODEL,
+        speakerLabels: SPEAKER_LABELS,
+        audioTransport: "websocket-pcm16-binary",
+        pcmSampleRate: config.sampleRate || 16000,
         sendAudio(pcmBuffer) {
           if (ws.readyState === WebSocket.OPEN) ws.send(pcmBuffer);
         },
@@ -269,5 +277,13 @@
     });
   }
 
-  return { NAME, buildStreamUrl, fetchTempToken, parseMessage, createClient };
+  return {
+    NAME,
+    MODEL,
+    SPEAKER_LABELS,
+    buildStreamUrl,
+    fetchTempToken,
+    parseMessage,
+    createClient,
+  };
 });

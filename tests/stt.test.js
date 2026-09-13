@@ -67,6 +67,7 @@ describe("Deepgram.buildStreamUrl", () => {
     expect(url).toContain("encoding=linear16");
     expect(url).toContain("sample_rate=16000");
     expect(url).toContain("diarize_model=latest");
+    expect(Deepgram.MODEL).toBe("nova-3");
   });
 });
 
@@ -188,6 +189,12 @@ describe("provider connection lifecycle", () => {
     socket.emit("open");
     const client = await pending;
     expect(resolved).toBe(true);
+    expect(client).toMatchObject({
+      model: "nova-3",
+      speakerLabels: true,
+      audioTransport: "websocket-pcm16-binary",
+      pcmSampleRate: 16000,
+    });
     client.abort();
     socket.emit("close", { code: 1000 });
   });
@@ -271,6 +278,12 @@ describe("provider connection lifecycle", () => {
     socket.emit("open");
     const client = await pending;
     expect(resolved).toBe(true);
+    expect(client).toMatchObject({
+      model: "universal-3-5-pro",
+      speakerLabels: true,
+      audioTransport: "websocket-pcm16-binary",
+      pcmSampleRate: 16000,
+    });
     client.abort();
     socket.emit("close", { code: 1000 });
   });
@@ -311,12 +324,16 @@ describe("provider connection lifecycle", () => {
 });
 
 describe("AssemblyAI.buildStreamUrl", () => {
-  it("includes token, sample rate and format_turns", () => {
+  it("pins Universal-3.5 Pro, diarization, token, sample rate and formatted turns", () => {
     const url = AssemblyAI.buildStreamUrl("tok123", { sampleRate: 16000 });
     expect(url).toContain("wss://streaming.assemblyai.com/v3/ws");
     expect(url).toContain("token=tok123");
     expect(url).toContain("sample_rate=16000");
     expect(url).toContain("format_turns=true");
+    expect(url).toContain("speech_model=universal-3-5-pro");
+    expect(url).toContain("speaker_labels=true");
+    expect(AssemblyAI.MODEL).toBe("universal-3-5-pro");
+    expect(AssemblyAI.SPEAKER_LABELS).toBe(true);
   });
 });
 
