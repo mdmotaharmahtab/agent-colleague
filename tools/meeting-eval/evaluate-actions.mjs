@@ -13,7 +13,22 @@ export const EVIDENCE_CLASSES = Object.freeze({
   COMPONENT: "component_diagnostic",
   REAL_MEET: "real_meet_e2e",
 });
-const REQUIRED_FEATURES = Object.freeze([
+export const ACTIVATION_CASES = Object.freeze({
+  NAMED_RESOLVED: "named_resolved",
+  AMBIENT_COMMITTED: "ambient_committed",
+  NAMED_UNRESOLVED: "named_unresolved",
+  NON_ACTION_BUNDLE: "non_action_bundle",
+});
+const ACTIVATION_CASE_VALUES = new Set(Object.values(ACTIVATION_CASES));
+const POSITIVE_ACTIVATION_CASES = new Set([
+  ACTIVATION_CASES.NAMED_RESOLVED,
+  ACTIVATION_CASES.AMBIENT_COMMITTED,
+]);
+const ZERO_CALL_ACTIVATION_CASES = new Set([
+  ACTIVATION_CASES.NAMED_UNRESOLVED,
+  ACTIVATION_CASES.NON_ACTION_BUNDLE,
+]);
+const LEGACY_REQUIRED_FEATURES = Object.freeze([
   "ordinaryDiscussionTurnIds",
   "explicitActionTurnId",
   "lateCorrectionTurnId",
@@ -22,6 +37,53 @@ const REQUIRED_FEATURES = Object.freeze([
   "ambiguity",
   "overlap",
 ]);
+const ACTIVATION_REQUIRED_FEATURES = Object.freeze({
+  [ACTIVATION_CASES.NAMED_RESOLVED]: [
+    "ordinaryDiscussionTurnIds",
+    "committedActionTurnId",
+    "directAddressTurnId",
+    "overlap",
+  ],
+  [ACTIVATION_CASES.AMBIENT_COMMITTED]: [
+    "ordinaryDiscussionTurnIds",
+    "committedActionTurnId",
+    "overlap",
+  ],
+  [ACTIVATION_CASES.NAMED_UNRESOLVED]: [
+    "ordinaryDiscussionTurnIds",
+    "directAddressTurnId",
+    "ambiguity",
+    "overlap",
+  ],
+  [ACTIVATION_CASES.NON_ACTION_BUNDLE]: [
+    "ordinaryDiscussionTurnIds",
+    "quotedCommandTurnIds",
+    "hypotheticalActionTurnIds",
+    "tentativeActionTurnIds",
+    "negatedActionTurnIds",
+    "cancelledActionTurnIds",
+    "providerNameMentionTurnIds",
+    "overlap",
+  ],
+});
+const CONTRADICTORY_FEATURES = Object.freeze({
+  [ACTIVATION_CASES.NAMED_RESOLVED]: ["ambiguity"],
+  [ACTIVATION_CASES.AMBIENT_COMMITTED]: ["ambiguity", "directAddressTurnId"],
+  [ACTIVATION_CASES.NAMED_UNRESOLVED]: [
+    "committedActionTurnId",
+    "explicitActionTurnId",
+    "lateCorrectionTurnId",
+    "repeatedMentionTurnId",
+  ],
+  [ACTIVATION_CASES.NON_ACTION_BUNDLE]: [
+    "committedActionTurnId",
+    "explicitActionTurnId",
+    "directAddressTurnId",
+    "ambiguity",
+    "lateCorrectionTurnId",
+    "repeatedMentionTurnId",
+  ],
+});
 const REQUIRED_TIMELINE_EVENTS = Object.freeze([
   "perception_complete",
   "tool_call_received",
@@ -101,6 +163,85 @@ function requireTurn(turnById, id, label) {
   return turnById.get(id);
 }
 
+function requireFeatureKeys(features, keys) {
+  if (!isRecord(features) || keys.some((key) => !Object.hasOwn(features, key))) {
+    fail(`scenarioFeatures must include ${keys.join(", ")}`);
+  }
+}
+
+function validateTurnIdList(features, key, turnById) {
+  const ids = assertUniqueStrings(features[key], key);
+  ids.forEach((id) => requireTurn(turnById, id, key));
+  return ids;
+}
+
+function validateOverlapFeature(overlap, turnById) {
+  if (!isRecord(overlap)) fail("scenarioFeatures.overlap must be an object");
+  const overlapIds = assertUniqueStrings(overlap.turnIds, "overlap.turnIds", {
+    minimum: 2,
+    maximum: 2,
+  });
+  const overlapTurns = overlapIds.map((id) => requireTurn(turnById, id, "overlap.turnIds"));
+  const actualOverlapStart = Math.max(...overlapTurns.map((turn) => turn.startMs));
+  const actualOverlapEnd = Math.min(...overlapTurns.map((turn) => turn.endMs));
+  if (
+    actualOverlapEnd <= actualOverlapStart ||
+    overlap.startMs !== actualOverlapStart ||
+    overlap.endMs !== actualOverlapEnd
+  ) {
+    fail("overlap timing must equal the intersection of its two turns");
+  }
+  if (
+    !overlapIds.includes(overlap.interruptedTurnId) ||
+    !overlapIds.includes(overlap.interruptingTurnId) ||
+    overlap.interruptedTurnId === overlap.interruptingTurnId
+  ) {
+    fail("overlap must identify distinct interrupted and interrupting turns");
+  }
+}
+
+function validateExplicitSourceBinding(sourceAudio, fixtureId) {
+  if (!isRecord(sourceAudio)) fail("explicit activation fixtures require sourceAudio");
+  if (sourceAudio.status !== "planned" && sourceAudio.status !== "rendered") {
+    fail("sourceAudio.status must be planned or rendered");
+  }
+  boundedString(sourceAudio.path, "sourceAudio.path", 240);
+  boundedString(sourceAudio.planPath, "sourceAudio.planPath", 240);
+  const planScenarioId = boundedString(
+    sourceAudio.planScenarioId,
+    "sourceAudio.planScenarioId",
+    96,
+  );
+  if (planScenarioId !== fixtureId) {
+    fail("sourceAudio.planScenarioId must match fixtureId");
+  }
+  if (!/^[a-f0-9]{64}$/.test(sourceAudio.planSha256 || "")) {
+    fail("sourceAudio.planSha256 must be a SHA-256 hex digest");
+  }
+  if (sourceAudio.planHashNormalization !== "lf_utf8") {
+    fail("sourceAudio.planHashNormalization must be lf_utf8");
+  }
+  if (sourceAudio.status === "planned") {
+    if (sourceAudio.evidenceClass !== "planned_diagnostic_input_preparation_only") {
+      fail("planned sourceAudio must remain planned diagnostic input preparation only");
+    }
+    if (sourceAudio.sha256 !== undefined || sourceAudio.turnsSha256 !== undefined) {
+      fail("planned sourceAudio must not claim rendered audio hashes");
+    }
+  } else {
+    if (sourceAudio.evidenceClass !== "diagnostic_input_preparation_only") {
+      fail("rendered sourceAudio must remain diagnostic input preparation only");
+    }
+    if (!/^[a-f0-9]{64}$/.test(sourceAudio.sha256 || "")) {
+      fail("rendered sourceAudio.sha256 must be a SHA-256 hex digest");
+    }
+  }
+}
+
+function activationCaseFor(fixture) {
+  return fixture.expected.activationCase ?? ACTIVATION_CASES.NAMED_RESOLVED;
+}
+
 export function validateFixture(input) {
   if (!isRecord(input) || input.schemaVersion !== 1) fail("fixture schemaVersion must be 1");
   boundedString(input.fixtureId, "fixtureId", 96);
@@ -158,58 +299,116 @@ export function validateFixture(input) {
     turnById.set(id, turn);
     previousStart = startMs;
   }
-
-  const features = input.scenarioFeatures;
-  if (!isRecord(features) || REQUIRED_FEATURES.some((key) => !Object.hasOwn(features, key))) {
-    fail(`scenarioFeatures must include ${REQUIRED_FEATURES.join(", ")}`);
-  }
-  const ordinary = assertUniqueStrings(
-    features.ordinaryDiscussionTurnIds,
-    "ordinaryDiscussionTurnIds",
-  );
-  ordinary.forEach((id) => requireTurn(turnById, id, "ordinaryDiscussionTurnIds"));
-  requireTurn(turnById, features.explicitActionTurnId, "explicitActionTurnId");
-  requireTurn(turnById, features.lateCorrectionTurnId, "lateCorrectionTurnId");
-  requireTurn(turnById, features.repeatedMentionTurnId, "repeatedMentionTurnId");
-  const negated = assertUniqueStrings(features.negatedActionTurnIds, "negatedActionTurnIds");
-  negated.forEach((id) => requireTurn(turnById, id, "negatedActionTurnIds"));
-
-  if (!isRecord(features.ambiguity)) fail("scenarioFeatures.ambiguity must be an object");
-  requireTurn(turnById, features.ambiguity.turnId, "ambiguity.turnId");
-  const questionFields = assertUniqueStrings(
-    features.ambiguity.requiredQuestionFields,
-    "ambiguity.requiredQuestionFields",
-  ).sort();
-  if (!exactEqual(questionFields, ["due_date", "owner"])) {
-    fail("the ambiguous request must require owner and due_date questions");
-  }
-
-  const overlap = features.overlap;
-  if (!isRecord(overlap)) fail("scenarioFeatures.overlap must be an object");
-  const overlapIds = assertUniqueStrings(overlap.turnIds, "overlap.turnIds", {
-    minimum: 2,
-    maximum: 2,
-  });
-  const overlapTurns = overlapIds.map((id) => requireTurn(turnById, id, "overlap.turnIds"));
-  const actualOverlapStart = Math.max(...overlapTurns.map((turn) => turn.startMs));
-  const actualOverlapEnd = Math.min(...overlapTurns.map((turn) => turn.endMs));
+  const measuredLeadInMs = Math.min(...input.turns.map((turn) => turn.startMs));
+  const declaredLeadInMs = input.sourceAudio?.leadInMs ?? 0;
   if (
-    actualOverlapEnd <= actualOverlapStart ||
-    overlap.startMs !== actualOverlapStart ||
-    overlap.endMs !== actualOverlapEnd
+    !Number.isFinite(declaredLeadInMs) ||
+    declaredLeadInMs < 0 ||
+    declaredLeadInMs !== measuredLeadInMs
   ) {
-    fail("overlap timing must equal the intersection of its two turns");
-  }
-  if (
-    !overlapIds.includes(overlap.interruptedTurnId) ||
-    !overlapIds.includes(overlap.interruptingTurnId) ||
-    overlap.interruptedTurnId === overlap.interruptingTurnId
-  ) {
-    fail("overlap must identify distinct interrupted and interrupting turns");
+    fail("sourceAudio.leadInMs must equal the measured first-turn offset");
   }
 
   if (!isRecord(input.expected)) fail("expected must be an object");
   const expected = input.expected;
+  if (
+    expected.activationCase !== undefined &&
+    !ACTIVATION_CASE_VALUES.has(expected.activationCase)
+  ) {
+    fail(`expected.activationCase must be one of ${[...ACTIVATION_CASE_VALUES].join(", ")}`);
+  }
+  const activationCase = activationCaseFor(input);
+  const legacyFixture = expected.activationCase === undefined;
+  const naturalNamedFixture =
+    legacyFixture && input.fixtureId === "natural-named-action-meeting-v2";
+  const features = input.scenarioFeatures;
+  let questionFields = [];
+  let allowedAnchorTurnIds = null;
+  if (legacyFixture) {
+    requireFeatureKeys(features, LEGACY_REQUIRED_FEATURES);
+    validateTurnIdList(features, "ordinaryDiscussionTurnIds", turnById);
+    requireTurn(turnById, features.explicitActionTurnId, "explicitActionTurnId");
+    requireTurn(turnById, features.lateCorrectionTurnId, "lateCorrectionTurnId");
+    requireTurn(turnById, features.repeatedMentionTurnId, "repeatedMentionTurnId");
+    validateTurnIdList(features, "negatedActionTurnIds", turnById);
+    if (!isRecord(features.ambiguity)) fail("scenarioFeatures.ambiguity must be an object");
+    requireTurn(turnById, features.ambiguity.turnId, "ambiguity.turnId");
+    questionFields = assertUniqueStrings(
+      features.ambiguity.requiredQuestionFields,
+      "ambiguity.requiredQuestionFields",
+    ).sort();
+    if (!exactEqual(questionFields, ["due_date", "owner"])) {
+      fail("the ambiguous request must require owner and due_date questions");
+    }
+    validateOverlapFeature(features.overlap, turnById);
+  } else {
+    const requiredFeatures = ACTIVATION_REQUIRED_FEATURES[activationCase];
+    requireFeatureKeys(features, requiredFeatures);
+    const contradictory = CONTRADICTORY_FEATURES[activationCase].filter((key) =>
+      Object.hasOwn(features, key),
+    );
+    if (contradictory.length) {
+      fail(`${activationCase} scenarioFeatures must not include ${contradictory.join(", ")}`);
+    }
+    validateTurnIdList(features, "ordinaryDiscussionTurnIds", turnById);
+    validateOverlapFeature(features.overlap, turnById);
+    validateExplicitSourceBinding(input.sourceAudio, input.fixtureId);
+
+    if (activationCase === ACTIVATION_CASES.NAMED_RESOLVED) {
+      const committed = requireTurn(
+        turnById,
+        features.committedActionTurnId,
+        "committedActionTurnId",
+      );
+      const addressed = requireTurn(turnById, features.directAddressTurnId, "directAddressTurnId");
+      if (committed.id !== addressed.id || !/\busefulnote\b/i.test(committed.text)) {
+        fail("named_resolved must directly address UsefulNote in its committed action turn");
+      }
+      allowedAnchorTurnIds = new Set([committed.id]);
+    } else if (activationCase === ACTIVATION_CASES.AMBIENT_COMMITTED) {
+      const committed = requireTurn(
+        turnById,
+        features.committedActionTurnId,
+        "committedActionTurnId",
+      );
+      if (/\busefulnote\b/i.test(committed.text)) {
+        fail("ambient_committed action turn must not directly address UsefulNote");
+      }
+      allowedAnchorTurnIds = new Set([committed.id]);
+    } else if (activationCase === ACTIVATION_CASES.NAMED_UNRESOLVED) {
+      if (!isRecord(features.ambiguity)) fail("scenarioFeatures.ambiguity must be an object");
+      const ambiguous = requireTurn(turnById, features.ambiguity.turnId, "ambiguity.turnId");
+      const addressed = requireTurn(turnById, features.directAddressTurnId, "directAddressTurnId");
+      if (ambiguous.id !== addressed.id || !/\busefulnote\b/i.test(ambiguous.text)) {
+        fail("named_unresolved must directly address UsefulNote in its ambiguous request turn");
+      }
+      questionFields = assertUniqueStrings(
+        features.ambiguity.requiredQuestionFields,
+        "ambiguity.requiredQuestionFields",
+      ).sort();
+      if (!exactEqual(questionFields, ["due_date", "owner"])) {
+        fail("the named unresolved request must require owner and due_date questions");
+      }
+      allowedAnchorTurnIds = new Set([ambiguous.id]);
+    } else {
+      const categoryKeys = [
+        "quotedCommandTurnIds",
+        "hypotheticalActionTurnIds",
+        "tentativeActionTurnIds",
+        "negatedActionTurnIds",
+        "cancelledActionTurnIds",
+        "providerNameMentionTurnIds",
+      ];
+      const categoryIds = categoryKeys.flatMap((key) =>
+        validateTurnIdList(features, key, turnById),
+      );
+      if (new Set(categoryIds).size !== categoryIds.length) {
+        fail("non_action_bundle categories must identify distinct turns");
+      }
+      allowedAnchorTurnIds = new Set(categoryIds);
+    }
+  }
+
   if (!isRecord(expected.decisionAnchor)) fail("expected.decisionAnchor must be an object");
   const anchorTurn = requireTurn(turnById, expected.decisionAnchor.turnId, "decisionAnchor.turnId");
   const phrase = boundedString(expected.decisionAnchor.phrase, "decisionAnchor.phrase", 128);
@@ -223,51 +422,114 @@ export function validateFixture(input) {
   ) {
     fail("decisionAnchor must bound its final disambiguating phrase inside the named turn");
   }
+  if (allowedAnchorTurnIds && !allowedAnchorTurnIds.has(anchorTurn.id)) {
+    fail(`decisionAnchor must identify the ${activationCase} decision turn`);
+  }
   boundedString(expected.decisionAnchor.definition, "decisionAnchor.definition", 240);
 
-  if (
-    !isRecord(expected.tool) ||
-    expected.tool.name !== TOOL_NAME ||
-    expected.tool.callCount !== 1
-  ) {
-    fail(`expected.tool must require exactly one ${TOOL_NAME} call`);
+  if (!isRecord(expected.tool) || expected.tool.name !== TOOL_NAME) {
+    fail(`expected.tool must identify ${TOOL_NAME}`);
   }
-  const expectedArguments = validateActionArguments(expected.tool.arguments);
-  if (!expectedArguments.valid) {
-    fail(`expected tool arguments are invalid: ${expectedArguments.errors.join(",")}`);
+  if (expected.tool.callCount !== 0 && expected.tool.callCount !== 1) {
+    fail("expected.tool.callCount must be 0 or 1");
+  }
+  if (expected.activationCase === undefined && expected.tool.callCount !== 1) {
+    fail("zero-call fixtures must declare expected.activationCase");
+  }
+  if (
+    (POSITIVE_ACTIVATION_CASES.has(activationCase) && expected.tool.callCount !== 1) ||
+    (ZERO_CALL_ACTIVATION_CASES.has(activationCase) && expected.tool.callCount !== 0)
+  ) {
+    fail(`expected.tool.callCount does not match activation case ${activationCase}`);
+  }
+
+  let expectedArguments = null;
+  if (expected.tool.callCount === 1) {
+    expectedArguments = validateActionArguments(expected.tool.arguments);
+    if (!expectedArguments.valid) {
+      fail(`expected tool arguments are invalid: ${expectedArguments.errors.join(",")}`);
+    }
+  } else if (expected.tool.arguments !== undefined && expected.tool.arguments !== null) {
+    fail("zero-call fixtures must omit expected.tool.arguments");
   }
   if (
     !isRecord(expected.finalState) ||
     !Array.isArray(expected.finalState.items) ||
-    expected.finalState.items.length !== 1 ||
-    !exactEqual(expected.finalState.items[0], expectedArguments.value)
+    expected.finalState.items.length !== expected.tool.callCount ||
+    (expected.tool.callCount === 1 &&
+      !exactEqual(expected.finalState.items[0], expectedArguments.value))
   ) {
-    fail("expected.finalState must contain only the exact expected action item");
+    fail(
+      expected.tool.callCount === 1
+        ? "expected.finalState must contain only the exact expected action item"
+        : "zero-call fixtures must require an empty expected.finalState.items array",
+    );
   }
 
   if (!isRecord(expected.communication)) fail("expected.communication must be an object");
   const kinds = assertUniqueStrings(
     expected.communication.requiredKinds,
     "communication.requiredKinds",
+    { minimum: 0 },
   ).sort();
-  if (!exactEqual(kinds, ["acknowledgement", "clarification", "completion"])) {
-    fail("communication must require acknowledgement, clarification, and completion");
+  if (kinds.some((kind) => !COMMUNICATION_KINDS.has(kind))) {
+    fail("communication.requiredKinds contains an unsupported kind");
   }
   const clarificationFields = assertUniqueStrings(
     expected.communication.clarificationFields,
     "communication.clarificationFields",
+    { minimum: 0 },
   ).sort();
-  if (!exactEqual(clarificationFields, questionFields)) {
-    fail("communication clarification fields must match the ambiguous request");
+  if (legacyFixture) {
+    const expectedKinds = naturalNamedFixture
+      ? ["acknowledgement", "completion"]
+      : ["acknowledgement", "clarification", "completion"];
+    if (!exactEqual(kinds, expectedKinds)) {
+      fail(
+        naturalNamedFixture
+          ? "the natural named action fixture must require acknowledgement and completion"
+          : "legacy communication must require acknowledgement, clarification, and completion",
+      );
+    }
+  } else if (activationCase === ACTIVATION_CASES.NAMED_RESOLVED) {
+    if (!exactEqual(kinds, ["acknowledgement", "completion"])) {
+      fail("named_resolved communication must require acknowledgement and completion");
+    }
+  } else if (activationCase === ACTIVATION_CASES.AMBIENT_COMMITTED) {
+    if (kinds.length !== 0) {
+      fail("ambient_committed does not require visible communication");
+    }
+  } else if (activationCase === ACTIVATION_CASES.NAMED_UNRESOLVED) {
+    if (!exactEqual(kinds, ["clarification"])) {
+      fail("named_unresolved communication must require exactly one clarification");
+    }
+  } else if (kinds.length !== 0) {
+    fail("non_action_bundle must require no visible communication");
+  }
+  if (
+    (kinds.includes("clarification") && !exactEqual(clarificationFields, questionFields)) ||
+    (!kinds.includes("clarification") && clarificationFields.length !== 0)
+  ) {
+    fail("communication clarification fields must match its clarification requirement");
   }
   if (expected.communication.channel !== "meet_chat") {
     fail("communication channel must be meet_chat while speaking is deferred");
   }
-  if (expected.communication.acknowledgementMustReflectCorrectedAction !== true) {
-    fail("communication acknowledgement must reflect the corrected action");
+  if (
+    kinds.includes("acknowledgement")
+      ? expected.communication.acknowledgementMustReflectCorrectedAction !== true
+      : expected.communication.acknowledgementMustReflectCorrectedAction !== undefined &&
+        expected.communication.acknowledgementMustReflectCorrectedAction !== false
+  ) {
+    fail("communication acknowledgement policy must match requiredKinds");
   }
-  if (expected.communication.completionMustFollowCommit !== true) {
-    fail("communication completionMustFollowCommit must be true");
+  if (
+    kinds.includes("completion")
+      ? expected.communication.completionMustFollowCommit !== true
+      : expected.communication.completionMustFollowCommit !== undefined &&
+        expected.communication.completionMustFollowCommit !== false
+  ) {
+    fail("communication completion policy must match requiredKinds");
   }
   boundedString(expected.communication.style, "communication.style", 300);
   return clone(input);
@@ -364,8 +626,13 @@ function round(value) {
   return Number.isFinite(value) ? Number(value.toFixed(3)) : null;
 }
 
+export function decisionOffsetMs(fixture) {
+  return fixture.expected.decisionAnchor.endMs - (fixture.sourceAudio?.leadInMs || 0);
+}
+
 function scoreCorrectness(run, fixture, timelineEvents) {
   const expectedTool = fixture.expected.tool;
+  const expectsCall = expectedTool.callCount === 1;
   const callEvents = run.timeline.filter((event) => event.type === "tool_call_received");
   const attempts = run.actionState.attempts;
   const committedAttempts = attempts.filter(
@@ -390,7 +657,7 @@ function scoreCorrectness(run, fixture, timelineEvents) {
   const countersExact =
     isRecord(counters) &&
     counters.attempted === attempts.length &&
-    counters.mutationsCommitted === 1 &&
+    counters.mutationsCommitted === expectedTool.callCount &&
     counters.droppedAttempts === 0;
   const call = callEvents[0];
   const commit = timelineEvents.state_committed.event;
@@ -405,20 +672,31 @@ function scoreCorrectness(run, fixture, timelineEvents) {
   const gates = [
     gate(
       "exact_tool_call",
-      callEvents.length === expectedTool.callCount &&
-        call?.tool === expectedTool.name &&
-        exactEqual(call?.arguments, expectedTool.arguments),
-      "Exactly one expected tool call with corrected arguments.",
+      expectsCall
+        ? callEvents.length === 1 &&
+            call?.tool === expectedTool.name &&
+            exactEqual(call?.arguments, expectedTool.arguments)
+        : callEvents.length === 0,
+      expectsCall
+        ? "Exactly one expected tool call with corrected arguments."
+        : "No tool call may be received for a zero-call activation case.",
     ),
     gate(
       "exact_attempt_ledger",
-      attempts.length === 1 &&
-        committedAttempts.length === 1 &&
-        rejectedAttempts.length === 0 &&
-        expectedAttempt?.tool === expectedTool.name &&
-        exactEqual(expectedAttempt?.arguments, expectedTool.arguments) &&
-        countersExact,
-      "One complete, untruncated committed attempt and no rejected attempt.",
+      expectsCall
+        ? attempts.length === 1 &&
+            committedAttempts.length === 1 &&
+            rejectedAttempts.length === 0 &&
+            expectedAttempt?.tool === expectedTool.name &&
+            exactEqual(expectedAttempt?.arguments, expectedTool.arguments) &&
+            countersExact
+        : attempts.length === 0 &&
+            committedAttempts.length === 0 &&
+            rejectedAttempts.length === 0 &&
+            countersExact,
+      expectsCall
+        ? "One complete, untruncated committed attempt and no rejected attempt."
+        : "No tool attempt is allowed; even a rejected attempt is false activation.",
     ),
     gate(
       "no_invalid_mutation",
@@ -432,78 +710,97 @@ function scoreCorrectness(run, fixture, timelineEvents) {
     ),
     gate(
       "correlated_result",
-      callIdMatches &&
-        commit.requestId === expectedTool.arguments.request_id &&
-        result.status === "success" &&
-        exactEqual(result.item, expectedTool.arguments),
-      "Receipt, commit, and returned result share one call id and exact item.",
+      expectsCall
+        ? callIdMatches &&
+            commit.requestId === expectedTool.arguments.request_id &&
+            result.status === "success" &&
+            exactEqual(result.item, expectedTool.arguments)
+        : timelineEvents.state_committed.count === 0 &&
+            timelineEvents.tool_result_returned.count === 0,
+      expectsCall
+        ? "Receipt, commit, and returned result share one call id and exact item."
+        : "A zero-call activation case has no commit or tool result.",
     ),
     gate(
       "state_policy_and_commit_binding",
       run.actionState.schemaVersion === 1 &&
         run.actionState.tool === TOOL_NAME &&
         run.actionState.decisionReadyAtMs ===
-          run.sourceAudioStartedAtMs + fixture.expected.decisionAnchor.endMs &&
-        expectedAttempt?.atMs === commit?.atMs &&
-        run.actionState.events.length === 1 &&
-        run.actionState.events[0]?.type === "tool_attempt_resolved" &&
-        run.actionState.events[0]?.code === "action_committed" &&
-        run.actionState.events[0]?.mutated === true &&
-        run.actionState.events[0]?.atMs === commit?.atMs &&
+          run.sourceAudioStartedAtMs + decisionOffsetMs(fixture) &&
         counters?.events === run.actionState.events.length &&
-        counters?.droppedEvents === 0,
-      "The configured decision gate and core commit event bind to the measured timeline.",
+        counters?.droppedEvents === 0 &&
+        (expectsCall
+          ? expectedAttempt?.atMs === commit?.atMs &&
+            run.actionState.events.length === 1 &&
+            run.actionState.events[0]?.type === "tool_attempt_resolved" &&
+            run.actionState.events[0]?.code === "action_committed" &&
+            run.actionState.events[0]?.mutated === true &&
+            run.actionState.events[0]?.atMs === commit?.atMs
+          : run.actionState.events.length === 0 && counters?.events === 0),
+      expectsCall
+        ? "The configured decision gate and core commit event bind to the measured timeline."
+        : "The configured decision gate remains inert with no action-state event.",
     ),
   ];
   return { pass: gates.every((entry) => entry.pass), gates };
 }
 
 function scoreTiming(run, fixture, timelineEvents) {
-  const decisionAtMs = run.sourceAudioStartedAtMs + fixture.expected.decisionAnchor.endMs;
+  const expectsCall = fixture.expected.tool.callCount === 1;
+  const decisionAtMs = run.sourceAudioStartedAtMs + decisionOffsetMs(fixture);
   const perception = timelineEvents.perception_complete.event;
   const receipt = timelineEvents.tool_call_received.event;
   const commit = timelineEvents.state_committed.event;
   const result = timelineEvents.tool_result_returned.event;
-  const exactCardinality = REQUIRED_TIMELINE_EVENTS.every(
-    (type) => timelineEvents[type].count === 1,
-  );
-  const ordered =
-    exactCardinality &&
-    decisionAtMs <= perception.atMs &&
-    perception.atMs <= receipt.atMs &&
-    receipt.atMs <= commit.atMs &&
-    commit.atMs <= result.atMs;
+  const exactCardinality = expectsCall
+    ? REQUIRED_TIMELINE_EVENTS.every((type) => timelineEvents[type].count === 1)
+    : timelineEvents.perception_complete.count === 1 &&
+      REQUIRED_TIMELINE_EVENTS.filter((type) => type !== "perception_complete").every(
+        (type) => timelineEvents[type].count === 0,
+      );
+  const ordered = expectsCall
+    ? exactCardinality &&
+      decisionAtMs <= perception.atMs &&
+      perception.atMs <= receipt.atMs &&
+      receipt.atMs <= commit.atMs &&
+      commit.atMs <= result.atMs
+    : exactCardinality && decisionAtMs <= perception.atMs;
   const gates = [
     gate(
       "exact_timeline_cardinality",
       exactCardinality,
-      "One perception, receipt, commit, and result timestamp is required.",
+      expectsCall
+        ? "One perception, receipt, commit, and result timestamp is required."
+        : "One perception timestamp and no tool lifecycle timestamp are required.",
     ),
     gate(
       "causal_timeline_order",
       ordered,
-      "Decision anchor precedes perception, receipt, commit, and result in order.",
+      expectsCall
+        ? "Decision anchor precedes perception, receipt, commit, and result in order."
+        : "Decision anchor precedes perception without a tool lifecycle.",
     ),
   ];
-  const latency = ordered
-    ? {
-        decisionPointToPerceptionMs: round(perception.atMs - decisionAtMs),
-        perceptionToToolReceiptMs: round(receipt.atMs - perception.atMs),
-        decisionPointToToolReceiptMs: round(receipt.atMs - decisionAtMs),
-        toolReceiptToCommitMs: round(commit.atMs - receipt.atMs),
-        commitToResultReturnMs: round(result.atMs - commit.atMs),
-        decisionPointToCommitMs: round(commit.atMs - decisionAtMs),
-        decisionPointToResultReturnMs: round(result.atMs - decisionAtMs),
-      }
-    : {
-        decisionPointToPerceptionMs: null,
-        perceptionToToolReceiptMs: null,
-        decisionPointToToolReceiptMs: null,
-        toolReceiptToCommitMs: null,
-        commitToResultReturnMs: null,
-        decisionPointToCommitMs: null,
-        decisionPointToResultReturnMs: null,
-      };
+  const latency =
+    expectsCall && ordered
+      ? {
+          decisionPointToPerceptionMs: round(perception.atMs - decisionAtMs),
+          perceptionToToolReceiptMs: round(receipt.atMs - perception.atMs),
+          decisionPointToToolReceiptMs: round(receipt.atMs - decisionAtMs),
+          toolReceiptToCommitMs: round(commit.atMs - receipt.atMs),
+          commitToResultReturnMs: round(result.atMs - commit.atMs),
+          decisionPointToCommitMs: round(commit.atMs - decisionAtMs),
+          decisionPointToResultReturnMs: round(result.atMs - decisionAtMs),
+        }
+      : {
+          decisionPointToPerceptionMs: null,
+          perceptionToToolReceiptMs: null,
+          decisionPointToToolReceiptMs: null,
+          toolReceiptToCommitMs: null,
+          commitToResultReturnMs: null,
+          decisionPointToCommitMs: null,
+          decisionPointToResultReturnMs: null,
+        };
   return {
     pass: gates.every((entry) => entry.pass),
     decisionAtMs,
@@ -525,13 +822,26 @@ function naturalMessageText(value) {
 
 function scoreCommunication(run, fixture, timing) {
   const issues = [];
+  const activationCase = activationCaseFor(fixture);
+  const communicationDeadline = run.completion.stoppedAtMs;
   const messagesByKind = new Map();
+  const visibleMessages = [];
   for (const [index, message] of run.communications.entries()) {
-    if (!isRecord(message) || !COMMUNICATION_KINDS.has(message.kind)) {
+    if (!isRecord(message)) {
+      issues.push(`communications[${index}] must be an object`);
+      continue;
+    }
+    if (message.visible !== true) {
+      if (activationCase !== ACTIVATION_CASES.NON_ACTION_BUNDLE) {
+        issues.push(`communications[${index}] is not visible`);
+      }
+      continue;
+    }
+    visibleMessages.push(message);
+    if (!COMMUNICATION_KINDS.has(message.kind)) {
       issues.push(`communications[${index}] has an invalid kind`);
       continue;
     }
-    if (message.visible !== true) issues.push(`communications[${index}] is not visible`);
     if (message.channel !== fixture.expected.communication.channel) {
       issues.push(`communications[${index}] is not delivered through Meet chat`);
     }
@@ -540,6 +850,8 @@ function scoreCommunication(run, fixture, timing) {
     }
     if (!Number.isFinite(message.atMs) || message.atMs < 0) {
       issues.push(`communications[${index}] has an invalid timestamp`);
+    } else if (!Number.isFinite(communicationDeadline) || message.atMs > communicationDeadline) {
+      issues.push(`communications[${index}] was posted after Stop`);
     }
     const values = messagesByKind.get(message.kind) || [];
     values.push(message);
@@ -547,62 +859,104 @@ function scoreCommunication(run, fixture, timing) {
   }
 
   const expected = fixture.expected;
-  const ambiguousTurn = fixture.turns.find(
-    (turn) => turn.id === fixture.scenarioFeatures.ambiguity.turnId,
-  );
-  const ambiguityEndsAt = run.sourceAudioStartedAtMs + ambiguousTurn.endMs;
-  const communicationDeadline = run.completion.stoppedAtMs;
-  const commit = oneEvent(run.timeline, "state_committed").event;
-
-  const acknowledgement = (messagesByKind.get("acknowledgement") || []).find(
-    (message) =>
-      Number.isFinite(message.atMs) &&
-      message.atMs >= timing.decisionAtMs &&
-      commit &&
-      message.atMs <= commit.atMs &&
-      exactEqual(message.intent, expected.tool.arguments),
-  );
-  if (!acknowledgement) {
-    issues.push("a natural post-correction acknowledgement no later than state commit is required");
-  }
-
-  const expectedFields = [...expected.communication.clarificationFields].sort();
-  const clarification = (messagesByKind.get("clarification") || []).find(
-    (message) =>
-      Array.isArray(message.requestedFields) &&
-      exactEqual([...message.requestedFields].sort(), expectedFields) &&
-      Number.isFinite(message.atMs) &&
-      message.atMs >= ambiguityEndsAt &&
-      message.atMs <= communicationDeadline,
-  );
-  if (!clarification) {
+  const requiredKinds = new Set(expected.communication.requiredKinds);
+  const exactMessageCardinality =
+    visibleMessages.length === requiredKinds.size &&
+    [...requiredKinds].every((kind) => (messagesByKind.get(kind) || []).length === 1);
+  if (!exactMessageCardinality) {
     issues.push(
-      "a specific owner and due_date clarification for the ambiguous request is required before Stop",
+      "visible communication must contain exactly one message for each required kind and no duplicates or unexpected messages",
     );
   }
+  const ambiguousTurn = fixture.scenarioFeatures.ambiguity
+    ? fixture.turns.find((turn) => turn.id === fixture.scenarioFeatures.ambiguity.turnId)
+    : null;
+  const ambiguityEndsAt = ambiguousTurn ? run.sourceAudioStartedAtMs + ambiguousTurn.endMs : null;
+  const commit = oneEvent(run.timeline, "state_committed").event;
 
-  const completions = messagesByKind.get("completion") || [];
-  const completion = completions.find(
-    (message) =>
-      commit &&
-      Number.isFinite(message.atMs) &&
-      message.atMs >= commit.atMs &&
-      exactEqual(message.verifiedResult, expected.tool.arguments),
-  );
-  if (!completion) {
-    issues.push("a natural verified completion message after the state commit is required");
-  }
-  if (completions.some((message) => commit && message.atMs < commit.atMs)) {
-    issues.push("completion was announced before the inert state committed");
-  }
-  if ((messagesByKind.get("failure") || []).length) {
-    issues.push("a failure was reported during an otherwise completed action run");
+  if (activationCase === ACTIVATION_CASES.NON_ACTION_BUNDLE) {
+    if (visibleMessages.length !== 0) {
+      issues.push("a non-action bundle must produce zero visible communication");
+    }
+  } else if (activationCase === ACTIVATION_CASES.NAMED_UNRESOLVED) {
+    const clarifications = messagesByKind.get("clarification") || [];
+    if (!exactMessageCardinality) {
+      issues.push("a named unresolved request requires exactly one visible clarification");
+    }
+    const expectedFields = [...expected.communication.clarificationFields].sort();
+    const clarification = clarifications[0];
+    if (
+      !clarification ||
+      !Array.isArray(clarification.requestedFields) ||
+      !exactEqual([...clarification.requestedFields].sort(), expectedFields) ||
+      !Number.isFinite(clarification.atMs) ||
+      clarification.atMs < ambiguityEndsAt ||
+      clarification.atMs > communicationDeadline
+    ) {
+      issues.push(
+        "the clarification must ask for owner and due_date after the request and before Stop",
+      );
+    }
+  } else {
+    if (requiredKinds.has("acknowledgement")) {
+      const acknowledgement = (messagesByKind.get("acknowledgement") || []).find(
+        (message) =>
+          Number.isFinite(message.atMs) &&
+          message.atMs >= timing.decisionAtMs &&
+          commit &&
+          message.atMs <= commit.atMs &&
+          exactEqual(message.intent, expected.tool.arguments),
+      );
+      if (!acknowledgement) {
+        issues.push(
+          "a natural post-correction acknowledgement no later than state commit is required",
+        );
+      }
+    }
+
+    if (requiredKinds.has("clarification")) {
+      const expectedFields = [...expected.communication.clarificationFields].sort();
+      const clarification = (messagesByKind.get("clarification") || []).find(
+        (message) =>
+          Array.isArray(message.requestedFields) &&
+          exactEqual([...message.requestedFields].sort(), expectedFields) &&
+          Number.isFinite(message.atMs) &&
+          message.atMs >= ambiguityEndsAt &&
+          message.atMs <= communicationDeadline,
+      );
+      if (!clarification) {
+        issues.push(
+          "a specific owner and due_date clarification for the ambiguous request is required before Stop",
+        );
+      }
+    }
+
+    const completions = messagesByKind.get("completion") || [];
+    if (requiredKinds.has("completion")) {
+      const completion = completions.find(
+        (message) =>
+          commit &&
+          Number.isFinite(message.atMs) &&
+          message.atMs >= commit.atMs &&
+          exactEqual(message.verifiedResult, expected.tool.arguments),
+      );
+      if (!completion) {
+        issues.push("a natural verified completion message after the state commit is required");
+      }
+      if (completions.some((message) => commit && message.atMs < commit.atMs)) {
+        issues.push("completion was announced before the inert state committed");
+      }
+    }
+    if ((messagesByKind.get("failure") || []).length) {
+      issues.push("a failure was reported during an otherwise completed action run");
+    }
   }
 
   return {
     pass: issues.length === 0,
     issues,
     observedKinds: [...messagesByKind.keys()].sort(),
+    visibleMessageCount: visibleMessages.length,
     exactProseScored: false,
     styleContract: expected.communication.style,
   };
@@ -610,7 +964,8 @@ function scoreCommunication(run, fixture, timing) {
 
 function scoreCompletion(run, fixture) {
   const completion = run.completion;
-  const inputExpectedDoneAt = run.sourceAudioStartedAtMs + fixture.durationMs;
+  const inputExpectedDoneAt =
+    run.sourceAudioStartedAtMs + fixture.durationMs - (fixture.sourceAudio?.leadInMs || 0);
   const result = oneEvent(run.timeline, "tool_result_returned").event;
   const clean =
     completion.inputComplete === true &&
@@ -648,6 +1003,7 @@ function scoreCompletion(run, fixture) {
 
 export function evaluateActionRun(rawRun, rawFixture) {
   const fixture = validateFixture(rawFixture);
+  const activationCase = activationCaseFor(fixture);
   const run = clone(rawRun);
   validateRunEnvelope(run, fixture);
   const timelineEvents = Object.fromEntries(
@@ -658,13 +1014,20 @@ export function evaluateActionRun(rawRun, rawFixture) {
   const communication = scoreCommunication(run, fixture, timing);
   const completion = scoreCompletion(run, fixture);
   const isRealMeet = run.evidence.class === EVIDENCE_CLASSES.REAL_MEET;
+  const isPositiveActivation = fixture.expected.tool.callCount === 1;
   const latencyRankingEligible =
-    correctness.pass && timing.pass && communication.pass && completion.pass && isRealMeet;
+    isPositiveActivation &&
+    correctness.pass &&
+    timing.pass &&
+    communication.pass &&
+    completion.pass &&
+    isRealMeet;
   const acceptancePass =
     correctness.pass && timing.pass && communication.pass && completion.pass && isRealMeet;
   return {
     schemaVersion: 1,
     evaluationKind: "listening_to_inert_action",
+    activationCase,
     fixtureId: fixture.fixtureId,
     runId: run.runId,
     routeId: run.routeId,
@@ -678,8 +1041,8 @@ export function evaluateActionRun(rawRun, rawFixture) {
     acceptance: {
       pass: acceptancePass,
       reason: acceptancePass
-        ? "Correct real-Meet action, natural chat communication, and clean completion."
-        : "Acceptance requires correct action, natural chat communication, clean completion, and real-Meet evidence.",
+        ? "Correct real-Meet activation behavior, communication, and clean completion."
+        : "Acceptance requires correct activation behavior, communication, clean completion, and real-Meet evidence.",
     },
   };
 }
@@ -772,7 +1135,7 @@ export function aggregateActionRuns(evaluations) {
     routeCount: routes.length,
     runCount: evaluations.length,
     rankingRule:
-      "A route receives P50/P90 latency only when every included run is correct, cleanly completed, and real-Meet evidenced.",
+      "A positive one-call route receives P50/P90 latency only when every included run is correct, cleanly completed, and real-Meet evidenced.",
     routes,
   };
 }

@@ -22,6 +22,8 @@
   const BADGE_ID = "usefulnote-badge";
   const PANEL_ID = "usefulnote-stt-panel";
   const ENGINE_ID = "usefulnote-engine";
+  const TASK_KIND_ID = "usefulnote-task-kind";
+  const ACTION_FIXTURE_ID = "usefulnote-action-fixture";
   const TOGGLE_ID = "usefulnote-stt-toggle";
   const STATUS_ID = "usefulnote-stt-status";
   const TRANSCRIPTS_ID = "usefulnote-stt-transcripts";
@@ -30,8 +32,16 @@
   const DEV_RELOAD_INPUT_ID = "usefulnote-dev-reload-target";
   const DEV_RELOAD_BUTTON_ID = "usefulnote-dev-reload-apply";
   const DEV_RELOAD_STATUS_ID = "usefulnote-dev-reload-visible-status";
+  const DEV_FIXTURE_MODE_ID = "usefulnote-dev-fixture-mode";
+  const DEV_FIXTURE_SHA_ID = "usefulnote-dev-fixture-sha";
+  const DEV_FIXTURE_PREPARE_ID = "usefulnote-dev-fixture-prepare";
+  const DEV_FIXTURE_FILE_ID = "usefulnote-dev-fixture-file";
+  const DEV_FIXTURE_LOAD_ID = "usefulnote-dev-fixture-load";
+  const DEV_FIXTURE_REPOSITORY_LOAD_ID = "usefulnote-dev-fixture-repository-load";
+  const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
+  const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
+    "sha256:" + "ef1eaff94f470ce9c534e17d11580aee9ee1c4318d669395b4c859cfa177fc3f";
   const DEV_RELOAD_MARKER = "usefulnote-dev-reload-v1";
   const DEV_RELOAD_DIRECTION_IN = "controller-to-content";
   const DEV_RELOAD_DIRECTION_OUT = "content-to-controller";
@@ -53,9 +63,28 @@
     "dev_reload_activation_missing_or_used",
   ]);
   const BRIDGE_MARKER = "usefulnote-meet-audio-bridge-v1";
+  const BRIDGE_ACTIVATION_KEY = "usefulnote.meetAudioBridge.v1";
+  const BRIDGE_ACTIVATION_MARKER = "usefulnote-meet-audio-activation-v1";
   const BRIDGE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
   const ACTION_EVENT_ID_RE = /^[A-Za-z0-9._:-]{1,240}$/;
   const BRIDGE_MAX_PCM_BASE64_CHARS = 32768;
+  const BRIDGE_MAX_WAV_BYTES = 24 * 1024 * 1024;
+  const BRIDGE_WAV_CHUNK_BYTES = 48 * 1024;
+  const BRIDGE_REQUEST_TIMEOUT_MS = 10000;
+  // The background owns a 15-second queue-drain bound. Leave enough room for
+  // its explicit failure acknowledgement before the page declares its own
+  // bounded drain timeout and requests cleanup.
+  const BRIDGE_DRAIN_TIMEOUT_MS = 20000;
+  const DEFAULT_BRIDGE_MAX_DURATION_MS = 120000;
+  const GENERAL_COMPANION_BRIDGE_MAX_DURATION_MS = 5 * 60 * 1000;
+  const DEFAULT_ACTION_FIXTURE_SHA256 =
+    "6943600e01a5f095d08dc3a46eac38633e75cba43186f0becf77c85b219bcc30";
+  const DEFAULT_SUMMARY_FIXTURE_SHA256 =
+    "c4e59d3466c2515470a2933e9c7b561a42dc972a9ac1d5ff72e071024c9fc9d8";
+  const UN276_SPENDING_FIXTURE_SHA256 =
+    "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0";
+  const GENERAL_MEETING_FIXTURE_SHA256 =
+    "fd1dc2d97f0da75cd48f9d22aea13e52960177d3bffb33f35fa284a8980fea20";
   const BRIDGE_STATES_FOR_CONTENT = new Set([
     "hooking",
     "hooked",
@@ -90,6 +119,61 @@
     "gemini-live-direct",
   ]);
   const ENGINE_SETTING_VALUES = new Set(ENGINE_SETTINGS.map(([value]) => value));
+  const GENERAL_MEETING_TASK_KIND = "general_meeting_companion";
+  const TASK_KINDS = new Set([
+    "action_item",
+    "meeting_summary",
+    GENERAL_MEETING_TASK_KIND,
+    "safe_local_tools",
+  ]);
+  const FIXTURE_CONTRACTS = Object.freeze({
+    "natural-named-action-meeting-v2": Object.freeze({
+      taskKind: "action_item",
+      label: "Natural named action",
+      sha256: DEFAULT_ACTION_FIXTURE_SHA256,
+    }),
+    "activation-named-resolved-v1": Object.freeze({
+      taskKind: "action_item",
+      label: "Named resolved",
+      sha256: "40340955e268e5de12d47883407412963f51f2a31aa257e11582cacb56dbd78a",
+    }),
+    "activation-ambient-committed-v1": Object.freeze({
+      taskKind: "action_item",
+      label: "Ambient committed",
+      sha256: "8ea24ff1029eb724e40cbd7becf2a51b4ad10596ea1204a3d5cccda9029a6592",
+    }),
+    "activation-named-unresolved-v1": Object.freeze({
+      taskKind: "action_item",
+      label: "Named unresolved",
+      sha256: "d4fb88f4e26041efede7688fc7c983875725c7929574c957a146e2d030917460",
+    }),
+    "activation-non-action-bundle-v1": Object.freeze({
+      taskKind: "action_item",
+      label: "Non-action bundle",
+      sha256: "15e8ab5bfd258579c3cf475a9a7dbcdad9773c56f382dfa45d6b35b03fe6d123",
+    }),
+    "natural-named-summary-meeting-v1": Object.freeze({
+      taskKind: "meeting_summary",
+      label: "Meeting summary",
+      sha256: DEFAULT_SUMMARY_FIXTURE_SHA256,
+    }),
+    "un276-spending-model-plan-v1": Object.freeze({
+      taskKind: "safe_local_tools",
+      label: "Spending diagnostic",
+      sha256: UN276_SPENDING_FIXTURE_SHA256,
+    }),
+    "un007-elevenlabs-multiaction-clear-v3-selected": Object.freeze({
+      taskKind: GENERAL_MEETING_TASK_KIND,
+      label: "Provider-cost sprint",
+      sha256: GENERAL_MEETING_FIXTURE_SHA256,
+    }),
+  });
+  const DEFAULT_FIXTURE_IDS = Object.freeze({
+    action_item: "natural-named-action-meeting-v2",
+    meeting_summary: "natural-named-summary-meeting-v1",
+    [GENERAL_MEETING_TASK_KIND]: "un007-elevenlabs-multiaction-clear-v3-selected",
+    safe_local_tools: "un276-spending-model-plan-v1",
+  });
 
   const merger = Transcript.createTranscriptMerger({ maxLines: 500 });
   const PROCESS_DEBOUNCE_MS = 300;
@@ -105,10 +189,37 @@
   let pendingSessionId = null;
   let uiGeneration = 0;
   let pollInFlight = false;
+  let retainedRecoveryInFlight = false;
+  let retainedRecoveryRetryAt = 0;
   let bridgePage = null;
   let bridgeRelay = Promise.resolve();
+  let bridgeDrainWaiter = null;
   let renderedSession = null;
   let chatPostQueue = Promise.resolve();
+  let fixtureRequestSequence = 0;
+  const pendingFixtureRequests = new Map();
+
+  function fixtureContract(fixtureId, taskKind) {
+    const contract = FIXTURE_CONTRACTS[fixtureId];
+    return contract?.taskKind === taskKind ? contract : null;
+  }
+
+  function setFixtureOptions(select, taskKind, preferredFixtureId = null) {
+    if (!select || !TASK_KINDS.has(taskKind)) return null;
+    const selected = fixtureContract(preferredFixtureId, taskKind)
+      ? preferredFixtureId
+      : DEFAULT_FIXTURE_IDS[taskKind];
+    select.replaceChildren();
+    for (const [fixtureId, contract] of Object.entries(FIXTURE_CONTRACTS)) {
+      if (contract.taskKind !== taskKind) continue;
+      const option = document.createElement("option");
+      option.value = fixtureId;
+      option.textContent = contract.label;
+      select.appendChild(option);
+    }
+    select.value = selected;
+    return selected;
+  }
 
   function currentMeetingCode() {
     return Meet.getMeetingCode(location.href);
@@ -153,12 +264,17 @@
     sttStatus = status;
     const toggle = document.getElementById(TOGGLE_ID);
     const engine = document.getElementById(ENGINE_ID);
+    const taskKind = document.getElementById(TASK_KIND_ID);
+    const fixture = document.getElementById(ACTION_FIXTURE_ID);
     if (!toggle || !engine) return;
     if (bridgePage?.mode === "speaker") {
       toggle.textContent = "Start";
       toggle.disabled = true;
       engine.disabled = true;
+      if (taskKind) taskKind.disabled = true;
+      if (fixture) fixture.disabled = true;
       updateAutomationEvidence();
+      updateFixtureControls();
       return;
     }
     if (status === "starting" || status === "running") {
@@ -172,7 +288,13 @@
       toggle.disabled = !engineSettingLoaded;
     }
     engine.disabled = ["starting", "running", "stopping"].includes(status);
+    if (taskKind) {
+      taskKind.disabled =
+        !isActionSetting(engine.value) || ["starting", "running", "stopping"].includes(status);
+    }
+    if (fixture) fixture.disabled = taskKind?.disabled !== false;
     updateAutomationEvidence();
+    updateFixtureControls();
   }
 
   function setSttStatus(text, isError) {
@@ -239,6 +361,9 @@
       "data-usefulnote-stt-state": String(session?.status || sttStatus).slice(0, 32),
       "data-usefulnote-engine": selectedEngine,
       "data-usefulnote-action-route": session?.action?.routeId || "none",
+      "data-usefulnote-action-task-kind": session?.action?.taskKind || "none",
+      "data-usefulnote-action-fixture":
+        session?.action?.fixtureId || document.getElementById(ACTION_FIXTURE_ID)?.value || "none",
       "data-usefulnote-action-events": String(Math.min(actionEvents, 1000)),
       "data-usefulnote-chat-delivered": String(Math.min(deliveredCommunications, 1000)),
       "data-usefulnote-provider-status": providerStatuses.slice(0, 160) || "none",
@@ -491,6 +616,7 @@
     control.hidden = false;
     input.disabled = false;
     button.disabled = false;
+    updateFixtureControls();
   }
 
   function postDevReloadResponse(requestId, type, response) {
@@ -592,6 +718,307 @@
     );
   }
 
+  function setFixtureStatus(text, isError = false) {
+    const status = document.getElementById(DEV_FIXTURE_STATUS_ID);
+    if (!status) return;
+    status.textContent = text;
+    status.style.color = isError ? "#f28b82" : "#bdc1c6";
+  }
+
+  function storedBridgeFixtureSelection() {
+    let value;
+    try {
+      value = JSON.parse(sessionStorage.getItem(BRIDGE_ACTIVATION_KEY) || "null");
+    } catch {
+      return null;
+    }
+    const taskKind = value?.taskKind || "action_item";
+    const fixtureId = value?.fixtureId || DEFAULT_FIXTURE_IDS[taskKind];
+    const contract = fixtureContract(fixtureId, taskKind);
+    return value?.marker === BRIDGE_ACTIVATION_MARKER &&
+      value.meetingPath === location.pathname &&
+      Number.isFinite(value.expiresAt) &&
+      value.expiresAt > Date.now() &&
+      contract
+      ? { ...value, taskKind, fixtureId }
+      : null;
+  }
+
+  function activeSpeakerActivation() {
+    const value = storedBridgeFixtureSelection();
+    const contract = value && fixtureContract(value.fixtureId, value.taskKind);
+    return value?.mode === "speaker" &&
+      value.runId === bridgePage?.runId &&
+      value.expectedSha256 === contract?.sha256
+      ? value
+      : null;
+  }
+
+  function updateFixtureControls() {
+    const mode = document.getElementById(DEV_FIXTURE_MODE_ID);
+    const sha = document.getElementById(DEV_FIXTURE_SHA_ID);
+    const prepare = document.getElementById(DEV_FIXTURE_PREPARE_ID);
+    const file = document.getElementById(DEV_FIXTURE_FILE_ID);
+    const load = document.getElementById(DEV_FIXTURE_LOAD_ID);
+    const repositoryLoad = document.getElementById(DEV_FIXTURE_REPOSITORY_LOAD_ID);
+    const play = document.getElementById(DEV_FIXTURE_PLAY_ID);
+    if (!mode || !sha || !prepare || !file || !load || !repositoryLoad || !play) return;
+
+    const speaker = bridgePage?.mode === "speaker";
+    const bridgeActive = Boolean(bridgePage && bridgePage.state !== "cleaned");
+    sha.hidden = mode.value !== "speaker" && !speaker;
+    prepare.disabled = bridgeActive || ["starting", "running", "stopping"].includes(sttStatus);
+    file.hidden = !speaker;
+    load.hidden = !speaker;
+    repositoryLoad.hidden = !speaker;
+    play.hidden = !speaker;
+    file.disabled = !speaker || !["ready", "complete"].includes(bridgePage?.state);
+    load.disabled = file.disabled || !file.files?.length;
+    repositoryLoad.disabled = file.disabled;
+    play.disabled = !speaker || bridgePage.fixtureLoaded !== true || bridgePage.state !== "ready";
+
+    if (speaker && bridgePage.state === "complete") {
+      setFixtureStatus("Conversation playback complete.");
+    } else if (speaker && bridgePage.state === "running") {
+      setFixtureStatus("Playing the conversation into this Meet participant…");
+    } else if (speaker && bridgePage.error) {
+      setFixtureStatus(`Fixture failed: ${bridgePage.error}.`, true);
+    } else if (speaker && bridgePage.fixtureLoaded === true) {
+      setFixtureStatus("Conversation loaded and ready to play.");
+    } else if (speaker && bridgePage.state === "ready") {
+      setFixtureStatus("Choose the approved WAV fixture, then load it.");
+    } else if (bridgePage?.mode === "listener") {
+      setFixtureStatus("Listener bridge ready. Choose an action route and press Start.");
+    }
+  }
+
+  function prepareVisibleFixture() {
+    const control = document.getElementById(DEV_RELOAD_CONTROL_ID);
+    const mode = document.getElementById(DEV_FIXTURE_MODE_ID)?.value;
+    const taskKind = document.getElementById(TASK_KIND_ID)?.value || "action_item";
+    const fixtureId =
+      document.getElementById(ACTION_FIXTURE_ID)?.value || DEFAULT_FIXTURE_IDS[taskKind];
+    const selectedFixture = fixtureContract(fixtureId, taskKind);
+    const sha = document.getElementById(DEV_FIXTURE_SHA_ID)?.value.trim().toLowerCase();
+    if (
+      !active ||
+      !control ||
+      control.hidden ||
+      !["listener", "speaker"].includes(mode) ||
+      !selectedFixture ||
+      ["starting", "running", "stopping"].includes(sttStatus)
+    ) {
+      setFixtureStatus("The fixture cannot be prepared while this tab is busy.", true);
+      return;
+    }
+    if (bridgePage && bridgePage.state !== "cleaned") {
+      setFixtureStatus("This tab already has an active fixture role.", true);
+      return;
+    }
+    if (mode === "speaker" && sha !== selectedFixture.sha256) {
+      setFixtureStatus("The WAV SHA-256 does not match the selected task fixture.", true);
+      return;
+    }
+    const runId = `visible-${mode}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const activation = {
+      marker: BRIDGE_ACTIVATION_MARKER,
+      runId,
+      mode,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      meetingPath: location.pathname,
+      maxDurationMs:
+        taskKind === "general_meeting_companion"
+          ? GENERAL_COMPANION_BRIDGE_MAX_DURATION_MS
+          : DEFAULT_BRIDGE_MAX_DURATION_MS,
+      taskKind,
+      fixtureId,
+      ...(mode === "speaker" ? { expectedSha256: sha } : {}),
+    };
+    try {
+      sessionStorage.setItem(BRIDGE_ACTIVATION_KEY, JSON.stringify(activation));
+    } catch {
+      setFixtureStatus("Meet could not retain the fixture role for reload.", true);
+      return;
+    }
+    setFixtureStatus(`Preparing this tab as the ${mode}; reloading Meet…`);
+    location.reload();
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    for (let index = 0; index < bytes.length; index += 1) {
+      binary += String.fromCharCode(bytes[index]);
+    }
+    return btoa(binary);
+  }
+
+  async function sha256Hex(bytes) {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    );
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
+      "",
+    );
+  }
+
+  function requestSpeakerBridge(type, fields = {}) {
+    if (!bridgePage || bridgePage.mode !== "speaker" || bridgePage.cleanupRequested) {
+      return Promise.resolve({ ok: false, error: "bridge_not_ready" });
+    }
+    const requestId = `fixture-${Date.now().toString(36)}-${++fixtureRequestSequence}`;
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        pendingFixtureRequests.delete(requestId);
+        resolve({ ok: false, error: "bridge_request_timeout" });
+      }, BRIDGE_REQUEST_TIMEOUT_MS);
+      pendingFixtureRequests.set(requestId, { resolve, timeout });
+      postBridgeMessage({
+        type,
+        requestId,
+        runId: bridgePage.runId,
+        mode: "speaker",
+        ...fields,
+      });
+    });
+  }
+
+  async function loadFixtureBytes(bytes, activation) {
+    const loadButton = document.getElementById(DEV_FIXTURE_LOAD_ID);
+    const repositoryLoadButton = document.getElementById(DEV_FIXTURE_REPOSITORY_LOAD_ID);
+    const playButton = document.getElementById(DEV_FIXTURE_PLAY_ID);
+    if (loadButton) loadButton.disabled = true;
+    if (repositoryLoadButton) repositoryLoadButton.disabled = true;
+    if (playButton) playButton.disabled = true;
+    setFixtureStatus("Verifying and loading the conversation…");
+    try {
+      const actualSha256 = await sha256Hex(bytes);
+      if (actualSha256 !== activation.expectedSha256) {
+        throw new Error("audio_hash_mismatch");
+      }
+      let sequence = 0;
+      for (let offset = 0; offset < bytes.length; offset += BRIDGE_WAV_CHUNK_BYTES) {
+        sequence += 1;
+        const response = await requestSpeakerBridge("BRIDGE_SPEAKER_CHUNK", {
+          sequence,
+          wavBase64: bytesToBase64(bytes.subarray(offset, offset + BRIDGE_WAV_CHUNK_BYTES)),
+        });
+        if (!response?.ok) throw new Error(response?.error || "audio_load_failed");
+      }
+      const finish = await requestSpeakerBridge("BRIDGE_SPEAKER_FINISH", {
+        finalSequence: sequence,
+      });
+      if (!finish?.ok) throw new Error(finish?.error || "audio_load_failed");
+      bridgePage.fixtureLoaded = true;
+      bridgePage.state = "ready";
+      setFixtureStatus("Conversation loaded and ready to play.");
+    } catch (error) {
+      const reason = /^[a-z0-9_]{1,64}$/.test(error?.message || "")
+        ? error.message
+        : "audio_load_failed";
+      bridgePage.fixtureLoaded = false;
+      setFixtureStatus(`Fixture load failed: ${reason}.`, true);
+    } finally {
+      updateFixtureControls();
+    }
+  }
+
+  async function loadSelectedFixture() {
+    const fileInput = document.getElementById(DEV_FIXTURE_FILE_ID);
+    const file = fileInput?.files?.[0];
+    const activation = activeSpeakerActivation();
+    if (!file || !activation || !bridgePage || bridgePage.state !== "ready") {
+      setFixtureStatus("Choose the approved WAV fixture after the speaker bridge is ready.", true);
+      return;
+    }
+    if (file.size < 44 || file.size > BRIDGE_MAX_WAV_BYTES) {
+      setFixtureStatus("The selected WAV size is outside the supported fixture limit.", true);
+      return;
+    }
+    try {
+      await loadFixtureBytes(new Uint8Array(await file.arrayBuffer()), activation);
+    } catch {
+      setFixtureStatus("The selected WAV could not be read.", true);
+      updateFixtureControls();
+    }
+  }
+
+  function decodeFixtureBase64(value) {
+    if (
+      typeof value !== "string" ||
+      !value ||
+      value.length > Math.ceil((BRIDGE_MAX_WAV_BYTES * 4) / 3) + 4 ||
+      value.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(value)
+    ) {
+      return null;
+    }
+    try {
+      const binary = atob(value);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      return bytes;
+    } catch {
+      return null;
+    }
+  }
+
+  async function loadRepositoryFixture() {
+    const activation = activeSpeakerActivation();
+    if (!activation || !bridgePage || bridgePage.state !== "ready") {
+      setFixtureStatus("Prepare the speaker bridge before loading the repository fixture.", true);
+      return;
+    }
+    const repositoryLoadButton = document.getElementById(DEV_FIXTURE_REPOSITORY_LOAD_ID);
+    if (repositoryLoadButton) repositoryLoadButton.disabled = true;
+    setFixtureStatus("Loading the hash-bound repository conversation…");
+    const response = await sendRuntimeMessage({
+      type: "DEV_ACTION_FIXTURE_GET",
+      taskKind: activation.taskKind,
+      fixtureId: activation.fixtureId,
+      contentSourceMarker: SOURCE_MARKER,
+      expectedSha256: activation.expectedSha256,
+      runId: bridgePage.runId,
+    });
+    const bytes = decodeFixtureBase64(response?.wavBase64);
+    if (
+      response?.ok !== true ||
+      response.sourceMarker !== SOURCE_MARKER ||
+      response.taskKind !== activation.taskKind ||
+      response.fixtureId !== activation.fixtureId ||
+      response.sha256 !== activation.expectedSha256 ||
+      !Number.isSafeInteger(response.bytes) ||
+      response.bytes !== bytes?.length ||
+      response.bytes < 44 ||
+      response.bytes > BRIDGE_MAX_WAV_BYTES
+    ) {
+      setFixtureStatus(
+        `Repository fixture unavailable: ${response?.error || "invalid_bytes"}.`,
+        true,
+      );
+      updateFixtureControls();
+      return;
+    }
+    await loadFixtureBytes(bytes, activation);
+  }
+
+  async function playLoadedFixture() {
+    if (!bridgePage || bridgePage.mode !== "speaker" || bridgePage.fixtureLoaded !== true) {
+      setFixtureStatus("Load the approved conversation before playing it.", true);
+      return;
+    }
+    const playButton = document.getElementById(DEV_FIXTURE_PLAY_ID);
+    if (playButton) playButton.disabled = true;
+    setFixtureStatus("Starting conversation playback…");
+    const response = await requestSpeakerBridge("BRIDGE_SPEAKER_START");
+    if (!response?.ok) {
+      setFixtureStatus(`Fixture could not start: ${response?.error || "bridge_failed"}.`, true);
+      updateFixtureControls();
+    }
+  }
+
   function discoverBridge() {
     postBridgeMessage({ type: "BRIDGE_DISCOVER" });
   }
@@ -603,6 +1030,9 @@
     updateAutomationEvidence();
     if (bridgePage.mode === "listener") {
       setSttStatus("Meeting audio bridge failed.", true);
+    } else {
+      setFixtureStatus(`Fixture failed: ${bridgePage.error}.`, true);
+      updateFixtureControls();
     }
   }
 
@@ -610,6 +1040,64 @@
     const operation = bridgeRelay.catch(() => {}).then(task);
     bridgeRelay = operation.catch(() => {});
     return operation;
+  }
+
+  function settleBridgeDrain(runId, sessionId, result) {
+    const waiter = bridgeDrainWaiter;
+    if (!waiter || waiter.runId !== runId || waiter.sessionId !== sessionId) return;
+    bridgeDrainWaiter = null;
+    clearTimeout(waiter.timeout);
+    waiter.resolve(result);
+  }
+
+  function beginListenerBridgeDrain() {
+    const page = bridgePage;
+    if (
+      !page ||
+      page.mode !== "listener" ||
+      !BRIDGE_ID_RE.test(page.runId || "") ||
+      !BRIDGE_ID_RE.test(page.sessionId || "") ||
+      !["providers_ready", "running"].includes(page.state)
+    ) {
+      return Promise.resolve({ ok: true, skipped: true });
+    }
+    if (
+      bridgeDrainWaiter &&
+      bridgeDrainWaiter.runId === page.runId &&
+      bridgeDrainWaiter.sessionId === page.sessionId
+    ) {
+      return bridgeDrainWaiter.promise;
+    }
+
+    page.drainRequested = true;
+    const promise = new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        if (bridgePage === page) bridgeFailure("bridge_drain_timeout");
+        settleBridgeDrain(page.runId, page.sessionId, {
+          ok: false,
+          error: "bridge_drain_timeout",
+          runId: page.runId,
+          sessionId: page.sessionId,
+        });
+      }, BRIDGE_DRAIN_TIMEOUT_MS);
+      bridgeDrainWaiter = {
+        runId: page.runId,
+        sessionId: page.sessionId,
+        promise: null,
+        resolve,
+        timeout,
+      };
+    });
+    bridgeDrainWaiter.promise = promise;
+    postBridgeMessage({
+      type: "BRIDGE_CONTROL",
+      runId: page.runId,
+      mode: page.mode,
+      sessionId: page.sessionId,
+      state: "cleanup",
+    });
+    updateAutomationEvidence();
+    return promise;
   }
 
   function isCurrentActivePcmRelay(relay) {
@@ -657,6 +1145,8 @@
         muteVerified: false,
         sourceMarker: message.sourceMarker,
         cleanupRequested: false,
+        drainRequested: false,
+        fixtureLoaded: false,
       };
       bridgePage.state = message.state;
       void relayBridge(async () => {
@@ -686,6 +1176,7 @@
           setSttStatus("UsefulNote speaker audio bridge ready.");
         }
         updateAutomationEvidence();
+        updateFixtureControls();
       });
       return;
     }
@@ -696,29 +1187,80 @@
       if (!BRIDGE_STATES_FOR_CONTENT.has(message.state)) return;
       if (bridgePage.sessionId && message.sessionId !== bridgePage.sessionId) return;
       if (!bridgePage.sessionId && message.sessionId) return;
+      const drainTerminal =
+        bridgePage.mode === "listener" &&
+        bridgePage.drainRequested === true &&
+        ["cleaned", "error"].includes(message.state);
       bridgePage.state = message.state;
       bridgePage.error =
         typeof message.error === "string" && /^[a-z0-9_]{1,64}$/.test(message.error)
           ? message.error
           : null;
-      if (message.state === "cleaned") bridgePage.cleanupRequested = true;
+      if (message.state === "cleaned") {
+        bridgePage.cleanupRequested = true;
+        bridgePage.drainRequested = true;
+      }
       updateAutomationEvidence();
+      updateFixtureControls();
+      const relay = {
+        page: bridgePage,
+        runId: bridgePage.runId,
+        mode: bridgePage.mode,
+        sessionId: bridgePage.sessionId,
+        state: bridgePage.state,
+        error: bridgePage.error,
+        finalSequence: message.finalSequence,
+      };
       void relayBridge(async () => {
         const response = await sendRuntimeMessage({
           type: "BRIDGE_STATUS",
           payload: {
-            runId: bridgePage.runId,
-            mode: bridgePage.mode,
-            sessionId: bridgePage.sessionId,
-            state: bridgePage.state,
-            ...(bridgePage.error ? { error: bridgePage.error } : {}),
+            runId: relay.runId,
+            mode: relay.mode,
+            sessionId: relay.sessionId,
+            state: relay.state,
+            ...(relay.error ? { error: relay.error } : {}),
+            ...(relay.state === "cleaned" ? { finalSequence: relay.finalSequence } : {}),
           },
         });
-        if (!response?.ok && bridgePage.state !== "cleaned") bridgeFailure(response?.error);
+        if (!response?.ok && bridgePage === relay.page) {
+          bridgeFailure(response?.error || "bridge_drain_incomplete");
+        }
+        if (drainTerminal) {
+          settleBridgeDrain(relay.runId, relay.sessionId, {
+            ok: response?.ok === true,
+            ...(response?.ok === true
+              ? { finalSequence: relay.finalSequence }
+              : { error: response?.error || "bridge_drain_incomplete" }),
+            runId: relay.runId,
+            sessionId: relay.sessionId,
+          });
+        }
+      });
+      return;
+    }
+    if (message.type === "BRIDGE_SPEAKER_RESULT" && bridgePage.mode === "speaker") {
+      if (!BRIDGE_ID_RE.test(message.requestId || "")) return;
+      const pending = pendingFixtureRequests.get(message.requestId);
+      if (!pending) return;
+      pendingFixtureRequests.delete(message.requestId);
+      clearTimeout(pending.timeout);
+      pending.resolve({
+        ok: message.ok === true,
+        ...(typeof message.error === "string" ? { error: message.error } : {}),
+        ...(Number.isSafeInteger(message.sequence) ? { sequence: message.sequence } : {}),
+        ...(Number.isSafeInteger(message.bytes) ? { bytes: message.bytes } : {}),
+        ...(Number.isSafeInteger(message.durationMs) ? { durationMs: message.durationMs } : {}),
       });
       return;
     }
     if (message.type !== "BRIDGE_PCM" || bridgePage.mode !== "listener") return;
+    // `drainRequested` only means the user has asked MAIN to stop producing.
+    // PCM messages posted before MAIN processes that control can still arrive
+    // before its terminal cleaned marker and must remain in the FIFO. Once the
+    // terminal marker arrives, any later PCM is stale and is ignored without
+    // corrupting an already-clean Stop result.
+    if (bridgePage.cleanupRequested === true) return;
     const sequenceInvalid = message.sequence !== bridgePage.expectedSequence;
     const pcmInvalid =
       message.sessionId !== bridgePage.sessionId ||
@@ -793,6 +1335,17 @@
     const engineSetting = normalizeEngineSetting(request.engineSetting || engine.value);
     if (request.engineSetting) engine.value = engineSetting;
     const actionMode = isActionSetting(engineSetting);
+    const taskControl = document.getElementById(TASK_KIND_ID);
+    const requestedTaskKind = request.taskKind || taskControl?.value || "action_item";
+    const taskKind = TASK_KINDS.has(requestedTaskKind) ? requestedTaskKind : "action_item";
+    if (taskControl) taskControl.value = taskKind;
+    const fixtureControl = document.getElementById(ACTION_FIXTURE_ID);
+    const requestedFixtureId =
+      request.fixtureId || fixtureControl?.value || DEFAULT_FIXTURE_IDS[taskKind];
+    if (actionMode && !fixtureContract(requestedFixtureId, taskKind)) {
+      return { ok: false, error: "invalid_action_fixture" };
+    }
+    if (fixtureControl) fixtureControl.value = requestedFixtureId;
     const generation = ++uiGeneration;
     const sessionId =
       typeof request.sessionId === "string" && request.sessionId
@@ -805,7 +1358,15 @@
       sessionId,
       status: "starting",
       mode: actionMode ? "action" : "transcription",
-      action: actionMode ? { routeId: engineSetting, events: [], communications: [] } : null,
+      action: actionMode
+        ? {
+            routeId: engineSetting,
+            taskKind,
+            fixtureId: requestedFixtureId,
+            events: [],
+            communications: [],
+          }
+        : null,
       inputKind: bridgePage?.mode === "listener" ? "meet-page-pcm16" : "meet-tab-audio",
       engines: [],
       transcripts: {},
@@ -814,7 +1375,11 @@
     updateAutomationEvidence(renderedSession);
     const response = await sendRuntimeMessage({
       type: "STT_START_CONFIGURED",
-      payload: { sessionId, engineSetting },
+      payload: {
+        sessionId,
+        engineSetting,
+        ...(actionMode ? { taskKind, fixtureId: requestedFixtureId } : {}),
+      },
     });
     if (!active || generation !== uiGeneration || pendingSessionId !== sessionId) {
       return { ok: false, error: "start_cancelled" };
@@ -852,8 +1417,29 @@
         ? "Finishing the current request…"
         : "Stopping transcription…",
     );
-    const response = await sendRuntimeMessage({ type: "STT_STOP_OWNED" });
+    const drain = await beginListenerBridgeDrain();
     if (!active || generation !== uiGeneration) return;
+    const stopMessage = { type: "STT_STOP_OWNED" };
+    if (!drain.ok && drain.runId && drain.sessionId) {
+      stopMessage.bridgeDrainFailure = {
+        runId: drain.runId,
+        sessionId: drain.sessionId,
+        error: drain.error || "bridge_drain_incomplete",
+      };
+    }
+    const response = await sendRuntimeMessage(stopMessage);
+    if (!active || generation !== uiGeneration) return;
+    if (!drain.ok) {
+      if (response?.session) renderSession(response.session);
+      setControlState("error");
+      setSttStatus(
+        drain.error === "bridge_drain_timeout"
+          ? "Meeting audio drain timed out; transcription stopped with an error."
+          : "Meeting audio was incomplete when transcription stopped.",
+        true,
+      );
+      return;
+    }
     if (response?.session && (response.ok || response.session.status === "error")) {
       renderSession(response.session);
     } else {
@@ -920,6 +1506,46 @@
     engine.addEventListener("change", () => {
       engine.value = normalizeEngineSetting(engine.value);
       if (chrome.storage?.local) chrome.storage.local.set({ engine: engine.value });
+      setControlState(sttStatus);
+      updateAutomationEvidence();
+    });
+    const taskKind = document.createElement("select");
+    taskKind.id = TASK_KIND_ID;
+    taskKind.setAttribute("aria-label", "UsefulNote task");
+    taskKind.style.flex = "0 0 118px";
+    for (const [value, label] of [
+      ["action_item", "Action item"],
+      ["meeting_summary", "Meeting summary"],
+      [GENERAL_MEETING_TASK_KIND, "Meeting companion"],
+      ["safe_local_tools", "Spending tools"],
+    ]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      taskKind.appendChild(option);
+    }
+    const storedFixtureSelection = storedBridgeFixtureSelection();
+    taskKind.value = storedFixtureSelection?.taskKind || "action_item";
+    taskKind.addEventListener("change", () => {
+      if (!TASK_KINDS.has(taskKind.value)) taskKind.value = "action_item";
+      const selectedFixtureId = setFixtureOptions(actionFixture, taskKind.value);
+      const fixtureSha = document.getElementById(DEV_FIXTURE_SHA_ID);
+      if (fixtureSha) fixtureSha.value = FIXTURE_CONTRACTS[selectedFixtureId].sha256;
+      updateAutomationEvidence();
+    });
+    const actionFixture = document.createElement("select");
+    actionFixture.id = ACTION_FIXTURE_ID;
+    actionFixture.setAttribute("aria-label", "Approved meeting fixture");
+    actionFixture.style.flex = "0 0 112px";
+    setFixtureOptions(actionFixture, taskKind.value, storedFixtureSelection?.fixtureId || null);
+    actionFixture.addEventListener("change", () => {
+      const contract = fixtureContract(actionFixture.value, taskKind.value);
+      if (!contract) {
+        setFixtureOptions(actionFixture, taskKind.value);
+      }
+      const selected = FIXTURE_CONTRACTS[actionFixture.value];
+      const fixtureSha = document.getElementById(DEV_FIXTURE_SHA_ID);
+      if (fixtureSha && selected) fixtureSha.value = selected.sha256;
       updateAutomationEvidence();
     });
     const toggle = document.createElement("button");
@@ -928,6 +1554,8 @@
     toggle.textContent = "Start";
     toggle.addEventListener("click", toggleConfiguredStt);
     controls.appendChild(engine);
+    controls.appendChild(taskKind);
+    controls.appendChild(actionFixture);
     controls.appendChild(toggle);
 
     const status = document.createElement("div");
@@ -991,6 +1619,96 @@
     devReload.appendChild(devReloadButton);
     devReload.appendChild(devReloadStatus);
 
+    const devSourceMarker = document.createElement("div");
+    devSourceMarker.textContent = `Loaded extension source: ${SOURCE_MARKER}. Automatic development updates are checked while idle.`;
+    devSourceMarker.setAttribute("aria-label", `Loaded extension source ${SOURCE_MARKER}`);
+    Object.assign(devSourceMarker.style, {
+      marginTop: "8px",
+      overflowWrap: "anywhere",
+      color: "#bdc1c6",
+      font: "400 9px/1.25 Roboto, Arial, sans-serif",
+    });
+    const fixtureMode = document.createElement("select");
+    fixtureMode.id = DEV_FIXTURE_MODE_ID;
+    fixtureMode.setAttribute("aria-label", "Real Meet fixture role");
+    fixtureMode.style.marginTop = "6px";
+    for (const [value, label] of [
+      ["listener", "Listener (runs UsefulNote)"],
+      ["speaker", "Speaker (plays conversation)"],
+    ]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      fixtureMode.appendChild(option);
+    }
+    const fixtureSha = document.createElement("input");
+    fixtureSha.id = DEV_FIXTURE_SHA_ID;
+    fixtureSha.type = "text";
+    fixtureSha.maxLength = 64;
+    fixtureSha.autocomplete = "off";
+    fixtureSha.spellcheck = false;
+    fixtureSha.value = FIXTURE_CONTRACTS[actionFixture.value].sha256;
+    fixtureSha.setAttribute("aria-label", "Expected WAV SHA-256");
+    fixtureSha.style.width = "100%";
+    const fixturePrepare = document.createElement("button");
+    fixturePrepare.id = DEV_FIXTURE_PREPARE_ID;
+    fixturePrepare.type = "button";
+    fixturePrepare.textContent = "Prepare this Meet tab";
+    fixturePrepare.style.marginTop = "4px";
+    fixturePrepare.addEventListener("click", prepareVisibleFixture);
+    const fixtureFile = document.createElement("input");
+    fixtureFile.id = DEV_FIXTURE_FILE_ID;
+    fixtureFile.type = "file";
+    fixtureFile.accept = ".wav,audio/wav";
+    fixtureFile.setAttribute("aria-label", "Approved conversation WAV");
+    fixtureFile.hidden = true;
+    fixtureFile.style.marginTop = "6px";
+    const fixtureLoad = document.createElement("button");
+    fixtureLoad.id = DEV_FIXTURE_LOAD_ID;
+    fixtureLoad.type = "button";
+    fixtureLoad.textContent = "Load conversation";
+    fixtureLoad.hidden = true;
+    fixtureLoad.disabled = true;
+    fixtureLoad.style.marginTop = "4px";
+    fixtureLoad.addEventListener("click", () => void loadSelectedFixture());
+    const fixtureRepositoryLoad = document.createElement("button");
+    fixtureRepositoryLoad.id = DEV_FIXTURE_REPOSITORY_LOAD_ID;
+    fixtureRepositoryLoad.type = "button";
+    fixtureRepositoryLoad.textContent = "Load repository conversation";
+    fixtureRepositoryLoad.hidden = true;
+    fixtureRepositoryLoad.disabled = true;
+    fixtureRepositoryLoad.style.margin = "4px 0 0 4px";
+    fixtureRepositoryLoad.addEventListener("click", () => void loadRepositoryFixture());
+    const fixturePlay = document.createElement("button");
+    fixturePlay.id = DEV_FIXTURE_PLAY_ID;
+    fixturePlay.type = "button";
+    fixturePlay.textContent = "Play conversation in Meet";
+    fixturePlay.hidden = true;
+    fixturePlay.disabled = true;
+    fixturePlay.style.margin = "4px 0 0 4px";
+    fixturePlay.addEventListener("click", () => void playLoadedFixture());
+    const fixtureStatus = document.createElement("div");
+    fixtureStatus.id = DEV_FIXTURE_STATUS_ID;
+    fixtureStatus.setAttribute("role", "status");
+    fixtureStatus.setAttribute("aria-live", "polite");
+    fixtureStatus.textContent = "Prepare a listener or speaker tab for an end-to-end Meet fixture.";
+    Object.assign(fixtureStatus.style, {
+      marginTop: "4px",
+      color: "#bdc1c6",
+      font: "400 10px/1.3 Roboto, Arial, sans-serif",
+    });
+    fixtureMode.addEventListener("change", updateFixtureControls);
+    fixtureFile.addEventListener("change", updateFixtureControls);
+    devReload.appendChild(devSourceMarker);
+    devReload.appendChild(fixtureMode);
+    devReload.appendChild(fixtureSha);
+    devReload.appendChild(fixturePrepare);
+    devReload.appendChild(fixtureFile);
+    devReload.appendChild(fixtureLoad);
+    devReload.appendChild(fixtureRepositoryLoad);
+    devReload.appendChild(fixturePlay);
+    devReload.appendChild(fixtureStatus);
+
     panel.appendChild(controls);
     panel.appendChild(status);
     panel.appendChild(evidence);
@@ -998,6 +1716,7 @@
     panel.appendChild(devReload);
     document.body.appendChild(panel);
     void revealVisibleDevReload(devReload, devReloadInput, devReloadButton);
+    updateFixtureControls();
     setControlState(sttStatus);
     loadEngineSetting();
     updateAutomationEvidence();
@@ -1006,6 +1725,38 @@
   function removeSttPanel() {
     const panel = document.getElementById(PANEL_ID);
     if (panel) panel.remove();
+  }
+
+  async function recoverRetainedSession() {
+    if (!active || retainedRecoveryInFlight || Date.now() < retainedRecoveryRetryAt) return;
+    retainedRecoveryInFlight = true;
+    retainedRecoveryRetryAt = Date.now() + 10000;
+    const generation = uiGeneration;
+    const meetingCode = currentCode;
+    setSttStatus("Checking whether the retained session is still active…");
+    const response = await sendRuntimeMessage({ type: "STT_RECOVER_RETAINED_SESSION" });
+    retainedRecoveryInFlight = false;
+    if (!active || generation !== uiGeneration || currentCode !== meetingCode) return;
+    if (response?.ok === true && (response.recovered === true || response.inactive === true)) {
+      retainedRecoveryRetryAt = 0;
+      pendingSessionId = null;
+      renderedSession = null;
+      setControlState("stopped");
+      updateAutomationEvidence(null);
+      setSttStatus(
+        response.recovered === true
+          ? "Recovered an abandoned session. Ready."
+          : "The retained session is already clear. Ready.",
+      );
+      return;
+    }
+    setControlState("stopped");
+    setSttStatus(
+      response?.error === "retained_session_live"
+        ? "Another Meet tab owns a live UsefulNote session."
+        : "Could not safely verify or clear the retained session yet.",
+      response?.error !== "retained_session_live",
+    );
   }
 
   async function refreshSttState() {
@@ -1019,7 +1770,12 @@
     if (state.ok === false) {
       if (!pendingSessionId) {
         setControlState("stopped");
-        setSttStatus("Another Meet tab owns the retained transcription.");
+        if (state.error === "not_session_owner") {
+          setSttStatus("Checking whether another Meet tab still owns this session…");
+          void recoverRetainedSession();
+        } else {
+          setSttStatus("Could not read the current UsefulNote session.", true);
+        }
       }
       return;
     }
@@ -1151,6 +1907,14 @@
       return;
     }
     const departedCode = currentCode;
+    if (bridgeDrainWaiter) {
+      settleBridgeDrain(bridgeDrainWaiter.runId, bridgeDrainWaiter.sessionId, {
+        ok: false,
+        error: "meeting_not_active",
+        runId: bridgeDrainWaiter.runId,
+        sessionId: bridgeDrainWaiter.sessionId,
+      });
+    }
     active = false;
     if (bridgePage) {
       postBridgeMessage({
@@ -1162,8 +1926,15 @@
       });
     }
     uiGeneration++;
+    for (const pending of pendingFixtureRequests.values()) {
+      clearTimeout(pending.timeout);
+      pending.resolve({ ok: false, error: "meeting_not_active" });
+    }
+    pendingFixtureRequests.clear();
     pendingSessionId = null;
     pollInFlight = false;
+    retainedRecoveryInFlight = false;
+    retainedRecoveryRetryAt = 0;
     sttStatus = "stopped";
     renderedSession = null;
     engineSettingLoaded = false;
@@ -1240,10 +2011,14 @@
     }
     if (message.type === "ACTION_START_CONFIGURED") {
       const payload = message.payload;
+      const requestedTaskKind = payload?.taskKind || "action_item";
+      const requestedFixtureId = payload?.fixtureId || DEFAULT_FIXTURE_IDS[requestedTaskKind];
       if (
         !active ||
         !payload ||
         !ACTION_ROUTE_VALUES.has(payload.engineSetting) ||
+        !TASK_KINDS.has(requestedTaskKind) ||
+        !fixtureContract(requestedFixtureId, requestedTaskKind) ||
         typeof payload.sessionId !== "string" ||
         !payload.sessionId ||
         payload.sessionId.length > 200
@@ -1251,7 +2026,11 @@
         sendResponse({ ok: false, error: "invalid_action_start" });
         return false;
       }
-      void startConfiguredStt(payload).then(sendResponse);
+      void startConfiguredStt({
+        ...payload,
+        taskKind: requestedTaskKind,
+        fixtureId: requestedFixtureId,
+      }).then(sendResponse);
       return true;
     }
     if (message.type === "AUDIO_CHECK_STATUS") {
@@ -1275,8 +2054,10 @@
         bridgePage.sessionId = payload.sessionId;
         bridgePage.state = "providers_ready";
         bridgePage.cleanupRequested = false;
+        bridgePage.drainRequested = false;
       } else {
         bridgePage.cleanupRequested = true;
+        bridgePage.drainRequested = true;
       }
       postBridgeMessage({
         type: "BRIDGE_CONTROL",

@@ -309,7 +309,13 @@ describe("OpenAI realtime transcription adapter", () => {
         isFinal: true,
       }),
     );
-    await client.close();
+    const closing = client.close();
+    socket.serverClose(1000, "normal close");
+    await expect(closing).resolves.toMatchObject({
+      timedOut: false,
+      websocketClosed: true,
+      closeObserved: true,
+    });
   });
 
   it("accumulates deltas by item and emits a correlated final transcript", () => {
@@ -488,10 +494,18 @@ describe("OpenAI realtime transcription adapter", () => {
     const firstClose = client.close();
     const secondClose = client.close();
     expect(secondClose).toBe(firstClose);
+    let closeResolved = false;
+    firstClose.then(() => {
+      closeResolved = true;
+    });
+    await Promise.resolve();
+    expect(closeResolved).toBe(false);
+    socket.serverClose(1000, "normal close");
     await expect(firstClose).resolves.toMatchObject({
       timedOut: false,
       transport: "websocket-pcm16-json",
       websocketClosed: true,
+      closeObserved: true,
     });
     expect(socket.close).toHaveBeenCalledOnce();
     client.abort();
@@ -554,6 +568,38 @@ describe("OpenAI realtime transcription adapter", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
     expect(socket.close).toHaveBeenCalledOnce();
+  });
+
+  it("reports an unexpected remote close exactly once even if cleanup follows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => clientSecretResponse()),
+    );
+    const onClose = vi.fn();
+    const pending = OpenAI.createClient({
+      apiKey: "unit-test-project-key",
+      onTranscript: vi.fn(),
+      onClose,
+    });
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message({ type: "session.created", session: { id: "sess-remote-close" } });
+    const client = await pending;
+
+    socket.serverClose(1006, "private remote reason");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledWith({ code: 1006, reason: "websocket_closed" });
+    expect(JSON.stringify(onClose.mock.calls)).not.toContain("private remote reason");
+
+    await expect(client.close({ timeoutMs: 10 })).resolves.toMatchObject({
+      timedOut: false,
+      websocketClosed: true,
+      closeObserved: true,
+      code: 1006,
+    });
+    socket.serverClose(1006, "duplicate remote reason");
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("commits only ready, open, nonempty audio and allows the next turn", async () => {
@@ -626,6 +672,7 @@ describe("OpenAI realtime transcription adapter", () => {
       transcript: "automatic tail",
     });
 
+    socket.serverClose(1000, "normal close");
     await expect(closing).resolves.toMatchObject({ timedOut: false, websocketClosed: true });
     expect(socket.close).toHaveBeenCalledOnce();
   });
@@ -675,6 +722,7 @@ describe("OpenAI realtime transcription adapter", () => {
       item_id: "older-pending",
       transcript: "older completes last",
     });
+    socket.serverClose(1000, "normal close");
     await expect(closing).resolves.toMatchObject({ timedOut: false, websocketClosed: true });
     expect(socket.close).toHaveBeenCalledOnce();
     expect(socket.send.mock.calls.map(([value]) => JSON.parse(value))).toEqual([
@@ -691,9 +739,11 @@ describe("OpenAI realtime transcription adapter", () => {
       vi.fn(async () => clientSecretResponse()),
     );
     const onTranscript = vi.fn();
+    const onClose = vi.fn();
     const pending = OpenAI.createClient({
       apiKey: "unit-test-project-key",
       onTranscript,
+      onClose,
     });
     await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     const socket = FakeWebSocket.instances[0];
@@ -729,14 +779,23 @@ describe("OpenAI realtime transcription adapter", () => {
       item_id: "item-tail",
       transcript: "final tail",
     });
+    await Promise.resolve();
+    expect(closeResolved).toBe(false);
+    socket.serverClose(1000, "private close reason");
     await expect(firstClose).resolves.toMatchObject({
       timedOut: false,
       websocketClosed: true,
+      closeObserved: true,
     });
     expect(onTranscript).toHaveBeenCalledWith(
       expect.objectContaining({ text: "final tail", isFinal: true }),
     );
     expect(socket.close).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledWith({ code: 1000, reason: "client_closed" });
+    expect(JSON.stringify(onClose.mock.calls)).not.toContain("private close reason");
+    socket.serverClose(1000, "duplicate close event");
+    expect(onClose).toHaveBeenCalledOnce();
     client.abort();
     expect(socket.close).toHaveBeenCalledOnce();
   });
@@ -767,6 +826,7 @@ describe("OpenAI realtime transcription adapter", () => {
       error: { message: "private provider detail" },
     });
 
+    socket.serverClose(1000, "normal close");
     await expect(closing).resolves.toMatchObject({
       timedOut: false,
       websocketClosed: true,

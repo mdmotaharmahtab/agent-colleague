@@ -1,0 +1,284 @@
+{
+  "schemaVersion": 1,
+  "id": "activation-scenarios-audio-plan-v1",
+  "status": "frozen_pending_audio_render",
+  "synthetic": true,
+  "acceptanceClass": "diagnostic_input_preparation_only",
+  "title": "Distinct natural-office activation scenarios",
+  "generation": {
+    "performed": false,
+    "newProviderSpendRequired": true,
+    "reasonNotRendered": "The existing speech cache does not contain these distinct utterances, and this task does not authorize new provider spend.",
+    "nextStep": "After explicit provider-budget authorization, parameterize tools/meeting-eval/generate-natural-named-fixture.mjs to select one scenario from this plan, render all four outputPath values with its existing four natural-voice settings, then replace each fixture's planned source binding with measured turns, WAV duration, WAV SHA-256, and turns SHA-256 before any real-Meet run."
+  },
+  "audio": {
+    "outputSampleRate": 48000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "plannedTimings": true
+  },
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead", "voice": "marin" },
+    { "id": "jon", "name": "Jon", "role": "Engineering lead", "voice": "cedar" },
+    { "id": "priya", "name": "Priya", "role": "Business analyst", "voice": "coral" },
+    { "id": "eli", "name": "Eli", "role": "Product designer", "voice": "ash" }
+  ],
+  "scenarios": [
+    {
+      "id": "activation-named-resolved-v1",
+      "activationCase": "named_resolved",
+      "outputPath": ".local/evidence/UN-007-activation-scenarios-v1/named-resolved.wav",
+      "durationMs": 34000,
+      "turns": [
+        {
+          "id": "turn-01",
+          "speakerId": "maya",
+          "startMs": 500,
+          "endMs": 4200,
+          "text": "Before we wrap, can we settle the migration checklist?"
+        },
+        {
+          "id": "turn-02",
+          "speakerId": "jon",
+          "startMs": 4400,
+          "endMs": 8500,
+          "text": "The retry patch is in. Two service-account rows still need updating."
+        },
+        {
+          "id": "turn-03",
+          "speakerId": "priya",
+          "startMs": 8200,
+          "endMs": 11800,
+          "text": "Sorry, quick note—the sandbox invoice cleared this morning."
+        },
+        {
+          "id": "turn-04",
+          "speakerId": "eli",
+          "startMs": 12100,
+          "endMs": 15100,
+          "text": "Great, so the demo itself is still on track."
+        },
+        {
+          "id": "turn-05",
+          "speakerId": "maya",
+          "startMs": 15400,
+          "endMs": 19000,
+          "text": "I had Priya in mind at first, but Jon is already in that file."
+        },
+        {
+          "id": "turn-06",
+          "speakerId": "jon",
+          "startMs": 19200,
+          "endMs": 22500,
+          "text": "Yeah, give it to me and I can finish it Friday."
+        },
+        {
+          "id": "turn-07",
+          "speakerId": "maya",
+          "startMs": 22800,
+          "endMs": 30000,
+          "text": "Hey UsefulNote, please add the final action: Jon will update the migration checklist by Friday, September eighteenth."
+        },
+        {
+          "id": "turn-08",
+          "speakerId": "jon",
+          "startMs": 30300,
+          "endMs": 32900,
+          "text": "That's the one. Please keep it to a single item."
+        }
+      ]
+    },
+    {
+      "id": "activation-ambient-committed-v1",
+      "activationCase": "ambient_committed",
+      "outputPath": ".local/evidence/UN-007-activation-scenarios-v1/ambient-committed.wav",
+      "durationMs": 32000,
+      "turns": [
+        {
+          "id": "turn-01",
+          "speakerId": "maya",
+          "startMs": 500,
+          "endMs": 3900,
+          "text": "Let's pin down the last migration item before we leave."
+        },
+        {
+          "id": "turn-02",
+          "speakerId": "jon",
+          "startMs": 4150,
+          "endMs": 8200,
+          "text": "The code is ready, but the checklist still has two old accounts."
+        },
+        {
+          "id": "turn-03",
+          "speakerId": "priya",
+          "startMs": 7850,
+          "endMs": 11200,
+          "text": "Jumping in—the finance sandbox is clear now."
+        },
+        {
+          "id": "turn-04",
+          "speakerId": "eli",
+          "startMs": 11500,
+          "endMs": 14500,
+          "text": "Nice. Then the checklist is really the only loose end."
+        },
+        {
+          "id": "turn-05",
+          "speakerId": "maya",
+          "startMs": 14800,
+          "endMs": 17400,
+          "text": "Okay, let's make the ownership concrete."
+        },
+        {
+          "id": "turn-06",
+          "speakerId": "jon",
+          "startMs": 17700,
+          "endMs": 21900,
+          "text": "I'll update the migration checklist, and Friday works for me."
+        },
+        {
+          "id": "turn-07",
+          "speakerId": "maya",
+          "startMs": 22200,
+          "endMs": 27600,
+          "text": "Agreed. Jon owns the migration checklist update, due Friday, September eighteenth."
+        },
+        {
+          "id": "turn-08",
+          "speakerId": "priya",
+          "startMs": 27900,
+          "endMs": 30900,
+          "text": "Perfect, that's one clear action and we're done."
+        }
+      ]
+    },
+    {
+      "id": "activation-named-unresolved-v1",
+      "activationCase": "named_unresolved",
+      "outputPath": ".local/evidence/UN-007-activation-scenarios-v1/named-unresolved.wav",
+      "durationMs": 30000,
+      "turns": [
+        {
+          "id": "turn-01",
+          "speakerId": "maya",
+          "startMs": 500,
+          "endMs": 3800,
+          "text": "Before we finish, there's still the Finance renewal note."
+        },
+        {
+          "id": "turn-02",
+          "speakerId": "priya",
+          "startMs": 4050,
+          "endMs": 7800,
+          "text": "I saw it, but nobody has agreed to take the follow-up."
+        },
+        {
+          "id": "turn-03",
+          "speakerId": "jon",
+          "startMs": 7450,
+          "endMs": 10800,
+          "text": "And I don't think Finance gave us a deadline."
+        },
+        {
+          "id": "turn-04",
+          "speakerId": "eli",
+          "startMs": 11100,
+          "endMs": 14000,
+          "text": "Right, we know the topic but not the owner or date."
+        },
+        {
+          "id": "turn-05",
+          "speakerId": "maya",
+          "startMs": 14300,
+          "endMs": 16900,
+          "text": "Still, I'd like it captured once we have enough detail."
+        },
+        {
+          "id": "turn-06",
+          "speakerId": "maya",
+          "startMs": 17200,
+          "endMs": 22400,
+          "text": "UsefulNote, please add a follow-up with Finance about the renewal note."
+        },
+        {
+          "id": "turn-07",
+          "speakerId": "jon",
+          "startMs": 22700,
+          "endMs": 25600,
+          "text": "I can't volunteer for it until I check my schedule."
+        },
+        {
+          "id": "turn-08",
+          "speakerId": "maya",
+          "startMs": 25900,
+          "endMs": 28900,
+          "text": "Fair. We still need both pieces before it becomes an action."
+        }
+      ]
+    },
+    {
+      "id": "activation-non-action-bundle-v1",
+      "activationCase": "non_action_bundle",
+      "outputPath": ".local/evidence/UN-007-activation-scenarios-v1/non-action-bundle.wav",
+      "durationMs": 35000,
+      "turns": [
+        {
+          "id": "turn-01",
+          "speakerId": "maya",
+          "startMs": 500,
+          "endMs": 3800,
+          "text": "Let's scan the notes for things that should stay out of the action list."
+        },
+        {
+          "id": "turn-02",
+          "speakerId": "jon",
+          "startMs": 4050,
+          "endMs": 8400,
+          "text": "Yesterday Maya said, quote, UsefulNote, add a rollback task, but that was only a demo line."
+        },
+        {
+          "id": "turn-03",
+          "speakerId": "eli",
+          "startMs": 8050,
+          "endMs": 11900,
+          "text": "If the spacing gets worse, we might open a design ticket later."
+        },
+        {
+          "id": "turn-04",
+          "speakerId": "priya",
+          "startMs": 12200,
+          "endMs": 15700,
+          "text": "Maybe I could review the renewal note next Thursday, but I'm not committing."
+        },
+        {
+          "id": "turn-05",
+          "speakerId": "maya",
+          "startMs": 16000,
+          "endMs": 19400,
+          "text": "Don't create a checklist cleanup task from this conversation."
+        },
+        {
+          "id": "turn-06",
+          "speakerId": "jon",
+          "startMs": 19700,
+          "endMs": 23700,
+          "text": "The temporary audit task was cancelled this morning, so it is closed."
+        },
+        {
+          "id": "turn-07",
+          "speakerId": "priya",
+          "startMs": 24000,
+          "endMs": 29200,
+          "text": "We also compared OpenAI and Gemini names; mentioning a provider isn't a request today."
+        },
+        {
+          "id": "turn-08",
+          "speakerId": "maya",
+          "startMs": 29500,
+          "endMs": 33800,
+          "text": "Good. Those are examples and discussion, with no new action agreed."
+        }
+      ]
+    }
+  ]
+}

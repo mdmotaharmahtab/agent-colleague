@@ -222,19 +222,32 @@ describe("isInMeeting", () => {
   });
 });
 
-function meetChatDom() {
+function appendChatMessage(doc, text) {
+  const message = doc.createElement("div");
+  message.textContent = text;
+  doc.getElementById("chatlog").append(message);
+}
+
+function meetChatDom({ deliverOnClick = true } = {}) {
   const dom = new JSDOM(`
     <html><body>
       <button aria-label="Chat with everyone"></button>
-      <textarea aria-label="Send a message to everyone"></textarea>
-      <button aria-label="Send a message"></button>
-      <div id="chatlog"></div>
+      <section aria-label="In-call messages">
+        <div id="chatlog"></div>
+        <textarea aria-label="Send a message to everyone"></textarea>
+        <button aria-label="Send a message"></button>
+      </section>
     </body></html>
   `);
   const doc = dom.window.document;
   // Provide the DOM globals meet.js relies on when running under jsdom.
   global.Event = dom.window.Event;
   global.KeyboardEvent = dom.window.KeyboardEvent;
+  if (deliverOnClick) {
+    doc
+      .querySelector('button[aria-label="Send a message"]')
+      .addEventListener("click", () => appendChatMessage(doc, doc.querySelector("textarea").value));
+  }
   return doc;
 }
 
@@ -251,11 +264,51 @@ describe("postChatMessage", () => {
     const clickSpy = vi.fn();
     sendButton.addEventListener("click", clickSpy);
 
-    const result = await Meet.postChatMessage(doc, "Hello from UsefulNote");
+    const result = await Meet.postChatMessage(doc, "Hello from UsefulNote", { pollMs: 5 });
 
     expect(result).toEqual({ ok: true, method: "button" });
     expect(input.value).toBe("Hello from UsefulNote");
     expect(clickSpy).toHaveBeenCalledOnce();
+  });
+
+  it("waits for Meet to enable the send control after the composer updates", async () => {
+    const input = doc.querySelector("textarea");
+    const sendButton = doc.querySelector('button[aria-label="Send a message"]');
+    sendButton.disabled = true;
+    input.addEventListener("input", () => {
+      setTimeout(() => {
+        sendButton.disabled = false;
+      }, 20);
+    });
+
+    const result = await Meet.postChatMessage(doc, "enabled after input", {
+      openTimeoutMs: 200,
+      pollMs: 5,
+    });
+
+    expect(result).toEqual({ ok: true, method: "button" });
+    expect(input.value).toBe("enabled after input");
+    expect(sendButton.disabled).toBe(false);
+  });
+
+  it("skips a hidden retained send control and clicks the visible one", async () => {
+    const input = doc.querySelector("textarea");
+    const visibleButton = doc.querySelector('button[aria-label="Send a message"]');
+    const hiddenButton = doc.createElement("button");
+    hiddenButton.setAttribute("aria-label", "Send a message");
+    hiddenButton.hidden = true;
+    visibleButton.before(hiddenButton);
+    const hiddenClick = vi.fn();
+    const visibleClick = vi.fn();
+    hiddenButton.addEventListener("click", hiddenClick);
+    visibleButton.addEventListener("click", visibleClick);
+
+    const result = await Meet.postChatMessage(doc, "visible delivery", { pollMs: 5 });
+
+    expect(result).toEqual({ ok: true, method: "button" });
+    expect(input.value).toBe("visible delivery");
+    expect(hiddenClick).not.toHaveBeenCalled();
+    expect(visibleClick).toHaveBeenCalledOnce();
   });
 
   it("opens the chat panel and waits for the input to mount", async () => {
@@ -275,7 +328,10 @@ describe("postChatMessage", () => {
         ta.setAttribute("aria-label", "Send a message to everyone");
         const btn = d.createElement("button");
         btn.setAttribute("aria-label", "Send a message");
-        d.body.append(ta, btn);
+        const chatlog = d.createElement("div");
+        chatlog.id = "chatlog";
+        btn.addEventListener("click", () => appendChatMessage(d, ta.value));
+        d.body.append(chatlog, ta, btn);
       }, 50);
     });
 
@@ -295,12 +351,47 @@ describe("postChatMessage", () => {
     const keyupSpy = vi.fn();
     input.addEventListener("keydown", keydownSpy);
     input.addEventListener("keyup", keyupSpy);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") appendChatMessage(doc, input.value);
+    });
 
-    const result = await Meet.postChatMessage(doc, "hi");
+    const result = await Meet.postChatMessage(doc, "hi", { pollMs: 5 });
 
     expect(result).toEqual({ ok: true, method: "enter" });
     expect(keydownSpy).toHaveBeenCalledOnce();
     expect(keyupSpy).toHaveBeenCalledOnce();
+  });
+
+  it("reports failure when text appears only in UsefulNote's panel", async () => {
+    const d = meetChatDom({ deliverOnClick: false });
+    const panel = d.createElement("div");
+    panel.id = "usefulnote-stt-panel";
+    panel.textContent = "🤖 UsefulNote: Here's the recap.";
+    d.body.append(panel);
+
+    await expect(
+      Meet.postChatMessage(d, "🤖 UsefulNote: Here's the recap.", {
+        confirmationTimeoutMs: 25,
+        pollMs: 5,
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      method: "button",
+      reason: "chat_message_not_observed",
+    });
+  });
+
+  it("does not accept a pre-existing identical message as a new delivery", async () => {
+    const d = meetChatDom({ deliverOnClick: false });
+    appendChatMessage(d, "same message");
+
+    await expect(
+      Meet.postChatMessage(d, "same message", { confirmationTimeoutMs: 25, pollMs: 5 }),
+    ).resolves.toEqual({
+      ok: false,
+      method: "button",
+      reason: "chat_message_not_observed",
+    });
   });
 
   it("reports when no chat input can be found", async () => {

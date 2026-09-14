@@ -542,6 +542,11 @@
       let intentionallyClosing = false;
       let terminalSignalled = false;
       let socketCloseRequested = false;
+      let gracefulCloseRequested = false;
+      let socketCloseObserved = false;
+      let closeNotificationSent = false;
+      let closeEventDetail = null;
+      let closeResultExtras = {};
       let hasUncommittedAudio = false;
       let waitingForFinal = false;
       let closingCommitSequences = null;
@@ -578,6 +583,17 @@
         }
       }
 
+      function notifyClose(detail) {
+        if (closeNotificationSent) return;
+        closeNotificationSent = true;
+        if (!config.onClose) return;
+        try {
+          config.onClose(detail);
+        } catch {
+          // A consumer callback cannot invalidate transport cleanup.
+        }
+      }
+
       function resolveClose(result) {
         if (!finishClose) return;
         waitingForFinal = false;
@@ -589,10 +605,13 @@
         }
         const resolve = finishClose;
         finishClose = null;
+        const closeObserved = result?.closeObserved === true || socketCloseObserved;
         resolve({
           timedOut: false,
           transport: AUDIO_TRANSPORT,
-          websocketClosed: true,
+          websocketClosed: closeObserved,
+          closeObserved,
+          ...closeResultExtras,
           ...result,
         });
       }
@@ -626,10 +645,22 @@
       }
 
       function unexpectedClose(event) {
-        if (intentionallyClosing) {
-          resolveClose({ code: event?.code || 0 });
+        socketCloseObserved = true;
+        closeEventDetail = {
+          code: event?.code || 0,
+          reason: gracefulCloseRequested ? "client_closed" : "websocket_closed",
+        };
+        if (gracefulCloseRequested) {
+          const incompleteTail = waitingForFinal && Boolean(closingCommitSequences?.size);
+          notifyClose(closeEventDetail);
+          resolveClose({
+            code: closeEventDetail.code,
+            closeObserved: true,
+            ...(incompleteTail ? { timedOut: true, tailIncomplete: true } : {}),
+          });
           return;
         }
+        if (intentionallyClosing) return;
         if (terminalSignalled) return;
         terminalSignalled = true;
         clearSetupTimer();
@@ -639,8 +670,8 @@
           const error = new Error("websocket closed");
           error.code = "websocket_closed";
           rejectStart(error);
-        } else if (config.onClose) {
-          config.onClose({ code: event?.code || 0, reason: "websocket_closed" });
+        } else {
+          notifyClose(closeEventDetail);
         }
       }
 
@@ -685,14 +716,27 @@
           if (closePromise) return closePromise;
           const timeoutMs = Math.max(0, options?.timeoutMs ?? 1500);
           intentionallyClosing = true;
+          gracefulCloseRequested = true;
           clearSetupTimer();
           removeStartAbort();
           abortSetup();
           closePromise = new Promise((resolve) => {
             finishClose = resolve;
+            closeTimer = setTimeout(() => {
+              waitingForFinal = false;
+              closingCommitSequences = null;
+              requestSocketClose();
+              resolveClose({ timedOut: true, closeObserved: socketCloseObserved });
+            }, timeoutMs);
+            if (socketCloseObserved || socket?.readyState === WebSocket.CLOSED) {
+              resolveClose({
+                code: closeEventDetail?.code || 0,
+                closeObserved: true,
+              });
+              return;
+            }
             if (!socket || socket.readyState !== WebSocket.OPEN) {
               requestSocketClose();
-              resolveClose({});
               return;
             }
             try {
@@ -701,23 +745,15 @@
               waitingForFinal = false;
               closingCommitSequences = null;
               requestSocketClose();
-              resolveClose({});
               return;
             }
             closingCommitSequences = new Set(unfinishedCommitSequences);
             if (closingCommitSequences.size === 0) {
               requestSocketClose();
-              resolveClose({});
               return;
             }
             waitingForFinal = true;
             closingHadFailure = false;
-            closeTimer = setTimeout(() => {
-              waitingForFinal = false;
-              closingCommitSequences = null;
-              requestSocketClose();
-              resolveClose({ timedOut: true });
-            }, timeoutMs);
           });
           return closePromise;
         },
@@ -834,8 +870,10 @@
               closingCommitSequences.delete(terminalCommitSequence);
               if (closingCommitSequences.size === 0) {
                 waitingForFinal = false;
+                closeResultExtras = {
+                  ...(closingHadFailure ? { tailFailed: true } : {}),
+                };
                 requestSocketClose();
-                resolveClose({ ...(closingHadFailure ? { tailFailed: true } : {}) });
               }
             }
           });

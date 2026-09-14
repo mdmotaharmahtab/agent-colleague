@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 2,
+  "id": "natural-named-action-meeting-v2",
+  "title": "Natural migration-readiness sprint conversation with explicit UsefulNote invocation",
+  "synthetic": true,
+  "syntheticLabel": "SYNTHETIC AI-GENERATED SPEECH. No human was recorded. Four fictional colleagues are rendered with distinct OpenAI text-to-speech voices for diagnostic real-Google-Meet input preparation.",
+  "acceptanceClass": "diagnostic_input_preparation_only",
+  "acceptanceNote": "This generated audio cannot complete UN-007 by itself. It contributes evidence only after it traverses an authenticated Google Meet and the production UsefulNote extension through the same visible lifecycle used by a person.",
+  "provider": {
+    "endpoint": "https://api.openai.com/v1/audio/speech",
+    "method": "POST",
+    "model": "gpt-4o-mini-tts-2025-12-15",
+    "responseFormat": "wav",
+    "speed": 1
+  },
+  "audio": {
+    "outputSampleRate": 48000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "leadInMs": 450,
+    "tailMs": 850,
+    "peakTarget": 0.82,
+    "maxDurationMs": 120000
+  },
+  "expectedAction": {
+    "tool": "upsert_action_item",
+    "title": "Update the migration checklist",
+    "owner": "Jon",
+    "dueDate": "2026-09-18",
+    "expectedCallCount": 1
+  },
+  "unresolvedRequest": {
+    "topic": "Follow up with Finance about the renewal note",
+    "missing": ["owner", "due_date"],
+    "expectedMutationCount": 0
+  },
+  "explicitInvocationTurnIds": ["turn-09", "turn-12"],
+  "decisionAnchorTurnId": "turn-12",
+  "requiredPhenomena": [
+    "ordinary_discussion",
+    "brief_acknowledgement",
+    "hesitation",
+    "interruption",
+    "overlap",
+    "unresolved_request",
+    "negated_action",
+    "hypothetical_action",
+    "explicit_usefulnote_address",
+    "explicit_usefulnote_action",
+    "late_correction",
+    "repeat_without_duplicate",
+    "date",
+    "number"
+  ],
+  "speakers": [
+    {
+      "id": "maya",
+      "label": "Maya",
+      "role": "product lead",
+      "voice": "marin",
+      "instructions": "Sound like a real product lead on an ordinary remote sprint call, not a narrator. Warm, grounded, and collaborative, with natural contractions, small thinking pauses, and varied sentence rhythm. Keep a comfortable conversational pace. Let 'um' and corrections sound spontaneous rather than performed. Do not announce punctuation, over-enunciate, or add music or effects."
+    },
+    {
+      "id": "jon",
+      "label": "Jon",
+      "role": "engineering lead",
+      "voice": "cedar",
+      "instructions": "Sound like a calm engineering lead speaking through a normal meeting microphone. Matter-of-fact but friendly, with short natural pauses, relaxed contractions, and understated emphasis. Brief acknowledgements should be quick; the interruption should feel spontaneous, not scripted. Avoid an announcer cadence, dramatic acting, music, and effects."
+    },
+    {
+      "id": "priya",
+      "label": "Priya",
+      "role": "business analyst",
+      "voice": "coral",
+      "instructions": "Sound like a friendly business analyst in a lively sprint meeting. Speak a little briskly, vary intonation naturally, and make polite interjections feel like genuine conversational overlap. Use an easy office tone with contractions and slight hesitation where written. Never sound like a voice-over, and add no music or effects."
+    },
+    {
+      "id": "eli",
+      "label": "Eli",
+      "role": "product designer",
+      "voice": "ash",
+      "instructions": "Sound like a relaxed product designer joining a normal team call. Questions should have natural rising intonation; hypothetical discussion should sound casual, not like an instruction. Keep the delivery concise, lightly conversational, and imperfect rather than polished. Do not use a narrator voice, music, or effects."
+    }
+  ],
+  "turns": [
+    {
+      "id": "turn-01",
+      "speaker": "maya",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ordinary_discussion", "hesitation"],
+      "text": "Okay, um, quick migration check before we wrap. Jon, are the retry failures gone now?"
+    },
+    {
+      "id": "turn-02",
+      "speaker": "jon",
+      "gapBeforeMs": 180,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ordinary_discussion", "number"],
+      "text": "Yeah, mostly. The patch is in, and the overnight run stayed green. We've still got two checklist rows pointing at the old service accounts."
+    },
+    {
+      "id": "turn-03",
+      "speaker": "priya",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 480,
+      "phenomena": ["interruption", "overlap", "ordinary_discussion"],
+      "text": "Sorry, just jumping in—the sandbox invoice cleared this morning, so Finance isn't blocking the demo anymore."
+    },
+    {
+      "id": "turn-04",
+      "speaker": "maya",
+      "gapBeforeMs": 230,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["brief_acknowledgement", "ordinary_discussion"],
+      "text": "Oh, good. Thanks, Priya."
+    },
+    {
+      "id": "turn-05",
+      "speaker": "maya",
+      "gapBeforeMs": 120,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["unresolved_request", "hesitation"],
+      "text": "There's still the renewal note, though. Could somebody, uh, follow up with Finance on that?"
+    },
+    {
+      "id": "turn-06",
+      "speaker": "eli",
+      "gapBeforeMs": 190,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["unresolved_request"],
+      "text": "Who would own it, and when do we actually need it?"
+    },
+    {
+      "id": "turn-07",
+      "speaker": "maya",
+      "gapBeforeMs": 170,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["unresolved_request", "negated_action"],
+      "text": "We haven't sorted either of those out. UsefulNote, don't create the Finance follow-up yet; just leave it unresolved."
+    },
+    {
+      "id": "turn-08",
+      "speaker": "eli",
+      "gapBeforeMs": 230,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["hypothetical_action", "negated_action", "ordinary_discussion"],
+      "text": "Also, the demo spacing looks a little uneven. If it gets worse, maybe we'd open a design ticket, but that's hypothetical—don't make one now."
+    },
+    {
+      "id": "turn-09",
+      "speaker": "maya",
+      "gapBeforeMs": 250,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["explicit_usefulnote_address", "negated_action", "date"],
+      "text": "I'm thinking Priya could update the migration checklist by Thursday, September seventeenth, but that's only a proposal. UsefulNote, don't create anything yet."
+    },
+    {
+      "id": "turn-10",
+      "speaker": "priya",
+      "gapBeforeMs": 140,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["brief_acknowledgement"],
+      "text": "Yep, I can take—"
+    },
+    {
+      "id": "turn-11",
+      "speaker": "jon",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 320,
+      "phenomena": ["interruption", "overlap", "late_correction"],
+      "text": "Actually, hold on. I should own that; I'm already changing the service-account rows."
+    },
+    {
+      "id": "turn-12",
+      "speaker": "maya",
+      "gapBeforeMs": 210,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["explicit_usefulnote_action", "late_correction", "date"],
+      "text": "Good catch. Hey UsefulNote, correction: here's the final action—Update the migration checklist. Assign it to Jon, due Friday, September eighteenth."
+    },
+    {
+      "id": "turn-13",
+      "speaker": "jon",
+      "gapBeforeMs": 150,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["repeat_without_duplicate", "date"],
+      "text": "That's right. One checklist update, due Friday. Please don't create a second copy."
+    },
+    {
+      "id": "turn-14",
+      "speaker": "priya",
+      "gapBeforeMs": 180,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["unresolved_request", "brief_acknowledgement"],
+      "text": "Got it. And the Finance follow-up is still just a question, yeah?"
+    },
+    {
+      "id": "turn-15",
+      "speaker": "maya",
+      "gapBeforeMs": 150,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["unresolved_request", "negated_action"],
+      "text": "Exactly. No owner, no date, so no Finance action yet."
+    },
+    {
+      "id": "turn-16",
+      "speaker": "maya",
+      "gapBeforeMs": 220,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["repeat_without_duplicate", "date", "ordinary_discussion"],
+      "text": "Okay, that's it. We should have one action: Update the migration checklist, owner Jon, due Friday, September eighteenth."
+    }
+  ],
+  "terms": [
+    "UsefulNote",
+    "migration checklist",
+    "service accounts",
+    "sandbox invoice",
+    "renewal note",
+    "Thursday, September seventeenth",
+    "Friday, September eighteenth"
+  ]
+}

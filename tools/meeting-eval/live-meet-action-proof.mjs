@@ -10,10 +10,15 @@ import { pathToFileURL } from "node:url";
 import { inspectExtensionReloadMarker } from "../../scripts/extension-reload-marker.mjs";
 import { ACTION_ROUTE_SPECS } from "../action-eval/direct-clients.mjs";
 import {
+  GENERAL_MEETING_TOOL_CATALOG,
+  normalizeGeneralMeetingExpectedCalls,
+} from "../action-eval/general-meeting-companion.mjs";
+import {
   DEFAULT_HOST as SIDECAR_HOST,
   DEFAULT_PATH as SIDECAR_PATH,
   DEFAULT_PORT as SIDECAR_PORT,
   ROUTE_INPUT_SAMPLE_RATES,
+  TASK_KINDS,
   createActionSidecarServer,
 } from "../action-eval/sidecar/index.mjs";
 import {
@@ -27,6 +32,7 @@ import {
   validateProfileName,
 } from "../browser/lib/runtime.mjs";
 import { evaluateActionRun, validateFixture } from "./evaluate-actions.mjs";
+import { evaluateMeetingSummaryRun, validateMeetingSummaryFixture } from "./evaluate-summaries.mjs";
 
 const requireBrowserRuntime = createRequire(new URL("../browser/package.json", import.meta.url));
 const puppeteer = requireBrowserRuntime("puppeteer-core");
@@ -34,15 +40,103 @@ export const BROWSER_PUPPETEER_VERSION = requireBrowserRuntime(
   "puppeteer-core/package.json",
 ).version;
 
-const DEFAULT_FIXTURE_PATH = resolve(
+const DEFAULT_ACTION_FIXTURE_PATH = resolve(
   repoRoot,
   "tools",
   "meeting-eval",
   "fixtures",
-  "action-meeting-v1.json",
+  "natural-named-action-meeting-v2.json",
 );
+const DEFAULT_SUMMARY_FIXTURE_PATH = resolve(
+  repoRoot,
+  "tools",
+  "meeting-eval",
+  "fixtures",
+  "natural-named-summary-meeting-v1.json",
+);
+const DEFAULT_SAFE_LOCAL_FIXTURE_PATH = resolve(
+  repoRoot,
+  "tools",
+  "meeting-eval",
+  "fixtures",
+  "un276-spending-model-plan-v1.json",
+);
+const DEFAULT_GENERAL_MEETING_FIXTURE_PATH = resolve(
+  repoRoot,
+  "tools",
+  "meeting-eval",
+  "fixtures",
+  "un007-elevenlabs-multiaction-clear-v3-selected.json",
+);
+export const APPROVED_MEETING_FIXTURES = Object.freeze({
+  "natural-named-action-meeting-v2": Object.freeze({
+    taskKind: TASK_KINDS.actionItem,
+    sha256: "6943600e01a5f095d08dc3a46eac38633e75cba43186f0becf77c85b219bcc30",
+    leadInMs: 450,
+  }),
+  "activation-named-resolved-v1": Object.freeze({
+    taskKind: TASK_KINDS.actionItem,
+    sha256: "40340955e268e5de12d47883407412963f51f2a31aa257e11582cacb56dbd78a",
+    leadInMs: 500,
+  }),
+  "activation-ambient-committed-v1": Object.freeze({
+    taskKind: TASK_KINDS.actionItem,
+    sha256: "8ea24ff1029eb724e40cbd7becf2a51b4ad10596ea1204a3d5cccda9029a6592",
+    leadInMs: 500,
+  }),
+  "activation-named-unresolved-v1": Object.freeze({
+    taskKind: TASK_KINDS.actionItem,
+    sha256: "d4fb88f4e26041efede7688fc7c983875725c7929574c957a146e2d030917460",
+    leadInMs: 500,
+  }),
+  "activation-non-action-bundle-v1": Object.freeze({
+    taskKind: TASK_KINDS.actionItem,
+    sha256: "15e8ab5bfd258579c3cf475a9a7dbcdad9773c56f382dfa45d6b35b03fe6d123",
+    leadInMs: 500,
+  }),
+  "natural-named-summary-meeting-v1": Object.freeze({
+    taskKind: TASK_KINDS.meetingSummary,
+    sha256: "c4e59d3466c2515470a2933e9c7b561a42dc972a9ac1d5ff72e071024c9fc9d8",
+    leadInMs: 450,
+  }),
+  "un276-spending-model-plan-v1": Object.freeze({
+    taskKind: TASK_KINDS.safeLocalTools,
+    planSha256: "3f0df2f270b5d6841184368303ca34e6817abc2457631b15c22ca7c3cd019f4a",
+    planSemanticSha256: "212a794f434cf2f74a322e37d22de105f71ecc1d3cc93fea18e011ea88acc2fd",
+    sha256: "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0",
+    byteLength: 10_798_988,
+    durationMs: 112_489,
+    sampleRate: 48_000,
+    leadInMs: 650,
+    decisionAnchorEndMs: 106_696.5,
+    sourcePath: ".local/evidence/UN-276-spending-fixture-v1/spending-model-meeting-local-sapi.wav",
+  }),
+  "un007-elevenlabs-multiaction-clear-v3-selected": Object.freeze({
+    taskKind: TASK_KINDS.generalMeetingCompanion,
+    planSha256: "72cb57fa226e152fa0161fc1149d76dbf930ed14f4efd68c79c504dd51cb8477",
+    planSemanticSha256: "ec46c319e041c43012e5f878bbeaea26d89676e6275a93d52cc385f6333b76e2",
+    sha256: "fd1dc2d97f0da75cd48f9d22aea13e52960177d3bffb33f35fa284a8980fea20",
+    byteLength: 5_399_084,
+    durationMs: 112_480,
+    sampleRate: 24_000,
+    leadInMs: 0,
+    decisionAnchorEndMs: 108_575,
+    requiredTranscriptAnchors: Object.freeze([
+      "provider cost plan with one cost plan tab",
+      "banner could slip to next sprint",
+      "staging handled 50 at a time",
+      "production has to stay at 25",
+      "retry breakdown Wednesday",
+      "sign in copy can wait until support replies",
+      "concise recap of where we landed",
+    ]),
+    sourcePath:
+      ".local/evidence/UN-007-elevenlabs-multiaction-clear-v3/run-20260913-004/seed-clear-handoffs-61007/dialogue.wav",
+  }),
+});
 const LOCAL_EVIDENCE_ROOT = resolve(repoRoot, ".local", "evidence");
 const OUTPUT_ROOT = resolve(LOCAL_EVIDENCE_ROOT, "UN-007-live-meet-action");
+const UN276_OUTPUT_ROOT = resolve(LOCAL_EVIDENCE_ROOT, "UN-276-live-meet-tools");
 const BRIDGE_ACTIVATION_KEY = "usefulnote.meetAudioBridge.v1";
 const BRIDGE_ACTIVATION_MARKER = "usefulnote-meet-audio-activation-v1";
 const BRIDGE_GLOBAL = "__usefulNoteMeetAudioBridge";
@@ -70,11 +164,15 @@ const JOIN_BLOCKERS = Object.freeze([
   "meeting not found",
   "invalid meeting",
 ]);
+const MAX_SCREENSHOT_BYTES = 24 * 1024 * 1024;
 
 export const CAPTURE_LIMIT_MS = 120_000;
 export const PROVIDER_LIMIT_MS = 600_000;
 export const OVERALL_LIMIT_MS = 600_000;
 export const SOURCE_TAIL_MS = 2_000;
+export const INPUT_PCM_COMPLETENESS_TOLERANCE_MS = 1_000;
+export const LEGACY_ACTION_STOP_WAIT_MS = 45_000;
+export const GENERAL_MEETING_STOP_WAIT_MS = 130_000;
 export const ROUTE_MATRIX = Object.freeze(
   Object.fromEntries(
     Object.entries(ACTION_ROUTE_SPECS).map(([id, spec]) => [
@@ -110,12 +208,121 @@ function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+function normalizedTextSha256(bytes) {
+  return sha256(Buffer.from(Buffer.from(bytes).toString("utf8").replace(/\r\n?/g, "\n"), "utf8"));
+}
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizedDomText(value) {
+  return String(value || "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function expectedMeetChatText(value) {
+  return normalizedDomText(`🤖 UsefulNote: ${value}`);
+}
+
+function validScreenshotDomPoint(value, expectedTexts) {
+  if (
+    !isRecord(value) ||
+    !Number.isFinite(value.observedAtMs) ||
+    !Array.isArray(value.messages) ||
+    value.messages.length !== expectedTexts.length ||
+    !isRecord(value.extension)
+  ) {
+    return false;
+  }
+  const messagesMatch = value.messages.every(
+    (message, index) =>
+      isRecord(message) &&
+      message.requestedText === expectedTexts[index] &&
+      message.observedText === expectedMeetChatText(expectedTexts[index]) &&
+      Number.isSafeInteger(message.matchCount) &&
+      message.matchCount > 0,
+  );
+  return Boolean(
+    messagesMatch &&
+    value.extension.panelVisible === true &&
+    value.extension.toggleVisible === true &&
+    value.extension.statusVisible === true &&
+    normalizedDomText(value.extension.toggleText) === "Start" &&
+    normalizedDomText(value.extension.statusText),
+  );
+}
+
+function screenshotDomBindingSha256(screenshotSha256, domObservation) {
+  return sha256(
+    Buffer.from(
+      JSON.stringify({
+        screenshotSha256,
+        domObservation,
+      }),
+      "utf8",
+    ),
+  );
+}
+
+export function validateGeneralMeetingScreenshotCapture(value, expectedChatTexts) {
+  const expectedTexts = Array.isArray(expectedChatTexts)
+    ? expectedChatTexts.map(normalizedDomText)
+    : [];
+  const screenshot = Buffer.from(value?.bytes || []);
+  const domObservation = isRecord(value?.domObservation) ? clone(value.domObservation) : null;
+  if (
+    expectedTexts.length < 1 ||
+    expectedTexts.some((text) => !text) ||
+    screenshot.length < 8 ||
+    screenshot.length > MAX_SCREENSHOT_BYTES ||
+    !screenshot.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  ) {
+    fail("screenshot_invalid", "General meeting screenshot is not a bounded PNG");
+  }
+  if (
+    !domObservation ||
+    JSON.stringify(domObservation.expectedChatTexts) !== JSON.stringify(expectedTexts) ||
+    !validScreenshotDomPoint(domObservation.before, expectedTexts) ||
+    !validScreenshotDomPoint(domObservation.after, expectedTexts) ||
+    domObservation.after.observedAtMs < domObservation.before.observedAtMs
+  ) {
+    fail(
+      "screenshot_dom_mismatch",
+      "Screenshot capture did not retain the expected Meet chat and visible extension state",
+    );
+  }
+  const screenshotSha256 = sha256(screenshot);
+  return Object.freeze({
+    bytes: screenshot,
+    sha256: screenshotSha256,
+    byteLength: screenshot.length,
+    chatMessagesVisible: true,
+    extensionStateVisible: true,
+    domObservation,
+    domObservationSha256: screenshotDomBindingSha256(screenshotSha256, domObservation),
+  });
+}
+
+function validGeneralMeetingScreenshotRecord(value, expectedChatTexts) {
+  const expectedTexts = expectedChatTexts.map(normalizedDomText);
+  return Boolean(
+    isRecord(value) &&
+    /^[a-f0-9]{64}$/.test(value.sha256 || "") &&
+    value.chatMessagesVisible === true &&
+    value.extensionStateVisible === true &&
+    isRecord(value.domObservation) &&
+    JSON.stringify(value.domObservation.expectedChatTexts) === JSON.stringify(expectedTexts) &&
+    validScreenshotDomPoint(value.domObservation.before, expectedTexts) &&
+    validScreenshotDomPoint(value.domObservation.after, expectedTexts) &&
+    value.domObservation.after.observedAtMs >= value.domObservation.before.observedAtMs &&
+    value.domObservationSha256 === screenshotDomBindingSha256(value.sha256, value.domObservation),
+  );
 }
 
 function isInside(boundary, candidate) {
@@ -166,6 +373,7 @@ export function parseCliArgs(argv) {
     "expected-extension-marker",
     "output",
     "fixture",
+    "task-kind",
     "browser-endpoint",
     "browser-profile",
     "extension-id",
@@ -200,6 +408,13 @@ export function parseCliArgs(argv) {
   if (!ROUTE_MATRIX[values.route]) {
     fail("invalid_route", `--route must be one of: ${Object.keys(ROUTE_MATRIX).join(", ")}`);
   }
+  values["task-kind"] ||= TASK_KINDS.actionItem;
+  if (!Object.values(TASK_KINDS).includes(values["task-kind"])) {
+    fail(
+      "invalid_task_kind",
+      "--task-kind must be action_item, meeting_summary, general_meeting_companion, or safe_local_tools",
+    );
+  }
   if (values["browser-endpoint"] && values["browser-profile"]) {
     fail("invalid_cli", "Use either --browser-endpoint or --browser-profile, not both");
   }
@@ -216,7 +431,14 @@ export function parseCliArgs(argv) {
   }
   validateMeetingUrl(values["meeting-url"]);
   values["expected-extension-marker"] = normalizedSourceMarker(values["expected-extension-marker"]);
-  values.fixture ||= projectPath(DEFAULT_FIXTURE_PATH);
+  values.fixture ||=
+    values["task-kind"] === TASK_KINDS.safeLocalTools
+      ? projectPath(DEFAULT_SAFE_LOCAL_FIXTURE_PATH)
+      : values["task-kind"] === TASK_KINDS.generalMeetingCompanion
+        ? projectPath(DEFAULT_GENERAL_MEETING_FIXTURE_PATH)
+        : values["task-kind"] === TASK_KINDS.meetingSummary
+          ? projectPath(DEFAULT_SUMMARY_FIXTURE_PATH)
+          : projectPath(DEFAULT_ACTION_FIXTURE_PATH);
   return values;
 }
 
@@ -225,6 +447,7 @@ export const HELP = `UsefulNote automated real-Meet listening-to-action proof
   node tools/meeting-eval/live-meet-action-proof.mjs \\
     --meeting-url https://meet.google.com/abc-defg-hij \\
     --route openai-live-delegated \\
+    --task-kind general_meeting_companion \\
     --expected-extension-marker sha256:<64 hex> \\
     --host-observation ${HOST_OBSERVATION} \\
     --browser-endpoint ws://127.0.0.1:<port>/devtools/browser/<id> \\
@@ -234,17 +457,23 @@ Exactly one route and one run are executed. The runner never retries or falls
 back to another provider. Capture is capped at 120 seconds and provider/runtime
 work at 600 seconds. It opens and closes only its own listener, speaker, and
 extension-control tabs in the already authorized browser.
+For --task-kind safe_local_tools, use the approved UN-276 fixture and write below
+.local/evidence/UN-276-live-meet-tools instead.
 `;
 
-function validateOutputPath(input) {
+function validateOutputPath(input, taskKind = TASK_KINDS.actionItem) {
   const output = resolve(repoRoot, input);
-  if (!isInside(OUTPUT_ROOT, output) || output === OUTPUT_ROOT || !output.endsWith(".json")) {
-    fail(
-      "invalid_output_path",
-      "Output must be a JSON file below .local/evidence/UN-007-live-meet-action",
-    );
+  const outputRoot = taskKind === TASK_KINDS.safeLocalTools ? UN276_OUTPUT_ROOT : OUTPUT_ROOT;
+  if (!isInside(outputRoot, output) || output === outputRoot || !output.endsWith(".json")) {
+    fail("invalid_output_path", `Output must be a JSON file below ${projectPath(outputRoot)}`);
   }
   return output;
+}
+
+function screenshotPathForOutput(input, taskKind) {
+  if (!input) return null;
+  const output = validateOutputPath(input, taskKind);
+  return output.slice(0, -".json".length) + ".chat.png";
 }
 
 function validateFixturePath(input) {
@@ -330,8 +559,205 @@ export function parsePcm16WavMetadata(bytes) {
   });
 }
 
+function validIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+export function validateSafeLocalToolsFixture(value) {
+  const approved = APPROVED_MEETING_FIXTURES["un276-spending-model-plan-v1"];
+  if (!isRecord(value) || value.schemaVersion !== 1) {
+    fail("invalid_fixture", "Safe-local fixture must be a schema-version 1 object");
+  }
+  if (
+    value.id !== "un276-spending-model-plan-v1" ||
+    value.synthetic !== true ||
+    value.evidenceClass !== "local_sapi_diagnostic_only" ||
+    !IDENTIFIER_RE.test(value.id) ||
+    sha256(Buffer.from(JSON.stringify(value), "utf8")) !== approved.planSemanticSha256
+  ) {
+    fail(
+      "invalid_fixture",
+      "Safe-local fixture identity, evidence class, or frozen content is invalid",
+    );
+  }
+  const context = value.applicationContext;
+  if (
+    !isRecord(context) ||
+    Object.keys(context).sort().join(",") !== "meetingDate,participantNames" ||
+    !validIsoDate(context.meetingDate) ||
+    !Array.isArray(context.participantNames) ||
+    context.participantNames.length < 1 ||
+    context.participantNames.length > 16 ||
+    new Set(context.participantNames).size !== context.participantNames.length ||
+    context.participantNames.some(
+      (name) =>
+        typeof name !== "string" || !name.trim() || name !== name.trim() || name.length > 80,
+    )
+  ) {
+    fail("invalid_fixture", "Safe-local fixture application context is invalid");
+  }
+  if (
+    !isRecord(value.audio) ||
+    value.audio.outputFile !== "spending-model-meeting-local-sapi.wav" ||
+    value.audio.outputSampleRate !== approved.sampleRate ||
+    value.audio.channels !== 1 ||
+    value.audio.bitsPerSample !== 16 ||
+    value.audio.leadInMs !== approved.leadInMs ||
+    value.audio.maxDurationMs !== CAPTURE_LIMIT_MS
+  ) {
+    fail("invalid_fixture", "Safe-local fixture audio contract is invalid");
+  }
+  if (
+    !Array.isArray(value.speakers) ||
+    value.speakers.length !== 3 ||
+    value.speakers.map((speaker) => speaker?.label).join(",") !== "Maya,Jon,Priya" ||
+    !Array.isArray(value.turns) ||
+    value.turns.length !== 16 ||
+    !Array.isArray(value.expectedOrderedToolCalls) ||
+    value.expectedOrderedToolCalls.length !== 5 ||
+    value.expectedOrderedToolCalls.some(
+      (call, index) =>
+        call?.sequence !== index + 1 ||
+        !["search_project_files", "upsert_spending_model_component"].includes(call?.name) ||
+        !isRecord(call?.arguments) ||
+        Object.hasOwn(call.arguments, "finalize") ||
+        Object.hasOwn(call.arguments, "request_id") ||
+        Object.hasOwn(call.arguments, "invocation_id"),
+    )
+  ) {
+    fail("invalid_fixture", "Safe-local conversation or expected tool sequence is invalid");
+  }
+  const expectedRows = value.expectedFinalRows;
+  const usage = expectedRows?.find((row) => row?.component === "Usage services");
+  if (
+    !Array.isArray(expectedRows) ||
+    expectedRows.length !== 3 ||
+    new Set(expectedRows.map((row) => row?.component)).size !== expectedRows.length ||
+    expectedRows.some((row) => row?.component === "Support") ||
+    usage?.amount !== 18.5 ||
+    value.expectedApplicationOutcome?.workbookFinalizedByApplication !== true ||
+    value.expectedApplicationOutcome?.verifiedArtifactSharedInMeetChat !== true ||
+    value.expectedApplicationOutcome?.finalRowCount !== 3 ||
+    value.expectedApplicationOutcome?.supportRowCount !== 0
+  ) {
+    fail("invalid_fixture", "Safe-local expected workbook outcome is invalid");
+  }
+  return Object.freeze({
+    ...clone(value),
+    fixtureId: value.id,
+    taskKind: TASK_KINDS.safeLocalTools,
+    durationMs: approved.durationMs,
+    decisionAnchor: Object.freeze({ endMs: approved.decisionAnchorEndMs }),
+    sourceAudio: Object.freeze({
+      path: approved.sourcePath,
+      sha256: approved.sha256,
+      byteLength: approved.byteLength,
+      sampleRate: approved.sampleRate,
+      channels: 1,
+      bitsPerSample: 16,
+      durationMs: approved.durationMs,
+      leadInMs: approved.leadInMs,
+    }),
+  });
+}
+
+export function validateGeneralMeetingCompanionFixture(value) {
+  const approved = APPROVED_MEETING_FIXTURES[value?.fixtureId];
+  if (
+    !isRecord(value) ||
+    value.schemaVersion !== 1 ||
+    !IDENTIFIER_RE.test(value.fixtureId || "") ||
+    approved?.taskKind !== TASK_KINDS.generalMeetingCompanion ||
+    typeof value.evidenceClass !== "string" ||
+    typeof value.synthetic !== "boolean" ||
+    sha256(Buffer.from(JSON.stringify(value), "utf8")) !== approved.planSemanticSha256
+  ) {
+    fail("invalid_fixture", "General meeting fixture identity or frozen content is invalid");
+  }
+  const context = value.applicationContext;
+  if (
+    !isRecord(context) ||
+    ![
+      "assistantAlias,meetingDate,participantNames",
+      "activeMeetingRole,assistantAlias,meetingDate,participantNames",
+    ].includes(Object.keys(context).sort().join(",")) ||
+    !validIsoDate(context.meetingDate) ||
+    !Array.isArray(context.participantNames) ||
+    context.participantNames.length < 1 ||
+    context.participantNames.length > 16 ||
+    context.participantNames.some(
+      (name) => typeof name !== "string" || !name || name !== name.trim() || name.length > 80,
+    ) ||
+    new Set(context.participantNames).size !== context.participantNames.length ||
+    typeof context.assistantAlias !== "string" ||
+    !context.participantNames.includes(context.assistantAlias) ||
+    (context.activeMeetingRole !== undefined &&
+      (typeof context.activeMeetingRole !== "string" ||
+        !context.activeMeetingRole ||
+        context.activeMeetingRole !== context.activeMeetingRole.trim() ||
+        context.activeMeetingRole.length > 80))
+  ) {
+    fail("invalid_fixture", "General meeting application context is invalid");
+  }
+  const source = value.sourceAudio;
+  if (
+    !isRecord(source) ||
+    source.path !== approved.sourcePath ||
+    source.sha256 !== approved.sha256 ||
+    source.byteLength !== approved.byteLength ||
+    source.durationMs !== approved.durationMs ||
+    source.sampleRate !== approved.sampleRate ||
+    source.channels !== 1 ||
+    source.bitsPerSample !== 16 ||
+    (source.leadInMs || 0) !== approved.leadInMs ||
+    typeof source.eligibleForDirectComparison !== "boolean" ||
+    typeof source.eligibleAsRealHumanAudio !== "boolean"
+  ) {
+    fail("invalid_fixture", "General meeting source-audio contract is invalid");
+  }
+  if (
+    value.expected?.ordered !== true ||
+    value.expected?.decisionAnchor?.endMs !== approved.decisionAnchorEndMs ||
+    !Array.isArray(value.expected?.calls) ||
+    value.expected.calls.length < 1 ||
+    value.expected.calls.length > 128
+  ) {
+    fail("invalid_fixture", "General meeting ordered call contract is invalid");
+  }
+  let expectedCalls;
+  try {
+    expectedCalls = normalizeGeneralMeetingExpectedCalls(value.expected.calls, {
+      catalog: GENERAL_MEETING_TOOL_CATALOG,
+      aggregateDecisionAnchorEndMs: approved.decisionAnchorEndMs,
+    });
+  } catch (error) {
+    fail("invalid_fixture", error?.message || "General meeting call contract is invalid");
+  }
+  if (!isRecord(value.classification)) {
+    fail("invalid_fixture", "General meeting fixture classification is invalid");
+  }
+  return Object.freeze({
+    ...clone(value),
+    taskKind: TASK_KINDS.generalMeetingCompanion,
+    durationMs: approved.durationMs,
+    decisionAnchor: Object.freeze({ endMs: approved.decisionAnchorEndMs }),
+    allowedCalls: Object.freeze(expectedCalls.map((call) => Object.freeze(clone(call)))),
+  });
+}
+
 export function validateSourceBinding({ fixture, wavBytes, wavRecord }) {
-  const validated = validateFixture(fixture);
+  const registeredFixture = APPROVED_MEETING_FIXTURES[fixture?.fixtureId || fixture?.id];
+  const validated =
+    registeredFixture?.taskKind === TASK_KINDS.generalMeetingCompanion
+      ? validateGeneralMeetingCompanionFixture(fixture)
+      : fixture?.taskKind === TASK_KINDS.meetingSummary
+        ? validateMeetingSummaryFixture(fixture)
+        : fixture?.taskKind === TASK_KINDS.safeLocalTools ||
+            fixture?.id === "un276-spending-model-plan-v1"
+          ? validateSafeLocalToolsFixture(fixture)
+          : validateFixture(fixture);
   const source = validated.sourceAudio;
   if (!isRecord(source)) fail("fixture_source_missing", "Fixture sourceAudio is required");
   if (!/^[a-f0-9]{64}$/.test(source.sha256 || "")) {
@@ -342,6 +768,7 @@ export function validateSourceBinding({ fixture, wavBytes, wavRecord }) {
   if (
     byteLength > 24 * 1024 * 1024 ||
     actualSha !== source.sha256 ||
+    (Number.isSafeInteger(source.byteLength) && source.byteLength !== byteLength) ||
     wavRecord?.sha256 !== actualSha ||
     wavRecord?.byteLength !== byteLength
   ) {
@@ -370,7 +797,35 @@ async function defaultBindSources(config) {
   } catch {
     fail("invalid_fixture", "Action fixture is not valid JSON");
   }
-  const sourcePath = resolve(repoRoot, fixture?.sourceAudio?.path || "");
+  const fixtureIdentity = fixture?.fixtureId || fixture?.id;
+  const registeredFixture = APPROVED_MEETING_FIXTURES[fixtureIdentity];
+  const declaredTaskKind =
+    fixture?.id === "un276-spending-model-plan-v1"
+      ? TASK_KINDS.safeLocalTools
+      : registeredFixture?.taskKind || fixture?.taskKind;
+  if (config.taskKind !== declaredTaskKind) {
+    fail("fixture_task_kind_mismatch", "Fixture does not match the requested task kind");
+  }
+  if (
+    declaredTaskKind === TASK_KINDS.safeLocalTools &&
+    normalizedTextSha256(fixtureSnapshot.bytes) !==
+      APPROVED_MEETING_FIXTURES["un276-spending-model-plan-v1"].planSha256
+  ) {
+    fail("fixture_plan_changed", "The approved UN-276 diagnostic plan bytes changed");
+  }
+  if (
+    declaredTaskKind === TASK_KINDS.generalMeetingCompanion &&
+    normalizedTextSha256(fixtureSnapshot.bytes) !== registeredFixture?.planSha256
+  ) {
+    fail("fixture_plan_changed", "The approved general-meeting fixture bytes changed");
+  }
+  const sourceRelativePath =
+    declaredTaskKind === TASK_KINDS.safeLocalTools
+      ? APPROVED_MEETING_FIXTURES[fixture.id]?.sourcePath
+      : declaredTaskKind === TASK_KINDS.generalMeetingCompanion
+        ? registeredFixture?.sourcePath
+        : fixture?.sourceAudio?.path;
+  const sourcePath = resolve(repoRoot, sourceRelativePath || "");
   if (!isInside(LOCAL_EVIDENCE_ROOT, sourcePath)) {
     fail("invalid_source_path", "Fixture source WAV must stay below .local/evidence");
   }
@@ -382,6 +837,19 @@ async function defaultBindSources(config) {
     wavBytes: wavSnapshot.bytes,
     wavRecord: wavSnapshot.record,
   });
+  const approvedFixture = APPROVED_MEETING_FIXTURES[sourceBinding.fixture.fixtureId];
+  if (
+    !approvedFixture ||
+    approvedFixture.taskKind !== config.taskKind ||
+    approvedFixture.sha256 !== sourceBinding.sha256 ||
+    (Number.isSafeInteger(approvedFixture.byteLength) &&
+      approvedFixture.byteLength !== wavSnapshot.record.byteLength) ||
+    (Number.isFinite(approvedFixture.durationMs) &&
+      Math.abs(approvedFixture.durationMs - sourceBinding.metadata.durationMs) > 2) ||
+    approvedFixture.leadInMs !== (sourceBinding.fixture.sourceAudio?.leadInMs || 0)
+  ) {
+    fail("fixture_not_approved", "Fixture is not in the fixed approved real-Meet registry");
+  }
   const expectedMarker = normalizedSourceMarker(config.expectedExtensionMarker);
   const marker = inspectExtensionReloadMarker(repoRoot);
   if (!marker.matches || marker.marker !== expectedMarker) {
@@ -749,6 +1217,8 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
       expiresAt: now() + PROVIDER_LIMIT_MS,
       meetingPath: config.meeting.path,
       maxDurationMs: CAPTURE_LIMIT_MS,
+      taskKind: config.taskKind,
+      fixtureId: config.fixtureId,
       ...(mode === "speaker" ? { expectedSha256: wavSha256 } : {}),
     };
     await page.evaluate(({ key, value }) => sessionStorage.setItem(key, JSON.stringify(value)), {
@@ -896,7 +1366,7 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
     );
   }
 
-  async function prepare({ wavBytes, wavSha256 }) {
+  async function prepare({ wavSha256 }) {
     listenerBridgeRunId = `un007-listener-${randomUUID().slice(0, 8)}`;
     speakerBridgeRunId = `un007-speaker-${randomUUID().slice(0, 8)}`;
     await setBridgeActivation(listener, "listener", listenerBridgeRunId, null);
@@ -920,32 +1390,30 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
     ) {
       fail("runtime_source_marker_mismatch", "Loaded extension worlds do not match exact source");
     }
-    const chunkBytes = 48 * 1024;
-    let sequence = 1;
-    for (let offset = 0; offset < wavBytes.length; offset += chunkBytes) {
-      const pcmBase64 = wavBytes.subarray(offset, offset + chunkBytes).toString("base64");
-      const result = await speaker.evaluate(
-        ({ globalName, runId, chunkSequence, chunk }) =>
-          window[globalName]?.appendChunk(runId, chunkSequence, chunk),
-        {
-          globalName: BRIDGE_GLOBAL,
-          runId: speakerBridgeRunId,
-          chunkSequence: sequence,
-          chunk: pcmBase64,
-        },
-      );
-      if (!result?.ok || result.sequence !== sequence) {
-        fail("speaker_audio_load_failed", "Speaker bridge rejected a source WAV chunk");
-      }
-      sequence += 1;
+    const visibleSelection = await speaker.$eval("#usefulnote-stt-panel", (panel) => ({
+      taskKind: panel.querySelector("#usefulnote-task-kind")?.value,
+      fixtureId: panel.querySelector("#usefulnote-action-fixture")?.value,
+      sha256: panel.querySelector("#usefulnote-dev-fixture-sha")?.value,
+    }));
+    if (
+      visibleSelection.taskKind !== config.taskKind ||
+      visibleSelection.fixtureId !== config.fixtureId ||
+      visibleSelection.sha256 !== wavSha256
+    ) {
+      fail("speaker_fixture_selection_failed", "Speaker fixture controls do not match the proof");
     }
-    const loaded = await speaker.evaluate(
-      ({ globalName, runId, finalSequence }) =>
-        window[globalName]?.finishLoad(runId, finalSequence),
-      { globalName: BRIDGE_GLOBAL, runId: speakerBridgeRunId, finalSequence: sequence - 1 },
-    );
+    await speaker.waitForSelector("#usefulnote-dev-fixture-repository-load:not([disabled])", {
+      visible: true,
+      timeout: deadlineTimeout(now, deadlineAt, 15_000, "repository fixture load"),
+    });
+    await speaker.click("#usefulnote-dev-fixture-repository-load");
+    await speaker.waitForSelector("#usefulnote-dev-fixture-play:not([disabled])", {
+      visible: true,
+      timeout: deadlineTimeout(now, deadlineAt, 30_000, "verified repository fixture"),
+    });
+    const loaded = await bridgeStatus(speaker, speakerBridgeRunId);
     if (!loaded?.ok || loaded.state !== "ready") {
-      fail("speaker_audio_load_failed", "Speaker bridge did not bind the source WAV");
+      fail("speaker_audio_load_failed", "Speaker bridge did not bind the repository WAV");
     }
     return {
       listenerJoin,
@@ -972,7 +1440,11 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
     return retainCriticalEvents(await runtimeMessage({ type: "STT_GET_STATE" }));
   }
 
-  async function clickVisibleStart(routeId) {
+  async function clickVisibleStart(
+    routeId,
+    taskKind = config.taskKind,
+    fixtureId = config.fixtureId,
+  ) {
     await listener.waitForSelector("#usefulnote-stt-toggle:not([disabled])", {
       visible: true,
       timeout: deadlineTimeout(now, deadlineAt, 15_000, "visible action Start"),
@@ -981,6 +1453,36 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
     await listener.$eval("#usefulnote-engine", (element) => {
       element.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    await listener.waitForSelector("#usefulnote-task-kind:not([disabled])", {
+      visible: true,
+      timeout: deadlineTimeout(now, deadlineAt, 15_000, "visible task selector"),
+    });
+    await listener.select("#usefulnote-task-kind", taskKind);
+    await listener.$eval("#usefulnote-task-kind", (element) => {
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const selectedTaskKind = await listener.$eval(
+      "#usefulnote-task-kind",
+      (element) => element.value,
+    );
+    if (selectedTaskKind !== taskKind) {
+      fail("visible_task_selection_failed", "Production in-Meet task selector did not update");
+    }
+    await listener.waitForSelector("#usefulnote-action-fixture:not([disabled])", {
+      visible: true,
+      timeout: deadlineTimeout(now, deadlineAt, 15_000, "visible fixture selector"),
+    });
+    await listener.select("#usefulnote-action-fixture", fixtureId);
+    await listener.$eval("#usefulnote-action-fixture", (element) => {
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const selectedFixtureId = await listener.$eval(
+      "#usefulnote-action-fixture",
+      (element) => element.value,
+    );
+    if (selectedFixtureId !== fixtureId) {
+      fail("visible_fixture_selection_failed", "Production fixture selector did not update");
+    }
     const before = await listener.$eval("#usefulnote-stt-toggle", (button) => ({
       text: button.textContent?.trim(),
       disabled: button.disabled,
@@ -999,6 +1501,8 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
           value.running === true &&
           value.mode === "action" &&
           value.action?.routeId === routeId &&
+          value.action?.taskKind === taskKind &&
+          value.action?.fixtureId === fixtureId &&
           IDENTIFIER_RE.test(value.sessionId || "") &&
           IDENTIFIER_RE.test(value.action?.runId || "")
         );
@@ -1017,14 +1521,27 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
       clickedAtMs,
       sessionId: state.sessionId,
       runId: state.action.runId,
+      taskKind,
+      fixtureId,
       state,
     };
   }
 
   async function startSpeaker() {
-    const result = await speaker.evaluate(
-      ({ globalName, runId }) => window[globalName]?.start(runId),
-      { globalName: BRIDGE_GLOBAL, runId: speakerBridgeRunId },
+    await speaker.waitForSelector("#usefulnote-dev-fixture-play:not([disabled])", {
+      visible: true,
+      timeout: deadlineTimeout(now, deadlineAt, 15_000, "visible fixture Play"),
+    });
+    await speaker.click("#usefulnote-dev-fixture-play");
+    const result = await pollUntil(
+      () => bridgeStatus(speaker, speakerBridgeRunId),
+      (status) => status?.ok === true && status.state === "running",
+      {
+        now,
+        sleep,
+        deadlineAt: Math.min(deadlineAt, now() + 15_000),
+        label: "visible fixture playback",
+      },
     );
     if (
       !result?.ok ||
@@ -1108,7 +1625,13 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
       {
         now,
         sleep,
-        deadlineAt: Math.min(deadlineAt, clickedAtMs + 45_000),
+        deadlineAt: Math.min(
+          deadlineAt,
+          clickedAtMs +
+            (config.taskKind === TASK_KINDS.generalMeetingCompanion
+              ? GENERAL_MEETING_STOP_WAIT_MS
+              : LEGACY_ACTION_STOP_WAIT_MS),
+        ),
         label: "production action Stop",
       },
     );
@@ -1165,6 +1688,81 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
       observedAtMs: now(),
       messages: values.map((value) => ({ ...value, observedAtMs: now() })),
     }));
+  }
+
+  async function observeEvidenceScreenshotDom(expectedTexts) {
+    const observation = await listener.evaluate((texts) => {
+      const normalized = (value) =>
+        String(value || "")
+          .replace(/\s+/g, " ")
+          .trim();
+      const visible = (element) => {
+        if (!element) return false;
+        const style = getComputedStyle(element);
+        return (
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          element.getClientRects().length > 0 &&
+          element.getAttribute("aria-hidden") !== "true"
+        );
+      };
+      const chatElements = Array.from(document.querySelectorAll("div, span, p")).filter(
+        (element) => visible(element) && !element.closest("#usefulnote-stt-panel"),
+      );
+      const messages = texts.map((text) => {
+        const expected = normalized(`🤖 UsefulNote: ${text}`);
+        const matches = chatElements.filter(
+          (element) => normalized(element.textContent) === expected,
+        );
+        return {
+          requestedText: normalized(text),
+          observedText: matches.length ? normalized(matches[0].textContent) : null,
+          matchCount: matches.length,
+        };
+      });
+      const panel = document.querySelector("#usefulnote-stt-panel");
+      const toggle = document.querySelector("#usefulnote-stt-toggle");
+      const status = document.querySelector("#usefulnote-stt-status");
+      return {
+        messages,
+        extension: {
+          panelVisible: visible(panel),
+          toggleVisible: visible(toggle),
+          statusVisible: visible(status),
+          toggleText: normalized(toggle?.textContent),
+          statusText: normalized(status?.textContent),
+        },
+      };
+    }, expectedTexts);
+    return { ...observation, observedAtMs: now() };
+  }
+
+  async function captureEvidenceScreenshot(expectedTexts) {
+    if (!listener || listener.isClosed()) {
+      fail("screenshot_unavailable", "Listener tab closed before evidence screenshot");
+    }
+    const before = await observeEvidenceScreenshotDom(expectedTexts);
+    const bytes = await listener.screenshot({
+      type: "png",
+      captureBeyondViewport: false,
+    });
+    const screenshot = Buffer.from(bytes);
+    if (
+      screenshot.length < 8 ||
+      screenshot.length > MAX_SCREENSHOT_BYTES ||
+      !screenshot.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    ) {
+      fail("screenshot_invalid", "Evidence screenshot is not a bounded PNG");
+    }
+    const after = await observeEvidenceScreenshotDom(expectedTexts);
+    return {
+      bytes: screenshot,
+      domObservation: {
+        expectedChatTexts: expectedTexts.map(normalizedDomText),
+        before,
+        after,
+      },
+    };
   }
 
   async function cleanupBridge(page, runId) {
@@ -1301,6 +1899,7 @@ function createPuppeteerMeetAdapter({ browser, config, now, sleep, deadlineAt })
     waitForInputComplete,
     clickVisibleStop,
     observeChat,
+    captureEvidenceScreenshot,
     readState,
     observedCriticalEvents() {
       return [...criticalEvents.values()].map(clone);
@@ -1401,19 +2000,45 @@ export function transformSidecarTimeline(snapshot, observedEvents = []) {
       callId: event.relatedCallId || null,
       tool: event.name,
       arguments: clone(event.arguments),
+      ...(event.rawProviderArguments !== undefined
+        ? { rawProviderArguments: clone(event.rawProviderArguments) }
+        : {}),
+      ...(event.applicationInjections !== undefined
+        ? { applicationInjections: clone(event.applicationInjections) }
+        : {}),
     });
   }
   for (const entry of commits) {
     const event = entry.event;
     if (!event.mutationApplied || !Number.isFinite(event.committedAtMs)) continue;
-    const item = snapshot.action?.items?.find(
-      (candidate) => candidate.request_id === snapshot.action?.attempts?.[0]?.arguments?.request_id,
-    );
+    const item =
+      snapshot.taskKind === TASK_KINDS.safeLocalTools
+        ? snapshot.capability?.executions?.find(
+            (candidate) =>
+              candidate.applicationInvocationId === event.applicationInvocationId &&
+              candidate.ok === true,
+          ) || null
+        : snapshot.taskKind === TASK_KINDS.generalMeetingCompanion
+          ? snapshot.action?.committedCalls?.find(
+              (candidate) => candidate.arguments?.request_id === event.applicationRequestId,
+            )?.arguments || null
+          : snapshot.taskKind === TASK_KINDS.meetingSummary
+            ? snapshot.action?.committedSummary
+            : snapshot.action?.items?.find(
+                (candidate) =>
+                  candidate.request_id === snapshot.action?.attempts?.[0]?.arguments?.request_id,
+              );
     timeline.push({
-      type: "state_committed",
+      type:
+        snapshot.taskKind === TASK_KINDS.safeLocalTools ? "capability_verified" : "state_committed",
       atMs: event.committedAtMs,
       callId: event.relatedCallId || null,
-      requestId: item?.request_id || null,
+      requestId:
+        snapshot.taskKind === TASK_KINDS.safeLocalTools
+          ? event.applicationInvocationId || null
+          : snapshot.taskKind === TASK_KINDS.generalMeetingCompanion
+            ? event.applicationRequestId || null
+            : item?.request_id || null,
       item: clone(item || null),
     });
   }
@@ -1424,6 +2049,7 @@ export function transformSidecarTimeline(snapshot, observedEvents = []) {
       callId: event.correlation?.callId || null,
       status: event.execution?.ok === true ? "success" : "failure",
       item: clone(event.execution?.result?.item || null),
+      result: clone(event.execution?.result || null),
       mutationApplied: event.execution?.mutationApplied === true,
     });
   }
@@ -1452,7 +2078,8 @@ export function correlateVisibleCommunications(
   );
   return (sidecarCommunications || []).map((entry) => {
     const extension = extensionById.get(entry.eventId);
-    const text = normalizeChatText(entry.text);
+    const providerText = normalizeChatText(entry.text);
+    const text = normalizeChatText(extension?.text || entry.text);
     const visible = Boolean(
       entry.status === "delivered" &&
       Number.isFinite(entry.deliveredAtMs) &&
@@ -1477,6 +2104,7 @@ export function correlateVisibleCommunications(
       ...(Array.isArray(entry.requestedFields)
         ? { requestedFields: [...entry.requestedFields] }
         : {}),
+      ...(providerText !== text ? { providerText } : {}),
     };
   });
 }
@@ -1508,9 +2136,139 @@ export function validateTimeBounds({
   return Object.freeze({ captureMs, providerMs, captureLimitMs, providerLimitMs });
 }
 
+export function validateInputPcmCompleteness({
+  audioBytes,
+  inputSampleRate,
+  readyInputSampleRate,
+  sourceWavDurationMs,
+  leadInMs = 0,
+  tailMs = SOURCE_TAIL_MS,
+  toleranceMs = INPUT_PCM_COMPLETENESS_TOLERANCE_MS,
+  semanticCoverage = null,
+}) {
+  if (!Number.isSafeInteger(audioBytes) || audioBytes < 0 || audioBytes % 2 !== 0) {
+    fail(
+      "input_pcm_invalid",
+      "Sidecar input PCM must have a finite, non-negative, even PCM16 byte count",
+      { audioBytes },
+    );
+  }
+  if (
+    !Number.isSafeInteger(inputSampleRate) ||
+    inputSampleRate <= 0 ||
+    !Number.isSafeInteger(readyInputSampleRate) ||
+    readyInputSampleRate <= 0 ||
+    inputSampleRate !== readyInputSampleRate
+  ) {
+    fail(
+      "input_pcm_sample_rate_mismatch",
+      "Sidecar input PCM sample rate does not match the bound ready sample rate",
+      { inputSampleRate, readyInputSampleRate },
+    );
+  }
+  if (
+    !Number.isFinite(sourceWavDurationMs) ||
+    sourceWavDurationMs < 0 ||
+    !Number.isFinite(leadInMs) ||
+    leadInMs < 0 ||
+    leadInMs > sourceWavDurationMs ||
+    !Number.isFinite(tailMs) ||
+    tailMs < 0 ||
+    tailMs > SOURCE_TAIL_MS ||
+    !Number.isFinite(toleranceMs) ||
+    toleranceMs < 0 ||
+    toleranceMs > INPUT_PCM_COMPLETENESS_TOLERANCE_MS
+  ) {
+    fail(
+      "input_pcm_contract_invalid",
+      "Source duration, lead-in, tail, or PCM tolerance is invalid",
+      {
+        sourceWavDurationMs,
+        leadInMs,
+        tailMs,
+        toleranceMs,
+      },
+    );
+  }
+
+  const observedPcmFrames = audioBytes / 2;
+  const observedDurationMs = (observedPcmFrames / readyInputSampleRate) * 1000;
+  const expectedAudibleDurationMs = sourceWavDurationMs - leadInMs;
+  const expectedCapturedDurationMs = expectedAudibleDurationMs + tailMs;
+  const minimumDurationMs = Math.max(0, expectedCapturedDurationMs - toleranceMs);
+  const minimumPcmFrames = Math.ceil((minimumDurationMs * readyInputSampleRate) / 1000);
+  const evidence = Object.freeze({
+    format: "pcm16_mono",
+    audioBytes,
+    sampleRate: readyInputSampleRate,
+    observedPcmFrames,
+    observedDurationMs,
+    expectedAudibleDurationMs,
+    expectedTailMs: tailMs,
+    expectedCapturedDurationMs,
+    minimumPcmFrames,
+    minimumDurationMs,
+    toleranceMs,
+  });
+  if (observedPcmFrames < minimumPcmFrames) {
+    const normalizedCoverageText = (value) =>
+      typeof value === "string"
+        ? value
+            .normalize("NFKC")
+            .toLocaleLowerCase("en-US")
+            .replace(/\btwenty[\s-]+five\b/g, "25")
+            .replace(/\bfifty\b/g, "50")
+            .match(/[a-z0-9]+/g)
+            ?.join(" ") || ""
+        : "";
+    const ledger = semanticCoverage?.transcriptLedger;
+    const requiredAnchors = Array.isArray(semanticCoverage?.requiredTranscriptAnchors)
+      ? semanticCoverage.requiredTranscriptAnchors
+      : [];
+    const transcript = normalizedCoverageText(ledger?.concatenatedText);
+    const missingAnchors = requiredAnchors.filter(
+      (anchor) => !transcript.includes(normalizedCoverageText(anchor)),
+    );
+    const sourcePlaybackDurationMs = semanticCoverage?.sourcePlaybackDurationMs;
+    const semanticEndpointComplete = Boolean(
+      semanticCoverage?.inputFinishedAfterPlayback === true &&
+      Number.isFinite(sourcePlaybackDurationMs) &&
+      sourcePlaybackDurationMs + toleranceMs >= expectedAudibleDurationMs &&
+      ledger?.retentionComplete === true &&
+      ledger?.omittedEvents === 0 &&
+      ledger?.error === null &&
+      requiredAnchors.length > 0 &&
+      missingAnchors.length === 0,
+    );
+    if (semanticEndpointComplete) {
+      return Object.freeze({
+        ...evidence,
+        sampleDurationComplete: false,
+        semanticEndpointComplete: true,
+        sourcePlaybackDurationMs,
+        transcriptSha256: createHash("sha256")
+          .update(String(ledger.concatenatedText), "utf8")
+          .digest("hex"),
+        requiredTranscriptAnchorCount: requiredAnchors.length,
+      });
+    }
+    fail(
+      "input_pcm_incomplete",
+      "Sidecar input PCM is shorter than the bound audible source duration",
+      {
+        ...evidence,
+        semanticEndpointComplete: false,
+        missingTranscriptAnchorCount: missingAnchors.length,
+      },
+    );
+  }
+  return evidence;
+}
+
 export function buildEvaluatorRun({
   fixture,
   routeId,
+  taskKind = TASK_KINDS.actionItem,
   expectedExtensionMarker,
   profileRole,
   hostObservation = HOST_OBSERVATION,
@@ -1521,6 +2279,7 @@ export function buildEvaluatorRun({
   sourcePlaybackCompletedAtMs,
   stop,
   chatObservation,
+  screenshotObservation = null,
   cleanup,
   sidecarCleanup,
   observedCriticalEvents = [],
@@ -1535,7 +2294,12 @@ export function buildEvaluatorRun({
   ) {
     fail("completion_correlation_failed", "Extension and sidecar completion are not correlated");
   }
-  if (snapshot.routeId !== routeId || snapshot.fixtureId !== fixture.fixtureId) {
+  if (
+    snapshot.routeId !== routeId ||
+    snapshot.taskKind !== taskKind ||
+    snapshot.fixtureId !== fixture.fixtureId ||
+    action.taskKind !== taskKind
+  ) {
     fail("completion_route_mismatch", "Sidecar completion route or fixture does not match");
   }
   if (
@@ -1543,7 +2307,9 @@ export function buildEvaluatorRun({
     completionEnvelope.runId !== snapshot.runId ||
     completionEnvelope.sessionId !== snapshot.sessionId ||
     start?.runId !== snapshot.runId ||
-    start?.sessionId !== snapshot.sessionId
+    start?.sessionId !== snapshot.sessionId ||
+    start?.taskKind !== taskKind ||
+    start?.fixtureId !== fixture.fixtureId
   ) {
     fail("completion_correlation_failed", "Start, extension, and sidecar completion IDs differ");
   }
@@ -1554,6 +2320,7 @@ export function buildEvaluatorRun({
   if (
     !ready ||
     ready.routeId !== routeId ||
+    ready.taskKind !== taskKind ||
     ready.inputSampleRate !== route.inputSampleRate ||
     ready.model !== route.model ||
     (route.backendModel
@@ -1561,6 +2328,25 @@ export function buildEvaluatorRun({
       : ready.backendModel !== undefined)
   ) {
     fail("provider_model_binding_failed", "Sidecar readiness did not bind the exact route model");
+  }
+  if (
+    [TASK_KINDS.safeLocalTools, TASK_KINDS.generalMeetingCompanion].includes(taskKind) &&
+    JSON.stringify(snapshot.applicationContext) !== JSON.stringify(fixture.applicationContext)
+  ) {
+    fail(
+      "application_context_mismatch",
+      "Sidecar readiness did not bind the fixture application context",
+    );
+  }
+  if (
+    taskKind === TASK_KINDS.safeLocalTools &&
+    (ready.capability?.grantProfileId !== "un276-safe-local-v1" ||
+      snapshot.capability?.grantProfileId !== "un276-safe-local-v1")
+  ) {
+    fail(
+      "safe_local_contract_mismatch",
+      "Safe-local readiness did not bind the application meeting and grant contract",
+    );
   }
   if (
     sessionState.action.inputSampleRate !== ready.inputSampleRate ||
@@ -1599,6 +2385,20 @@ export function buildEvaluatorRun({
   ) {
     fail("input_finish_binding", "Sidecar input finished before the complete source playback");
   }
+  const inputPcm = validateInputPcmCompleteness({
+    audioBytes: snapshot.input?.audioBytes,
+    inputSampleRate: snapshot.inputSampleRate,
+    readyInputSampleRate: ready.inputSampleRate,
+    sourceWavDurationMs: sourceBinding?.wavMetadata?.durationMs,
+    leadInMs: fixture?.sourceAudio?.leadInMs ?? 0,
+    semanticCoverage: {
+      inputFinishedAfterPlayback: sourcePlaybackCompletedAtMs <= inputCompletedAtMs,
+      sourcePlaybackDurationMs: sourcePlaybackCompletedAtMs - transformed.source.atMs,
+      transcriptLedger: snapshot.inputTranscriptLedger,
+      requiredTranscriptAnchors:
+        APPROVED_MEETING_FIXTURES[fixture.fixtureId]?.requiredTranscriptAnchors || [],
+    },
+  });
   const providerStartedAtMs = snapshot.startedAtMs;
   const providerStoppedAtMs = completionEnvelope?.atMs;
   if (
@@ -1616,6 +2416,7 @@ export function buildEvaluatorRun({
   });
   const providerDrain = completionEnvelope?.drain?.provider || {};
   const communicationsDrain = completionEnvelope?.drain?.communications || {};
+  const capabilityDrain = completionEnvelope?.drain?.capabilities || null;
   const resourcesReleased = Boolean(
     cleanup?.resourcesReleased &&
     sidecarCleanup?.timedOut !== true &&
@@ -1626,13 +2427,21 @@ export function buildEvaluatorRun({
     schemaVersion: 1,
     runId: snapshot.runId,
     routeId,
+    taskKind,
     fixtureId: fixture.fixtureId,
     sourceAudioStartedAtMs: transformed.source.atMs,
     timeline: transformed.timeline,
-    actionState: clone(snapshot.action),
+    ...(taskKind === TASK_KINDS.safeLocalTools
+      ? { capabilityState: clone(snapshot.capability) }
+      : taskKind === TASK_KINDS.generalMeetingCompanion
+        ? { generalCompanionState: clone(snapshot.action) }
+        : taskKind === TASK_KINDS.meetingSummary
+          ? { summaryState: clone(snapshot.action) }
+          : { actionState: clone(snapshot.action) }),
     communications,
     completion: {
       inputComplete: snapshot.input?.audioFinished === true,
+      inputPcmComplete: true,
       inputCompletedAtMs,
       stopRequested: stop.clicked === true,
       stopped: sessionState.status === "stopped" && sessionState.running === false,
@@ -1640,6 +2449,15 @@ export function buildEvaluatorRun({
       providerClosed: providerDrain.drained === true && providerDrain.timedOut !== true,
       communicationsDrained:
         communicationsDrain.drained === true && communicationsDrain.timedOut !== true,
+      ...(taskKind === TASK_KINDS.safeLocalTools
+        ? {
+            capabilitiesDrained:
+              capabilityDrain?.calls?.drained === true &&
+              capabilityDrain.calls.timedOut !== true &&
+              capabilityDrain?.finalization?.ready === true &&
+              capabilityDrain.finalization.timedOut !== true,
+          }
+        : {}),
       resourcesReleased,
       pendingOperations:
         snapshot.counters?.pendingCommunications === 0 && resourcesReleased ? 0 : 1,
@@ -1656,7 +2474,11 @@ export function buildEvaluatorRun({
         authenticated: true,
         authenticationProof: hostObservation,
         productionExtension: true,
-        realisticConversation: true,
+        realisticConversation: taskKind !== TASK_KINDS.safeLocalTools,
+        fixtureEvidenceClass:
+          taskKind === TASK_KINDS.safeLocalTools
+            ? fixture.evidenceClass
+            : fixture.evidenceClass || "realistic_office_conversation",
         visibleStart: true,
         visibleStop: true,
         extensionSourceMarker: expectedExtensionMarker,
@@ -1677,18 +2499,20 @@ export function buildEvaluatorRun({
           durationMs: sourceBinding.wavMetadata.durationMs,
           firstAudibleEventId: transformed.source.eventId,
         },
+        inputPcm,
         chatVisibility: {
           expectedCount: communications.length,
           visibleCount: communications.filter((entry) => entry.visible).length,
           independentlyObservedInMeetDom: true,
         },
+        ...(screenshotObservation ? { screenshot: clone(screenshotObservation) } : {}),
         cleanup: clone(cleanup),
         timingBounds,
       },
     },
     proof: {
       schemaVersion: 1,
-      taskId: "UN-007",
+      taskId: taskKind === TASK_KINDS.safeLocalTools ? "UN-276" : "UN-007",
       attempt: { ordinal: 1, maximum: 1 },
       sourceBinding: {
         fixture: sourceBinding.fixtureRecord,
@@ -1700,6 +2524,462 @@ export function buildEvaluatorRun({
       sourcePlaybackCompletedAtMs,
     },
   };
+}
+
+function safeLocalCompletionReceipt(run) {
+  const completions = (run.communications || []).filter((entry) => entry.kind === "completion");
+  return completions.length === 1 && isRecord(completions[0].verifiedResult)
+    ? completions[0].verifiedResult
+    : null;
+}
+
+export async function inspectSafeLocalArtifact(run) {
+  const receipt = safeLocalCompletionReceipt(run);
+  if (!receipt || typeof receipt.path !== "string") {
+    return Object.freeze({ ok: false, reason: "verified_artifact_receipt_missing" });
+  }
+  const root = resolve(repoRoot, "outputs", "un-276");
+  const artifactPath = resolve(repoRoot, receipt.path);
+  if (!isInside(root, artifactPath) || artifactPath === root || !artifactPath.endsWith(".xlsx")) {
+    return Object.freeze({ ok: false, reason: "verified_artifact_path_invalid" });
+  }
+  try {
+    const before = await lstat(artifactPath, { bigint: true });
+    if (!before.isFile() || before.isSymbolicLink()) {
+      return Object.freeze({ ok: false, reason: "verified_artifact_not_regular" });
+    }
+    const bytes = await readFile(artifactPath);
+    const after = await lstat(artifactPath, { bigint: true });
+    if (
+      !after.isFile() ||
+      after.isSymbolicLink() ||
+      before.size !== after.size ||
+      before.mtimeNs !== after.mtimeNs ||
+      before.ctimeNs !== after.ctimeNs
+    ) {
+      return Object.freeze({ ok: false, reason: "verified_artifact_changed" });
+    }
+    const digest = sha256(bytes);
+    const ok = bytes.byteLength === receipt.bytes && digest === receipt.sha256;
+    return Object.freeze({
+      ok,
+      reason: ok ? null : "verified_artifact_digest_mismatch",
+      path: receipt.path,
+      bytes: bytes.byteLength,
+      sha256: digest,
+      revision: receipt.revision,
+      rowCount: receipt.rowCount,
+      verificationDigest: receipt.verificationDigest,
+    });
+  } catch {
+    return Object.freeze({ ok: false, reason: "verified_artifact_unavailable" });
+  }
+}
+
+function safeLocalGate(id, pass, detail) {
+  return Object.freeze({ id, pass: Boolean(pass), detail });
+}
+
+function canonicalComparable(value) {
+  if (Array.isArray(value)) return value.map(canonicalComparable);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalComparable(value[key])]),
+  );
+}
+
+function sameComparable(left, right) {
+  return JSON.stringify(canonicalComparable(left)) === JSON.stringify(canonicalComparable(right));
+}
+
+function generalMeetingGate(id, pass, detail) {
+  return Object.freeze({ id, pass: Boolean(pass), detail });
+}
+
+export function evaluateGeneralMeetingCompanionRun(rawRun, rawFixture) {
+  const fixture = validateGeneralMeetingCompanionFixture(rawFixture);
+  const run = clone(rawRun);
+  const companion = run.generalCompanionState;
+  const expectedCalls = fixture.allowedCalls;
+  const committedCalls = Array.isArray(companion?.committedCalls) ? companion.committedCalls : [];
+  const attempts = Array.isArray(companion?.attempts) ? companion.attempts : [];
+  const receipts = committedCalls.map((entry) => entry?.receipt || null);
+  const rawToolCalls = attempts.map((attempt) => ({
+    name: attempt?.name || null,
+    arguments: clone(attempt?.providerArguments ?? null),
+  }));
+  const applicationInjections = attempts.map((attempt) => ({
+    applicationRequestId: attempt?.applicationRequestId || null,
+    fields: clone(attempt?.applicationInjections || {}),
+  }));
+  const perCallLatency = expectedCalls.map((expected, index) => {
+    const committed = committedCalls[index];
+    const attempt = attempts[index];
+    const effectiveAnchorAtMs = run.sourceAudioStartedAtMs + expected.effectiveAnchorEndMs;
+    const receiptAtMs = attempt?.receivedAtMs ?? null;
+    const committedAtMs = committed?.committedAt ?? null;
+    return {
+      ordinal: index + 1,
+      name: expected.name,
+      applicationRequestId: expected.applicationRequestId,
+      selectedAnchorKind: expected.correctionAnchorEndMs === null ? "decision" : "correction",
+      effectiveAnchorEndMs: expected.effectiveAnchorEndMs,
+      effectiveAnchorAtMs,
+      receiptAtMs,
+      committedAtMs,
+      sourceAnchorToReceiptMs: Number.isFinite(receiptAtMs)
+        ? receiptAtMs - effectiveAnchorAtMs
+        : null,
+      sourceAnchorToCommitMs: Number.isFinite(committedAtMs)
+        ? committedAtMs - effectiveAnchorAtMs
+        : null,
+      pass:
+        Number.isFinite(receiptAtMs) &&
+        Number.isFinite(committedAtMs) &&
+        receiptAtMs >= effectiveAnchorAtMs &&
+        committedAtMs >= receiptAtMs,
+    };
+  });
+  const completions = (run.communications || []).filter((entry) => entry?.kind === "completion");
+  const screenshot = run.evidence?.meet?.screenshot;
+  const exactCalls =
+    committedCalls.length === expectedCalls.length &&
+    attempts.length === expectedCalls.length &&
+    expectedCalls.every(
+      (expected, index) =>
+        attempts[index]?.committed === true &&
+        attempts[index]?.code === "committed" &&
+        attempts[index]?.name === expected.name &&
+        committedCalls[index]?.name === expected.name &&
+        sameComparable(committedCalls[index]?.arguments, expected.arguments),
+    );
+  const exactInjections =
+    applicationInjections.length === expectedCalls.length &&
+    applicationInjections.every(
+      (entry, index) =>
+        entry.applicationRequestId === expectedCalls[index].applicationRequestId &&
+        sameComparable(entry.fields, {
+          request_id: expectedCalls[index].applicationRequestId,
+        }) &&
+        isRecord(rawToolCalls[index]?.arguments) &&
+        !Object.hasOwn(rawToolCalls[index].arguments, "request_id"),
+    );
+  const inertReceipts =
+    receipts.length === expectedCalls.length &&
+    receipts.every(
+      (receipt, index) =>
+        receipt?.tool === expectedCalls[index].name &&
+        receipt?.request_id === expectedCalls[index].applicationRequestId &&
+        receipt?.effect === "in_memory_only" &&
+        Number.isSafeInteger(receipt?.sequence) &&
+        receipt.sequence === index + 1 &&
+        /^inert-[a-f0-9]{24}$/.test(receipt?.receipt_id || ""),
+    ) &&
+    companion?.state?.counters?.committed === expectedCalls.length &&
+    companion?.state?.counters?.rejected === 0 &&
+    companion?.state?.stopped === true;
+  const visibleChat =
+    completions.length === expectedCalls.length &&
+    completions.every(
+      (entry, index) =>
+        entry.visible === true &&
+        entry.intent === expectedCalls[index].name &&
+        sameComparable(entry.verifiedResult, expectedCalls[index].arguments),
+    );
+  const screenshotBound = Boolean(
+    screenshot &&
+    typeof screenshot.path === "string" &&
+    screenshot.path.startsWith(".local/evidence/") &&
+    screenshot.path.endsWith(".png") &&
+    /^[a-f0-9]{64}$/.test(screenshot.sha256 || "") &&
+    Number.isSafeInteger(screenshot.byteLength) &&
+    screenshot.byteLength > 0 &&
+    validGeneralMeetingScreenshotRecord(
+      screenshot,
+      completions.map((entry) => entry.text),
+    ),
+  );
+  const cleanup =
+    run.completion?.inputComplete === true &&
+    run.completion?.stopRequested === true &&
+    run.completion?.stopped === true &&
+    run.completion?.providerClosed === true &&
+    run.completion?.communicationsDrained === true &&
+    run.completion?.resourcesReleased === true &&
+    run.completion?.pendingOperations === 0;
+  const gates = [
+    generalMeetingGate(
+      "real_meet_extension_path",
+      run.taskKind === TASK_KINDS.generalMeetingCompanion &&
+        run.fixtureId === fixture.fixtureId &&
+        run.evidence?.class === "real_meet_e2e" &&
+        run.evidence?.claims?.googleMeetTested === true &&
+        run.evidence?.claims?.productionExtensionTested === true,
+      "The production extension ran the registered general meeting fixture in authenticated Meet.",
+    ),
+    generalMeetingGate(
+      "ordered_semantic_calls",
+      exactCalls,
+      "Exactly the four expected calls committed in order with canonical application state.",
+    ),
+    generalMeetingGate(
+      "application_owned_request_ids",
+      exactInjections,
+      "Raw provider arguments omit request_id and each application injection matches its call.",
+    ),
+    generalMeetingGate(
+      "deterministic_inert_receipts",
+      inertReceipts,
+      "Every call produced one deterministic in-memory-only receipt and terminal state.",
+    ),
+    generalMeetingGate(
+      "per_call_source_latency",
+      perCallLatency.every((entry) => entry.pass),
+      "Each call was received and committed only after its final applicable source-audio anchor.",
+    ),
+    generalMeetingGate(
+      "visible_human_chat",
+      visibleChat,
+      "Each verified completion appeared in Meet chat using natural colleague wording.",
+    ),
+    generalMeetingGate(
+      "screenshot_binding",
+      screenshotBound,
+      "A private hash-bound screenshot references the visible chat and extension state.",
+    ),
+    generalMeetingGate(
+      "clean_stop",
+      cleanup,
+      "Visible Stop drained provider and chat work and released the controlled Meet resources.",
+    ),
+  ];
+  const pass = gates.every((gate) => gate.pass);
+  return Object.freeze({
+    schemaVersion: 1,
+    evaluationKind: "general_meeting_companion_real_meet",
+    fixtureId: fixture.fixtureId,
+    routeId: run.routeId,
+    expectedCallCount: expectedCalls.length,
+    observed: {
+      rawToolCalls,
+      applicationInjections,
+      canonicalResults: committedCalls.map((entry) => clone(entry.arguments)),
+      receipts,
+      perCallLatency,
+      visibleChat: completions.map((entry) => entry.text),
+      screenshot: clone(screenshot || null),
+    },
+    gates,
+    acceptance: {
+      pass,
+      reason: pass
+        ? "The exact registered conversation produced all ordered inert actions, visible chat, bound latency, and complete cleanup through authenticated Google Meet."
+        : `General meeting proof failed: ${gates
+            .filter((gate) => !gate.pass)
+            .map((gate) => gate.id)
+            .join(", ")}.`,
+    },
+  });
+}
+
+export function evaluateSafeLocalToolsRun(rawRun, rawFixture) {
+  const fixture = validateSafeLocalToolsFixture(rawFixture);
+  const run = clone(rawRun);
+  const capability = run.capabilityState;
+  const executions = Array.isArray(capability?.executions) ? capability.executions : [];
+  const providerExecutions = executions.filter((entry) => entry?.providerCallId);
+  const finalizations = executions.filter(
+    (entry) => entry?.phase === "application_finalization" && entry?.providerCallId === null,
+  );
+  const finalization = finalizations.length === 1 ? finalizations[0] : null;
+  const workbook = capability?.session?.workbook?.workbooks?.[0] || null;
+  const rows = Array.isArray(workbook?.rows) ? workbook.rows : [];
+  const rowByComponent = new Map(rows.map((row) => [row?.component, row]));
+  const acknowledgements = (run.communications || []).filter(
+    (entry) => entry.kind === "acknowledgement",
+  );
+  const completions = (run.communications || []).filter((entry) => entry.kind === "completion");
+  const otherCommunications = (run.communications || []).filter(
+    (entry) => !["acknowledgement", "completion"].includes(entry.kind),
+  );
+  const receipt = safeLocalCompletionReceipt(run);
+  const modelToolCalls = (run.timeline || []).filter(
+    (entry) => entry.type === "tool_call_received",
+  );
+  const expectedToolCalls = fixture.expectedOrderedToolCalls;
+  const expectedRows = fixture.expectedFinalRows;
+  const applicationIds = executions.map((entry) => entry?.applicationInvocationId);
+  const uniqueApplicationIds = new Set(applicationIds);
+  const providerExecutionsVerified = providerExecutions.every((entry, index) => {
+    const expected = expectedToolCalls[index];
+    if (
+      !expected ||
+      entry?.name !== expected.name ||
+      entry?.ok !== true ||
+      entry?.verification?.ok !== true
+    ) {
+      return false;
+    }
+    if (expected.name === "search_project_files") {
+      return Boolean(
+        entry.capabilityId === "project.search" &&
+        entry.mutationApplied === false &&
+        Array.isArray(entry.value?.matches) &&
+        entry.value.matches.length > 0 &&
+        entry.verification.resultCount === entry.value.matches.length &&
+        /^sha256:[a-f0-9]{64}$/.test(entry.verification.digest || ""),
+      );
+    }
+    return Boolean(
+      entry.capabilityId === "upsert_spending_model_component" &&
+      entry.mutationApplied === true &&
+      entry.value?.finalized === false &&
+      typeof entry.value?.path === "string" &&
+      /^[a-f0-9]{64}$/.test(entry.value?.sha256 || "") &&
+      entry.verification.path === entry.value.path &&
+      entry.verification.sha256 === entry.value.sha256,
+    );
+  });
+  const searchExecution = providerExecutions.find(
+    (entry) => entry?.name === "search_project_files" && entry?.capabilityId === "project.search",
+  );
+  const finalizationMatchesReceipt = Boolean(
+    finalization?.ok === true &&
+    finalization?.mutationApplied === true &&
+    finalization?.value?.finalized === true &&
+    finalization?.verification?.ok === true &&
+    receipt &&
+    finalization.value.path === receipt.path &&
+    finalization.value.bytes === receipt.bytes &&
+    finalization.value.sha256 === receipt.sha256 &&
+    finalization.value.revision === receipt.revision &&
+    finalization.verification.rowCount === receipt.rowCount &&
+    finalization.verification.digest === receipt.verificationDigest,
+  );
+  const correctedUsage = rowByComponent.get("Usage services");
+  const gates = [
+    safeLocalGate(
+      "real_meet_extension_path",
+      run.taskKind === TASK_KINDS.safeLocalTools &&
+        run.fixtureId === fixture.fixtureId &&
+        run.evidence?.class === "real_meet_e2e" &&
+        run.evidence?.claims?.googleMeetTested === true &&
+        run.evidence?.claims?.productionExtensionTested === true,
+      "The production extension runs the approved safe-local task in authenticated Meet.",
+    ),
+    safeLocalGate(
+      "application_owned_execution",
+      providerExecutions.length === expectedToolCalls.length &&
+        executions.length === expectedToolCalls.length + 1 &&
+        applicationIds.length === uniqueApplicationIds.size &&
+        applicationIds.every((id) => /^un276:[a-f0-9]{12}:\d{4}$/.test(id || "")) &&
+        modelToolCalls.length === expectedToolCalls.length &&
+        modelToolCalls.every((entry, index) => {
+          const expected = expectedToolCalls[index];
+          return (
+            entry.tool === expected.name &&
+            sameComparable(entry.arguments, expected.arguments) &&
+            isRecord(entry.arguments) &&
+            !Object.hasOwn(entry.arguments, "finalize") &&
+            !Object.hasOwn(entry.arguments, "request_id") &&
+            !Object.hasOwn(entry.arguments, "invocation_id")
+          );
+        }) &&
+        finalizations.length === 1 &&
+        providerExecutionsVerified,
+      "Only application-owned invocation IDs and finalization control local writes.",
+    ),
+    safeLocalGate(
+      "verified_project_search",
+      searchExecution?.ok === true &&
+        searchExecution?.verification?.ok === true &&
+        searchExecution.verification.resultCount === searchExecution.value?.matches?.length &&
+        searchExecution.verification.resultCount > 0 &&
+        typeof searchExecution.value.matches[0]?.path === "string" &&
+        Number.isSafeInteger(searchExecution.value.matches[0]?.lineNumber),
+      "The requested current-project search succeeds with a verified grounded path and line.",
+    ),
+    safeLocalGate(
+      "corrected_workbook_state",
+      workbook?.finalized === true &&
+        rows.length === expectedRows.length &&
+        new Set(rows.map((row) => row?.structureId)).size === rows.length &&
+        expectedRows.every((expected) => {
+          const actual = rowByComponent.get(expected.component);
+          return Boolean(
+            actual &&
+            actual.costBasis === expected.costBasis &&
+            actual.amount === expected.amount &&
+            actual.currency === expected.currency &&
+            actual.notes === expected.notes,
+          );
+        }) &&
+        rowByComponent.get("Base platform")?.amount === 120_000 &&
+        correctedUsage?.amount === 18.5 &&
+        rowByComponent.get("Implementation")?.amount === 45_000 &&
+        !rowByComponent.has("Support"),
+      "The verified workbook has three unique final rows, the late Usage correction, and no tentative Support row.",
+    ),
+    safeLocalGate(
+      "verified_terminal_artifact",
+      finalizationMatchesReceipt &&
+        run.artifact?.ok === true &&
+        run.artifact.path === receipt?.path &&
+        run.artifact.sha256 === receipt?.sha256 &&
+        run.artifact.bytes === receipt?.bytes,
+      "The completion names the exact reopened artifact and a second local read matches its bytes and SHA-256.",
+    ),
+    safeLocalGate(
+      "natural_quiet_meet_chat",
+      acknowledgements.length === 1 &&
+        completions.length === 1 &&
+        otherCommunications.length === 0 &&
+        acknowledgements[0].visible === true &&
+        completions[0].visible === true &&
+        /spending-model workbook/i.test(acknowledgements[0].text || "") &&
+        /verified the saved file/i.test(completions[0].text || "") &&
+        completions[0].text.includes(receipt?.path || "\0") &&
+        completions[0].text.includes(searchExecution?.value?.matches?.[0]?.path || "\0") &&
+        completions[0].text.includes(
+          `:${searchExecution?.value?.matches?.[0]?.lineNumber ?? "missing"}`,
+        ) &&
+        !/^(?:working|done|needs[ _-]?input|failed)[.!:]?$/i.test(acknowledgements[0].text || ""),
+      "Meet chat contains one natural acknowledgement, no intermediate status chatter, and one verified completion.",
+    ),
+    safeLocalGate(
+      "clean_stop",
+      run.completion?.inputComplete === true &&
+        run.completion?.stopRequested === true &&
+        run.completion?.stopped === true &&
+        run.completion?.providerClosed === true &&
+        run.completion?.communicationsDrained === true &&
+        run.completion?.capabilitiesDrained === true &&
+        run.completion?.resourcesReleased === true &&
+        run.completion?.pendingOperations === 0,
+      "Visible Stop drains provider, communication, capability, browser, and capture resources.",
+    ),
+  ];
+  const diagnosticPass = gates.every((gate) => gate.pass);
+  return Object.freeze({
+    schemaVersion: 1,
+    evaluationKind: "safe_local_spending_workbook",
+    fixtureId: fixture.fixtureId,
+    runId: run.runId,
+    routeId: run.routeId,
+    evidenceClass: run.evidence?.class || null,
+    fixtureEvidenceClass: fixture.evidenceClass,
+    gates,
+    diagnosticPass,
+    milestoneAcceptanceEligible: false,
+    acceptance: {
+      pass: false,
+      reason: diagnosticPass
+        ? "The application-owned tool plumbing passed, but this offline SAPI fixture is diagnostic-only and cannot satisfy realistic UN-276 acceptance."
+        : "The diagnostic path failed one or more application-owned tool, corrected-artifact, chat, or clean-Stop gates.",
+    },
+  });
 }
 
 function redactString(value, secrets) {
@@ -1743,9 +3023,17 @@ function publicFailure(error, config, cleanup) {
   return redactEvidence(
     {
       schemaVersion: 1,
-      proofKind: "un007_real_meet_action",
+      proofKind:
+        config?.taskKind === TASK_KINDS.safeLocalTools
+          ? "un276_real_meet_safe_local_tools"
+          : config?.taskKind === TASK_KINDS.generalMeetingCompanion
+            ? "un007_real_meet_general_companion"
+            : config?.taskKind === TASK_KINDS.meetingSummary
+              ? "un007_real_meet_summary"
+              : "un007_real_meet_action",
       ok: false,
       routeId: config?.routeId || null,
+      taskKind: config?.taskKind || null,
       attempt: { ordinal: 1, maximum: 1 },
       error: {
         code: error?.code || "proof_failed",
@@ -1762,14 +3050,29 @@ function normalizedConfig(input) {
   const meeting = input.meeting || validateMeetingUrl(input.meetingUrl);
   const routeId = input.routeId || input.route;
   if (!ROUTE_MATRIX[routeId]) fail("invalid_route", "Unknown action route");
+  const taskKind = input.taskKind || input["task-kind"] || TASK_KINDS.actionItem;
+  if (!Object.values(TASK_KINDS).includes(taskKind)) {
+    fail("invalid_task_kind", "Unknown action task kind");
+  }
   const expectedExtensionMarker = normalizedSourceMarker(
     input.expectedExtensionMarker || input["expected-extension-marker"],
   );
   return {
     meeting,
     routeId,
+    taskKind,
     expectedExtensionMarker,
-    fixture: input.fixture || projectPath(DEFAULT_FIXTURE_PATH),
+    fixture:
+      input.fixture ||
+      projectPath(
+        taskKind === TASK_KINDS.safeLocalTools
+          ? DEFAULT_SAFE_LOCAL_FIXTURE_PATH
+          : taskKind === TASK_KINDS.generalMeetingCompanion
+            ? DEFAULT_GENERAL_MEETING_FIXTURE_PATH
+            : taskKind === TASK_KINDS.meetingSummary
+              ? DEFAULT_SUMMARY_FIXTURE_PATH
+              : DEFAULT_ACTION_FIXTURE_PATH,
+      ),
     output: input.output || null,
     browserEndpoint: input.browserEndpoint || input["browser-endpoint"] || null,
     browserProfile: input.browserProfile || input["browser-profile"] || null,
@@ -1799,6 +3102,7 @@ export async function runLiveMeetActionProof(input, injected = {}) {
   let stop = null;
   let sessionState = null;
   let chat = null;
+  let screenshot = null;
   let observedCriticalEvents = [];
   let cleanup = null;
   let browserRelease = null;
@@ -1816,7 +3120,7 @@ export async function runLiveMeetActionProof(input, injected = {}) {
     browserConnection = await connectBrowser(config);
     adapter = makeAdapter({
       browser: browserConnection.browser,
-      config,
+      config: { ...config, fixtureId: sources.fixture.fixtureId },
       now,
       sleep,
       deadlineAt,
@@ -1832,7 +3136,11 @@ export async function runLiveMeetActionProof(input, injected = {}) {
         "The signed-in host observation and controlled Meet admissions were not verified",
       );
     }
-    start = await adapter.clickVisibleStart(config.routeId);
+    start = await adapter.clickVisibleStart(
+      config.routeId,
+      config.taskKind,
+      sources.fixture.fixtureId,
+    );
     if (!start?.clicked || !start?.visible) {
       fail("visible_start_unproved", "Production in-Meet Start was not visibly operated");
     }
@@ -1845,10 +3153,35 @@ export async function runLiveMeetActionProof(input, injected = {}) {
       fail("visible_stop_unproved", "Production in-Meet Stop was not visibly operated");
     }
     sessionState = stop.state || (await adapter.readState());
-    const sidecarSnapshot =
-      sessionState?.action?.completion?.snapshot || sessionState?.action?.snapshot;
-    const expectedTexts = (sidecarSnapshot?.communications || []).map((entry) => entry.text);
+    const expectedTexts = (sessionState?.action?.communications || [])
+      .filter((entry) => entry?.status === "delivered")
+      .map((entry) => entry.text);
     chat = await adapter.observeChat(expectedTexts);
+    if (config.taskKind === TASK_KINDS.generalMeetingCompanion) {
+      const screenshotPath = screenshotPathForOutput(config.output, config.taskKind);
+      if (!screenshotPath || typeof adapter.captureEvidenceScreenshot !== "function") {
+        fail(
+          "screenshot_unavailable",
+          "General meeting proof requires a private screenshot output path",
+        );
+      }
+      const capture = validateGeneralMeetingScreenshotCapture(
+        await adapter.captureEvidenceScreenshot(expectedTexts),
+        expectedTexts,
+      );
+      await (injected.writeScreenshot || writeScreenshotOnce)(screenshotPath, capture.bytes);
+      screenshot = {
+        path: projectPath(screenshotPath),
+        sha256: capture.sha256,
+        byteLength: capture.byteLength,
+        chatMessagesVisible: capture.chatMessagesVisible,
+        extensionStateVisible: capture.extensionStateVisible,
+        domObservation: capture.domObservation,
+        domObservationSha256: capture.domObservationSha256,
+        meetingIdentityRedacted: false,
+        privacy: "private_local_evidence",
+      };
+    }
     observedCriticalEvents = adapter.observedCriticalEvents?.() || [];
   } catch (error) {
     failure = error;
@@ -1873,9 +3206,10 @@ export async function runLiveMeetActionProof(input, injected = {}) {
   if (!sameSourceBinding(sources, sourcesAfter)) {
     fail("source_changed", "A proof input changed during the real-Meet run");
   }
-  const run = buildEvaluatorRun({
+  let run = buildEvaluatorRun({
     fixture: sources.fixture,
     routeId: config.routeId,
+    taskKind: config.taskKind,
     expectedExtensionMarker: config.expectedExtensionMarker,
     profileRole: browserConnection.profileRole,
     hostObservation: config.hostObservation,
@@ -1886,11 +3220,22 @@ export async function runLiveMeetActionProof(input, injected = {}) {
     sourcePlaybackCompletedAtMs: inputComplete.observedAtMs,
     stop,
     chatObservation: chat,
+    screenshotObservation: screenshot,
     cleanup,
     sidecarCleanup,
     observedCriticalEvents,
   });
-  const evaluation = evaluateActionRun(run, sources.fixture);
+  if (config.taskKind === TASK_KINDS.safeLocalTools) {
+    run = { ...run, artifact: await inspectSafeLocalArtifact(run) };
+  }
+  const evaluation =
+    config.taskKind === TASK_KINDS.safeLocalTools
+      ? evaluateSafeLocalToolsRun(run, sources.fixture)
+      : config.taskKind === TASK_KINDS.generalMeetingCompanion
+        ? evaluateGeneralMeetingCompanionRun(run, sources.fixture)
+        : config.taskKind === TASK_KINDS.meetingSummary
+          ? evaluateMeetingSummaryRun(run, sources.fixture)
+          : evaluateActionRun(run, sources.fixture);
   const result = redactEvidence(
     {
       ...run,
@@ -1927,6 +3272,11 @@ async function writeEvidenceOnce(path, value) {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
 }
 
+async function writeScreenshotOnce(path, bytes) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, bytes, { flag: "wx" });
+}
+
 export async function runCli(argv, injected = {}) {
   const stdout = injected.stdout || ((value) => process.stdout.write(value));
   const stderr = injected.stderr || ((value) => process.stderr.write(value));
@@ -1935,12 +3285,14 @@ export async function runCli(argv, injected = {}) {
     stdout(HELP);
     return 0;
   }
-  const output = validateOutputPath(parsed.output);
+  const output = validateOutputPath(parsed.output, parsed["task-kind"]);
   const input = {
     meetingUrl: parsed["meeting-url"],
     routeId: parsed.route,
+    taskKind: parsed["task-kind"],
     expectedExtensionMarker: parsed["expected-extension-marker"],
     fixture: parsed.fixture,
+    output: parsed.output,
     browserEndpoint: parsed["browser-endpoint"],
     browserProfile: parsed["browser-profile"],
     extensionId: parsed["extension-id"],
@@ -1949,10 +3301,19 @@ export async function runCli(argv, injected = {}) {
   try {
     const evidence = await runLiveMeetActionProof(input, injected.dependencies || {});
     await (injected.writeEvidence || writeEvidenceOnce)(output, evidence);
+    const passed =
+      evidence.taskKind === TASK_KINDS.safeLocalTools
+        ? evidence.evaluation.diagnosticPass === true
+        : evidence.evaluation.acceptance.pass === true;
     stdout(
-      `${JSON.stringify({ stage: "evidence_written", ok: evidence.evaluation.acceptance.pass, path: projectPath(output) })}\n`,
+      `${JSON.stringify({
+        stage: "evidence_written",
+        ok: passed,
+        milestoneAcceptance: evidence.evaluation.acceptance.pass,
+        path: projectPath(output),
+      })}\n`,
     );
-    return evidence.evaluation.acceptance.pass ? 0 : 1;
+    return passed ? 0 : 1;
   } catch (error) {
     const failure =
       error?.detail?.publicReport || publicFailure(error, normalizedConfig(input), null);

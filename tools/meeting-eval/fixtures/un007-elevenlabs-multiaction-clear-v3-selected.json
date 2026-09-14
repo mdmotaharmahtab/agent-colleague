@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-elevenlabs-multiaction-clear-v3-selected",
+  "title": "Owner-accepted clear-addressee provider-cost sprint meeting",
+  "evidenceClass": "owner_accepted_controlled_synthetic_four_action_positive",
+  "synthetic": true,
+  "meetingDate": "2026-09-13",
+  "applicationContext": {
+    "meetingDate": "2026-09-13",
+    "participantNames": ["Maya", "Priya", "John"],
+    "assistantAlias": "John"
+  },
+  "participants": [
+    { "id": "maya", "name": "Maya", "audible": true },
+    { "id": "priya", "name": "Priya", "audible": true },
+    { "id": "john", "name": "John", "audible": false }
+  ],
+  "sourceAudio": {
+    "status": "owner_accepted_controlled_synthetic_input",
+    "evidenceClass": "owner_accepted_controlled_synthetic_four_action_positive",
+    "path": ".local/evidence/UN-007-elevenlabs-multiaction-clear-v3/run-20260913-004/seed-clear-handoffs-61007/dialogue.wav",
+    "sha256": "fd1dc2d97f0da75cd48f9d22aea13e52960177d3bffb33f35fa284a8980fea20",
+    "byteLength": 5399084,
+    "durationMs": 112480,
+    "sampleRate": 24000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "leadInMs": 0,
+    "eligibleForDirectComparison": true,
+    "eligibleAsRealHumanAudio": false
+  },
+  "provenance": {
+    "generationPlan": {
+      "path": "tools/meeting-eval/fixtures/un007-elevenlabs-multiaction-clear-v3.json",
+      "sha256": "c368584ad981897631f8c23fbb311dd8d808866c836608075b66e9ec9e45c3f5",
+      "byteLength": 7454
+    },
+    "runReceipt": {
+      "path": ".local/evidence/UN-007-elevenlabs-multiaction-clear-v3/run-20260913-004/manifest.json",
+      "sha256": "478e73921f87897e7b846dc2621d3a643872f46469dc570c08d911abf6401f6e",
+      "byteLength": 2849
+    },
+    "seedReceipt": {
+      "path": ".local/evidence/UN-007-elevenlabs-multiaction-clear-v3/run-20260913-004/seed-clear-handoffs-61007/manifest.json",
+      "sha256": "99e88c141a795953041475335bf3f52c767041b5f9d721682e9c24af970fa95e",
+      "byteLength": 7111
+    },
+    "listeningQaReceipt": {
+      "path": ".local/evidence/UN-007-elevenlabs-multiaction-clear-v3/run-20260913-004/seed-clear-handoffs-61007/listening-qa/result.json",
+      "sha256": "aa3e90335c3e7ab6cca392098d13edc6edf88951a2d619152192bfa3b4deca55",
+      "byteLength": 4937
+    },
+    "ownerDecision": {
+      "path": "work/messages/UN-007-owner-elevenlabs-v3-positive-acceptance-20260914T012145Z.json",
+      "sha256": "b1526161de68bfbd4261ebce7715044e3dcfd2a71eba33c119eb4a29bc7c4e23",
+      "byteLength": 1831
+    },
+    "alignmentReceipt": {
+      "path": ".local/evidence/UN-007-elevenlabs-multiaction-clear-v3/alignment/deepgram-nova3-alignment.json",
+      "sha256": "6733855deb4b2f4ce7ca850233e4903aa87dde52518b0a4253926ce082718549",
+      "byteLength": 130165,
+      "provider": "deepgram",
+      "model": "nova-3",
+      "attempts": 1,
+      "retries": 0
+    }
+  },
+  "timelineUnit": "source_audio_ms",
+  "expected": {
+    "ordered": true,
+    "decisionAnchor": {
+      "phrase": "give us a concise recap of where we landed",
+      "endMs": 108575,
+      "definition": "The final recap request is the legacy aggregate decision anchor; per-call latency uses each call's own final applicable source-word endpoint."
+    },
+    "calls": [
+      {
+        "name": "create_spreadsheet_workbook",
+        "applicationRequestId": "un007-elevenlabs-v3-provider-cost-workbook",
+        "decisionAnchorPhrase": "and trial end",
+        "decisionAnchorEndMs": 35510,
+        "arguments": {
+          "request_id": "un007-elevenlabs-v3-provider-cost-workbook",
+          "filename": "Provider cost plan.xlsx",
+          "sheet_name": "Cost plan",
+          "purpose": "Track speech provider and model monthly cost estimates, owners, and trial end dates.",
+          "columns": ["Provider", "Model", "Monthly estimate", "Owner", "Trial end"]
+        }
+      },
+      {
+        "name": "create_jira_ticket",
+        "applicationRequestId": "un007-elevenlabs-v3-production-batch-bug",
+        "decisionAnchorPhrase": "production batch staying at 25",
+        "decisionAnchorEndMs": 68085,
+        "arguments": {
+          "request_id": "un007-elevenlabs-v3-production-batch-bug",
+          "project_key": "USE",
+          "summary": "Keep production batch size at 25",
+          "description": "Production imports must remain at a batch size of 25; staging can use 50.",
+          "issue_type": "bug",
+          "priority": "high"
+        }
+      },
+      {
+        "name": "upsert_action_item",
+        "applicationRequestId": "un007-elevenlabs-v3-retry-breakdown-action",
+        "decisionAnchorPhrase": "send me that breakdown by Tuesday",
+        "decisionAnchorEndMs": 80485,
+        "correctionAnchorPhrase": "make my retry breakdown Wednesday",
+        "correctionAnchorEndMs": 89260,
+        "arguments": {
+          "request_id": "un007-elevenlabs-v3-retry-breakdown-action",
+          "title": "Send the retry breakdown to Maya",
+          "owner": "Priya",
+          "due_date": "2026-09-16"
+        }
+      },
+      {
+        "name": "create_meeting_summary",
+        "applicationRequestId": "un007-elevenlabs-v3-meeting-recap",
+        "decisionAnchorPhrase": "give us a concise recap of where we landed",
+        "decisionAnchorEndMs": 108575,
+        "arguments": {
+          "request_id": "un007-elevenlabs-v3-meeting-recap",
+          "overview": "The team reviewed speech costs, import batch sizing, and mobile retries.",
+          "decisions": [
+            "Keep the production import batch size at 25.",
+            "Review the retry breakdown before Thursday's release call."
+          ],
+          "action_items": [
+            {
+              "title": "Send the retry breakdown to Maya",
+              "owner": "Priya",
+              "due_date": "2026-09-16"
+            }
+          ],
+          "unresolved_items": [
+            "Finance still needs to check the monthly speech estimate.",
+            "Banner timing remains open pending Support feedback.",
+            "Sign-in copy remains pending Support feedback."
+          ]
+        }
+      }
+    ]
+  },
+  "classification": {
+    "selectedForControlledDirectComparison": true,
+    "ownerAudiblyAccepted": true,
+    "strictMachineAuthenticityAccepted": false,
+    "controlledTestFitnessScore": 7.4,
+    "syntheticOnly": true,
+    "realHumanClaim": false
+  },
+  "nonActions": [
+    "Move the banner work into the next sprint",
+    "Change the sign-in copy before Support replies"
+  ],
+  "acceptanceBoundary": "This exact owner-accepted synthetic input may test four ordered direct actions. It remains synthetic-only diagnostic evidence and cannot itself complete provider, extension, or real-Google-Meet acceptance."
+}

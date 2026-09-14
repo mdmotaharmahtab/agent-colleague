@@ -14,22 +14,25 @@
   };
   const FINALIZE_TIMEOUT_MS = 1500;
   const ACTION_FINALIZE_TIMEOUT_MS = 15000;
+  const GENERAL_MEETING_ACTION_FINALIZE_TIMEOUT_MS = 120000;
+  const ACTION_CONNECT_TIMEOUT_MS = 30000;
   const ACTION_POST_DRAIN_TIMEOUT_MS = 2500;
-  const ACTION_CASCADE_ROUTES = new Set([
-    "openai-live-transcribe-cascade",
-    "openai-whisper-cascade",
-    "assemblyai-cascade",
-  ]);
-  const ACTION_TRANSCRIPT_MAX_CHARS = 12000;
   const AUDIO_CHECK_DURATION_MS = 1800;
   const AUDIO_CHECK_SAMPLE_INTERVAL_MS = 50;
   const TURN_COMMIT_RMS_THRESHOLD = Audio.AUDIO_HEALTH_RMS_THRESHOLD;
   const TURN_COMMIT_SILENCE_MS = 700;
-  const BRIDGE_MAX_DURATION_MS = 120000;
+  const DEFAULT_BRIDGE_MAX_DURATION_MS = 120000;
+  const GENERAL_MEETING_BRIDGE_MAX_DURATION_MS = 5 * 60 * 1000;
   const BRIDGE_MAX_PCM_BASE64_CHARS = 32768;
 
   let activeSession = null;
   let activeAudioCheck = null;
+
+  function bridgeMaxDurationMs(session) {
+    return session?.mode === "action" && session.action?.taskKind === "general_meeting_companion"
+      ? GENERAL_MEETING_BRIDGE_MAX_DURATION_MS
+      : DEFAULT_BRIDGE_MAX_DURATION_MS;
+  }
 
   function errorText(error) {
     if (error && typeof error.message === "string") {
@@ -196,24 +199,6 @@
 
   function forwardProviderTranscript(session, payload) {
     forward(session, payload);
-    if (
-      session.mode !== "action" ||
-      !ACTION_CASCADE_ROUTES.has(session.action?.routeId) ||
-      payload?.isFinal !== true ||
-      typeof payload.text !== "string" ||
-      !payload.text.trim()
-    ) {
-      return;
-    }
-    const identity =
-      typeof payload.providerEventKey === "string" && payload.providerEventKey
-        ? payload.providerEventKey
-        : `${payload.provider || "provider"}:${payload.providerTurnId || session.sequences[payload.provider] || session.actionTranscriptOrder + 1}`;
-    const prior = session.actionTranscriptParts.get(identity);
-    session.actionTranscriptParts.set(identity, {
-      order: prior?.order || ++session.actionTranscriptOrder,
-      text: payload.text.replace(/\s+/g, " ").trim().slice(0, ACTION_TRANSCRIPT_MAX_CHARS),
-    });
   }
 
   function stopMediaStream(stream) {
@@ -462,49 +447,14 @@
       let finalized = true;
       if (gracefulAction) {
         const actionClient = session.actionClient;
-        const perceptionClients = clients.filter((client) => client !== actionClient);
-        const perceptionResults = await Promise.allSettled(
-          perceptionClients.map((client) =>
-            Promise.resolve(client.close({ timeoutMs: FINALIZE_TIMEOUT_MS })),
-          ),
-        );
-        finalized = perceptionResults.every(
-          (result) => result.status === "fulfilled" && result.value?.timedOut !== true,
-        );
-        if (
-          finalized &&
-          ACTION_CASCADE_ROUTES.has(session.action?.routeId) &&
-          !session.actionTranscriptSubmitted
-        ) {
-          const transcript = [...session.actionTranscriptParts.values()]
-            .sort((left, right) => left.order - right.order)
-            .map((entry) => entry.text)
-            .join(" ")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(-ACTION_TRANSCRIPT_MAX_CHARS);
-          const endMs =
-            session.actionSourceSampleRate > 0
-              ? Math.round((session.actionSourceSamples * 1000) / session.actionSourceSampleRate)
-              : 0;
-          if (!transcript || endMs < session.action.decisionAnchor.endMs) {
-            finalized = false;
-            session.failure ||= "action_transcript_incomplete";
-          } else {
-            try {
-              actionClient.finishInput();
-              actionClient.sendFinalTranscript({ text: transcript, startMs: 0, endMs });
-              session.actionTranscriptSubmitted = true;
-            } catch {
-              finalized = false;
-              session.failure ||= "action_transcript_submit_failed";
-            }
-          }
-        }
         if (finalized && actionClient) {
-          const actionResult = await Promise.resolve(
-            actionClient.close({ timeoutMs: ACTION_FINALIZE_TIMEOUT_MS }),
-          ).catch(() => ({ timedOut: true }));
+          const timeoutMs =
+            session.action?.taskKind === "general_meeting_companion"
+              ? GENERAL_MEETING_ACTION_FINALIZE_TIMEOUT_MS
+              : ACTION_FINALIZE_TIMEOUT_MS;
+          const actionResult = await Promise.resolve(actionClient.close({ timeoutMs })).catch(
+            () => ({ timedOut: true }),
+          );
           finalized = actionResult?.timedOut !== true;
         } else if (actionClient) {
           actionClient.abort();
@@ -611,8 +561,6 @@
       commitStates: new Map(),
       pendingActionPosts: new Set(),
       actionClient: null,
-      actionTranscriptParts: new Map(),
-      actionTranscriptOrder: 0,
       actionTranscriptSubmitted: false,
       actionSourceSamples: 0,
       actionSourceSampleRate: null,
@@ -689,14 +637,25 @@
 
         if (session.mode === "action") {
           if (!ActionRelay) throw new Error("action_relay_unavailable");
+          if (
+            !Array.isArray(message.engines) ||
+            message.engines.length !== 0 ||
+            !message.keys ||
+            Object.keys(message.keys).length !== 0
+          ) {
+            throw new Error("action_sidecar_perception_required");
+          }
           const client = await ActionRelay.createClient({
             url: message.action.relayUrl,
             routeId: message.action.routeId,
+            taskKind: message.action.taskKind,
             runId: message.action.runId,
             sessionId: session.sessionId,
             fixtureId: message.action.fixtureId,
             decisionAnchor: message.action.decisionAnchor,
             allowedCalls: message.action.allowedCalls,
+            applicationContext: message.action.applicationContext,
+            connectTimeoutMs: ACTION_CONNECT_TIMEOUT_MS,
             signal: session.controller.signal,
             onEvent: (envelope) => forwardAction(session, envelope),
             onComplete: (envelope) => forwardAction(session, envelope),
@@ -813,6 +772,7 @@
                 action: {
                   status: "ready",
                   routeId: message.action.routeId,
+                  taskKind: message.action.taskKind || "action_item",
                   runId: message.action.runId,
                   inputSampleRate: session.clients[0]?.pcmSampleRate,
                   model: session.actionClient?.model,
@@ -1027,7 +987,7 @@
       return { ok: false, sessionId: message.sessionId, error: "bridge_pcm_invalid" };
     }
     const nextSamples = session.bridgeSamples + input.length;
-    if (nextSamples > (message.sampleRate * BRIDGE_MAX_DURATION_MS) / 1000) {
+    if (nextSamples > (message.sampleRate * bridgeMaxDurationMs(session)) / 1000) {
       failSession(session, "bridge_duration_exceeded", null);
       return { ok: false, sessionId: message.sessionId, error: "bridge_duration_exceeded" };
     }
@@ -1062,6 +1022,7 @@
               mode: "action",
               action: {
                 routeId: activeSession.action.routeId,
+                taskKind: activeSession.action.taskKind || "action_item",
                 runId: activeSession.action.runId,
               },
             }

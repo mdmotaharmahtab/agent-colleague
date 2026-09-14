@@ -82,6 +82,39 @@
     return `wss://streaming.assemblyai.com/v3/ws?${params.toString()}`;
   }
 
+  function sanitizeProviderText(value, sensitiveValues) {
+    let result = typeof value === "string" ? value : "";
+    for (const sensitive of sensitiveValues || []) {
+      if (typeof sensitive === "string" && sensitive) {
+        result = result.split(sensitive).join("[REDACTED]");
+      }
+    }
+    return result
+      .replace(/(Bearer\s+)[^\s]+/gi, "$1[REDACTED]")
+      .replace(/([?&](?:key|api_key|token)=)[^&\s]+/gi, "$1[REDACTED]")
+      .slice(0, 1024);
+  }
+
+  function providerError(data, sensitiveValues) {
+    if (!data || data.type !== "Error") return null;
+    const rawCode = data.error_code ?? data.code;
+    const code =
+      (typeof rawCode === "number" && Number.isFinite(rawCode)) ||
+      (typeof rawCode === "string" && rawCode)
+        ? String(rawCode)
+        : "assemblyai_provider_error";
+    const rawDetail =
+      typeof data.error === "string"
+        ? data.error
+        : typeof data.message === "string"
+          ? data.message
+          : "Provider returned an error";
+    const detail = sanitizeProviderText(rawDetail, sensitiveValues) || "Provider returned an error";
+    const error = new Error(`AssemblyAI provider error (${code}): ${detail}`);
+    error.code = code;
+    return error;
+  }
+
   /**
    * Fetch a temporary streaming token using the account API key. Runs from the
    * extension (fetch can set headers); keeps the key out of the WS URL.
@@ -251,6 +284,8 @@
                 ? data.session_id
                 : providerSessionId;
         }
+        const error = providerError(data, [config.apiKey, token]);
+        if (error && config.onError) config.onError(error);
         const parsed = parseMessage(data);
         if (parsed) {
           config.onTranscript({ provider: NAME, ...parsed, providerSessionId });
@@ -271,7 +306,10 @@
         }
         if (finishClose) finishClose({ timedOut: false, code: event.code || 0 });
         if (config.onClose) {
-          config.onClose({ code: event.code || 0, reason: event.reason || "" });
+          config.onClose({
+            code: event.code || 0,
+            reason: sanitizeProviderText(event.reason || "", [config.apiKey, token]),
+          });
         }
       });
     });
@@ -283,6 +321,7 @@
     SPEAKER_LABELS,
     buildStreamUrl,
     fetchTempToken,
+    providerError,
     parseMessage,
     createClient,
   };

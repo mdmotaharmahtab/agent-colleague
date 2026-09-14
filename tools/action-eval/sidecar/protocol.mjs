@@ -16,7 +16,10 @@ export const DEFAULT_LIMITS = Object.freeze({
   communicationTimeoutMs: 15_000,
   startTimeoutMs: 10_000,
   providerRequestTimeoutMs: 30_000,
-  stopTimeoutMs: 12_000,
+  // Match the production relay/offscreen drain window. A lower sidecar cap
+  // closed otherwise healthy Realtime requests before the caller's 15-second
+  // finalization allowance had elapsed.
+  stopTimeoutMs: 15_000,
 });
 
 export class ProtocolError extends Error {

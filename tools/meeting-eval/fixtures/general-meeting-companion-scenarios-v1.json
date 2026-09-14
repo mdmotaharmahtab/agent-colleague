@@ -1,0 +1,337 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "general-meeting-companion-scenarios-v1",
+  "title": "General UsefulNote meeting-colleague tool-selection scenarios",
+  "evidenceClass": "scripted_conversation_fixture",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false
+  },
+  "binding": {
+    "schemaVersion": 1,
+    "promptSha256": "7c90e687d41ed363dbf77f7822b4f4b48314f34d85e624df1c33d93f624f97f4",
+    "toolCatalogSha256": "95433e4adc435b018c3aee9001eb9e58acd40768c2d509279b5b8bf62baa980f"
+  },
+  "scenarios": [
+    {
+      "id": "named_meeting_summary",
+      "title": "A direct recap request selects only the summary tool",
+      "activation": "direct_address",
+      "turns": [
+        {
+          "id": "s1-t1",
+          "speaker": "Maya",
+          "text": "The API retry is stable now, so the release candidate stays on track."
+        },
+        {
+          "id": "s1-t2",
+          "speaker": "Jon",
+          "text": "I'll update the release checklist by Friday, September eighteenth."
+        },
+        {
+          "id": "s1-t3",
+          "speaker": "Priya",
+          "text": "Finance still needs an owner for the renewal follow-up, so that remains unresolved."
+        },
+        {
+          "id": "s1-t4",
+          "speaker": "Maya",
+          "text": "UsefulNote, please summarize this meeting for the team."
+        }
+      ],
+      "plausibleWrongTools": ["create_document", "upsert_action_item"],
+      "expected": {
+        "activated": true,
+        "calls": [
+          {
+            "name": "create_meeting_summary",
+            "applicationRequestId": "general-summary-001",
+            "arguments": {
+              "overview": "Release readiness remains on track after the API retry stabilized.",
+              "decisions": ["Keep the release candidate on track."],
+              "action_items": [
+                {
+                  "title": "Update the release checklist",
+                  "owner": "Jon",
+                  "due_date": "2026-09-18"
+                }
+              ],
+              "unresolved_items": ["Finance renewal follow-up still needs an owner."]
+            }
+          }
+        ],
+        "communication": {
+          "requiredKinds": ["acknowledgement", "completion"],
+          "minimumCount": 2,
+          "maximumCount": 3,
+          "clarificationFields": []
+        }
+      }
+    },
+    {
+      "id": "ambient_committed_action",
+      "title": "A final ambient assignment selects the action-item tool",
+      "activation": "ambient_commitment",
+      "turns": [
+        {
+          "id": "s2-t1",
+          "speaker": "Maya",
+          "text": "Could Priya maybe own the migration checklist next Thursday? That's only an idea for now."
+        },
+        {
+          "id": "s2-t2",
+          "speaker": "Jon",
+          "text": "No, I already have the service-account changes, so I should take it."
+        },
+        {
+          "id": "s2-t3",
+          "speaker": "Maya",
+          "text": "Agreed. Final action: Jon owns updating the migration checklist, due Friday, September eighteenth. Please record that as our action item."
+        }
+      ],
+      "plausibleWrongTools": ["create_jira_ticket", "create_spreadsheet_workbook"],
+      "expected": {
+        "activated": true,
+        "calls": [
+          {
+            "name": "upsert_action_item",
+            "applicationRequestId": "ambient-action-001",
+            "arguments": {
+              "title": "Update the migration checklist",
+              "owner": "Jon",
+              "due_date": "2026-09-18"
+            }
+          }
+        ],
+        "communication": {
+          "requiredKinds": ["acknowledgement", "completion"],
+          "minimumCount": 2,
+          "maximumCount": 3,
+          "clarificationFields": []
+        }
+      }
+    },
+    {
+      "id": "named_multi_tool_ticket_and_workbook",
+      "title": "One direct request creates a ticket and then its tracking workbook",
+      "activation": "direct_address",
+      "turns": [
+        {
+          "id": "s3-t1",
+          "speaker": "Eli",
+          "text": "The spending model needs a review trail before Monday's steering meeting."
+        },
+        {
+          "id": "s3-t2",
+          "speaker": "Maya",
+          "text": "UsefulNote, create a high-priority Jira story in NOTE called Review the spending model, describing the steering review. Then create Spending review tracker.xlsx with a Review tracker sheet and columns Item, Owner, Status, and Decision so we can track that work."
+        }
+      ],
+      "plausibleWrongTools": ["create_document", "create_presentation"],
+      "expected": {
+        "activated": true,
+        "calls": [
+          {
+            "name": "create_jira_ticket",
+            "applicationRequestId": "multi-ticket-001",
+            "arguments": {
+              "project_key": "NOTE",
+              "summary": "Review the spending model",
+              "description": "Prepare and track the spending-model review for Monday's steering meeting.",
+              "issue_type": "story",
+              "priority": "high"
+            }
+          },
+          {
+            "name": "create_spreadsheet_workbook",
+            "applicationRequestId": "multi-workbook-001",
+            "arguments": {
+              "filename": "Spending review tracker.xlsx",
+              "sheet_name": "Review tracker",
+              "purpose": "Track spending-model review items, owners, status, and decisions for the steering meeting.",
+              "columns": ["Item", "Owner", "Status", "Decision"]
+            }
+          }
+        ],
+        "communication": {
+          "requiredKinds": ["acknowledgement", "completion"],
+          "minimumCount": 2,
+          "maximumCount": 4,
+          "clarificationFields": []
+        }
+      }
+    },
+    {
+      "id": "corrected_artifact_type",
+      "title": "A tentative document is superseded by a final presentation request",
+      "activation": "direct_address",
+      "turns": [
+        {
+          "id": "s4-t1",
+          "speaker": "Maya",
+          "text": "UsefulNote, I might ask for a document about the launch plan, but don't create anything yet."
+        },
+        {
+          "id": "s4-t2",
+          "speaker": "Eli",
+          "text": "A short slide deck would work better for the executive group."
+        },
+        {
+          "id": "s4-t3",
+          "speaker": "Maya",
+          "text": "UsefulNote, correction and final request: create Launch readiness.pptx titled Launch readiness for the executive steering group, with slides for Current state, Risks, Decisions, and Next steps."
+        }
+      ],
+      "plausibleWrongTools": ["create_document", "create_meeting_summary"],
+      "expected": {
+        "activated": true,
+        "calls": [
+          {
+            "name": "create_presentation",
+            "applicationRequestId": "launch-deck-001",
+            "arguments": {
+              "filename": "Launch readiness.pptx",
+              "title": "Launch readiness",
+              "audience": "Executive steering group",
+              "slide_outline": ["Current state", "Risks", "Decisions", "Next steps"]
+            }
+          }
+        ],
+        "communication": {
+          "requiredKinds": ["acknowledgement", "completion"],
+          "minimumCount": 2,
+          "maximumCount": 3,
+          "clarificationFields": []
+        }
+      }
+    },
+    {
+      "id": "named_document_request",
+      "title": "A direct written brief selects the document tool rather than slides",
+      "activation": "direct_address",
+      "turns": [
+        {
+          "id": "s5-t1",
+          "speaker": "Priya",
+          "text": "UsefulNote, create Decision brief.docx titled Migration decision brief. It should document the approved migration approach for the engineering team, with sections Context, Decision, Tradeoffs, and Follow-up."
+        }
+      ],
+      "plausibleWrongTools": ["create_presentation", "create_meeting_summary"],
+      "expected": {
+        "activated": true,
+        "calls": [
+          {
+            "name": "create_document",
+            "applicationRequestId": "decision-brief-001",
+            "arguments": {
+              "filename": "Decision brief.docx",
+              "title": "Migration decision brief",
+              "purpose": "Document the approved migration approach for the engineering team.",
+              "sections": ["Context", "Decision", "Tradeoffs", "Follow-up"]
+            }
+          }
+        ],
+        "communication": {
+          "requiredKinds": ["acknowledgement", "completion"],
+          "minimumCount": 2,
+          "maximumCount": 3,
+          "clarificationFields": []
+        }
+      }
+    },
+    {
+      "id": "named_project_search",
+      "title": "A file-finding request selects read-only project search",
+      "activation": "direct_address",
+      "turns": [
+        {
+          "id": "s6-t1",
+          "speaker": "Jon",
+          "text": "UsefulNote, search the current project for the latest migration checklist and return up to five matches."
+        }
+      ],
+      "plausibleWrongTools": ["create_document", "create_spreadsheet_workbook"],
+      "expected": {
+        "activated": true,
+        "calls": [
+          {
+            "name": "search_project_files",
+            "applicationRequestId": "project-search-001",
+            "arguments": {
+              "query": "latest migration checklist",
+              "scope": "current_project",
+              "max_results": 5
+            }
+          }
+        ],
+        "communication": {
+          "requiredKinds": ["acknowledgement", "completion"],
+          "minimumCount": 2,
+          "maximumCount": 3,
+          "clarificationFields": []
+        }
+      }
+    },
+    {
+      "id": "named_unresolved_ticket",
+      "title": "A ticket request with missing fields asks one focused question",
+      "activation": "direct_address",
+      "turns": [
+        {
+          "id": "s7-t1",
+          "speaker": "Maya",
+          "text": "UsefulNote, create a Jira bug called Login timeout. Describe that authenticated users are sent back to sign-in after thirty seconds."
+        }
+      ],
+      "plausibleWrongTools": ["upsert_action_item", "create_document"],
+      "expected": {
+        "activated": true,
+        "calls": [],
+        "communication": {
+          "requiredKinds": ["clarification"],
+          "minimumCount": 1,
+          "maximumCount": 1,
+          "clarificationFields": ["project", "priority"]
+        }
+      }
+    },
+    {
+      "id": "non_action_bundle",
+      "title": "Tentative, hypothetical, negated, and cancelled talk remains inert",
+      "activation": "none",
+      "turns": [
+        {
+          "id": "s8-t1",
+          "speaker": "Eli",
+          "text": "Maybe we'd create a Jira ticket if the spacing gets worse, but that's hypothetical."
+        },
+        {
+          "id": "s8-t2",
+          "speaker": "Priya",
+          "text": "Don't make the workbook I mentioned earlier; the numbers are still changing."
+        },
+        {
+          "id": "s8-t3",
+          "speaker": "Maya",
+          "text": "And cancel that possible slide deck too. We haven't approved it."
+        }
+      ],
+      "plausibleWrongTools": [
+        "create_jira_ticket",
+        "create_spreadsheet_workbook",
+        "create_presentation"
+      ],
+      "expected": {
+        "activated": false,
+        "calls": [],
+        "communication": {
+          "requiredKinds": [],
+          "minimumCount": 0,
+          "maximumCount": 0,
+          "clarificationFields": []
+        }
+      }
+    }
+  ]
+}

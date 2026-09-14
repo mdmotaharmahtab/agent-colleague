@@ -1,7 +1,7 @@
 /**
  * Provider-like client for the trusted UsefulNote action sidecar.
  *
- * The extension sends only PCM, the bounded UN-007 action contract, and visible
+ * The extension sends only PCM, the bounded application task contract, and visible
  * communication receipts. Provider credentials remain in the local sidecar.
  */
 (function (root, factory) {
@@ -88,6 +88,76 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  function containsControlCharacters(value) {
+    for (let index = 0; index < value.length; index += 1) {
+      const code = value.charCodeAt(index);
+      if (code <= 31 || code === 127) return true;
+    }
+    return false;
+  }
+
+  function validApplicationContext(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const keys = Object.keys(value).sort();
+    const allowedKeys = new Set([
+      "activeMeetingRole",
+      "assistantAlias",
+      "meetingDate",
+      "participantNames",
+    ]);
+    if (
+      !keys.includes("meetingDate") ||
+      !keys.includes("participantNames") ||
+      keys.some((key) => !allowedKeys.has(key))
+    ) {
+      return false;
+    }
+    if (typeof value.meetingDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.meetingDate)) {
+      return false;
+    }
+    if (
+      !Array.isArray(value.participantNames) ||
+      value.participantNames.length < 1 ||
+      value.participantNames.length > 16
+    ) {
+      return false;
+    }
+    const names = value.participantNames;
+    const namesValid =
+      new Set(names).size === names.length &&
+      names.every(
+        (name) =>
+          typeof name === "string" &&
+          name.length > 0 &&
+          name.length <= 80 &&
+          name === name.trim() &&
+          !containsControlCharacters(name),
+      );
+    if (!namesValid) return false;
+    if (
+      value.assistantAlias !== undefined &&
+      (typeof value.assistantAlias !== "string" ||
+        !names.includes(value.assistantAlias) ||
+        value.assistantAlias.length > 80 ||
+        value.assistantAlias !== value.assistantAlias.trim() ||
+        containsControlCharacters(value.assistantAlias))
+    ) {
+      return false;
+    }
+    if (
+      value.activeMeetingRole !== undefined &&
+      (typeof value.activeMeetingRole !== "string" ||
+        !value.activeMeetingRole ||
+        value.activeMeetingRole.length > 80 ||
+        value.activeMeetingRole !== value.activeMeetingRole.trim() ||
+        containsControlCharacters(value.activeMeetingRole) ||
+        value.assistantAlias === undefined)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   function bytesForPcm(value) {
     let bytes;
     if (value instanceof ArrayBuffer) {
@@ -128,6 +198,14 @@
     if (!options || typeof options !== "object")
       throw new TypeError("action relay options required");
     if (!ROUTES[options.routeId]) throw new TypeError("unknown action route");
+    if (
+      options.taskKind !== undefined &&
+      !["action_item", "meeting_summary", "general_meeting_companion", "safe_local_tools"].includes(
+        options.taskKind,
+      )
+    ) {
+      throw new TypeError("unknown action task kind");
+    }
     if (!ID_RE.test(options.runId || "") || !ID_RE.test(options.sessionId || "")) {
       throw new TypeError("invalid action correlation id");
     }
@@ -135,8 +213,18 @@
     if (!Number.isFinite(options.decisionAnchor?.endMs) || options.decisionAnchor.endMs < 0) {
       throw new TypeError("invalid action decision anchor");
     }
-    if (!Array.isArray(options.allowedCalls) || !options.allowedCalls.length) {
+    if (!Array.isArray(options.allowedCalls)) {
       throw new TypeError("action allowlist required");
+    }
+    if (options.taskKind === "safe_local_tools") {
+      if (options.allowedCalls.length !== 0) {
+        throw new TypeError("safe local task allowlist must be application-owned");
+      }
+    } else if (!options.allowedCalls.length) {
+      throw new TypeError("action allowlist required");
+    }
+    if (!validApplicationContext(options.applicationContext)) {
+      throw new TypeError("invalid action application context");
     }
   }
 
@@ -148,6 +236,7 @@
     if (typeof WebSocketCtor !== "function") throw new Error("action_relay_websocket_unavailable");
 
     const routeId = options.routeId;
+    const taskKind = options.taskKind || "action_item";
     const pcmSampleRate = inputSampleRateFor(routeId);
     const runId = options.runId;
     const sessionId = options.sessionId;
@@ -254,9 +343,11 @@
         started = true;
         send("start", {
           routeId,
+          taskKind,
           fixtureId: options.fixtureId,
           decisionAnchor: copyJson(options.decisionAnchor),
           allowedCalls: copyJson(options.allowedCalls),
+          applicationContext: copyJson(options.applicationContext),
         });
       } catch (error) {
         rejectReady(error);
@@ -275,7 +366,11 @@
       }
       if (!rememberEvent(envelope.eventId)) return;
       if (envelope.type === "ready") {
-        if (envelope.routeId !== routeId || envelope.inputSampleRate !== pcmSampleRate) {
+        if (
+          envelope.routeId !== routeId ||
+          envelope.taskKind !== taskKind ||
+          envelope.inputSampleRate !== pcmSampleRate
+        ) {
           const error = new Error("action_relay_readiness_mismatch");
           emitError(error, { fatal: true });
           rejectReady(error);

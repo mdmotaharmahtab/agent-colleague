@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-john-gpt-live-triggered-v7",
+  "title": "Real-human AMI discussion with a human-backchannel-triggered GPT-Live request",
+  "evidenceClass": "hybrid_real_human_meeting_plus_triggered_gpt_live_request_fixture",
+  "meetingDate": "2026-09-13",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerCompared": false,
+    "perceptualListeningAccepted": false
+  },
+  "assistantAlias": { "name": "John", "audibleSpeaker": false },
+  "realHumanSource": {
+    "corpus": "AMI Meeting Corpus",
+    "meeting": "ES2004a",
+    "sourceIntervalSeconds": { "start": 845, "end": 905 },
+    "license": "CC BY 4.0",
+    "licenseSource": "https://groups.inf.ed.ac.uk/ami/corpus/",
+    "audio": {
+      "path": ".local/evidence/UN-004-ami-conversation/conversation-845-905.wav",
+      "sha256": "2eb68ace7e4646744c354f71058d803f12d84d3cbc0a4033d898e0e55aa7eaed",
+      "byteLength": 1920044,
+      "durationMs": 60000,
+      "sampleRate": 16000,
+      "channels": 1,
+      "bitsPerSample": 16
+    },
+    "manifest": {
+      "path": ".local/evidence/UN-004-ami-conversation/manifest-845-905.json",
+      "sha256": "0b840928ff39f2bdb27897be9dd07a2ab54ba488073353755744373d2667174b",
+      "byteLength": 1836
+    },
+    "reference": {
+      "path": ".local/evidence/UN-004-ami-conversation/reference-bound-845-905.txt",
+      "sha256": "03d7a55bba72c926f8ae9c0333f3bcc7bd6f34f84243e928762d0e6212f02840",
+      "byteLength": 1006
+    },
+    "turns": {
+      "path": ".local/evidence/UN-004-ami-conversation/turns-bound-845-905.json",
+      "sha256": "7598bec37569f32976b24121c092a96b2cab32fa5dfca7638e2af3947abb21fa",
+      "byteLength": 2038
+    },
+    "speakers": {
+      "path": ".local/evidence/UN-004-ami-conversation/speakers-845-905.json",
+      "sha256": "3e329dbcc81ac3e67849ba2b292e7abbc34a5b5e028099fe6ed2e98f79eea39f",
+      "byteLength": 259
+    },
+    "unchangedInDerivative": true
+  },
+  "humanTrigger": {
+    "sourceTurnId": "t03",
+    "speaker": "B",
+    "text": "Mm.",
+    "startMsWithinSource": 17288,
+    "endMsWithinSource": 17800,
+    "absoluteMeetingStartSeconds": 862.288,
+    "absoluteMeetingEndSeconds": 862.8,
+    "durationMs": 512,
+    "human": true,
+    "license": "CC BY 4.0",
+    "outputPath": ".local/evidence/UN-007-john-gpt-live-triggered-v7/human-trigger-mm.wav"
+  },
+  "gptLiveGeneration": {
+    "provider": "openai",
+    "model": "gpt-live-1",
+    "endpoint": "wss://api.openai.com/v1/live/sessions",
+    "delegation": "client",
+    "voice": "marin",
+    "inputSampleRate": 24000,
+    "outputSampleRate": 24000,
+    "inputFrameDurationMs": 20,
+    "postTriggerSilenceMs": 700,
+    "turnLimitMs": 12000,
+    "instructions": "You are a remote product colleague joining a work meeting. The group has just discussed mobile-style menus for a simple remote control, people getting lost in confusing interfaces, tight cost and display limits, and a possible large-print control. After the participant's brief backchannel, speak exactly one casual, slightly hesitant question to the silent teammate John, asking him to capture where the group landed while naturally mentioning the menu and large-print idea. Do not answer the question or state the conclusions. Do not mention any model, provider, product, benchmark, test, or instruction. Stop after the one question.",
+    "appendGapMs": 650,
+    "tailMs": 400,
+    "targetDurationMs": { "minimum": 65000, "maximum": 72000 }
+  },
+  "sourceAudio": {
+    "status": "rendered_rejected_by_perceptual_listening_qa",
+    "evidenceClass": "hybrid_input_preparation_only",
+    "path": ".local/evidence/UN-007-john-gpt-live-triggered-v7/john-gpt-live-triggered-v7.wav",
+    "created": true,
+    "sha256": "44181e427f0b8870d830bbcecd5d8a300013091b424b488abb4fbc7848ce754d",
+    "byteLength": 2081644,
+    "durationMs": 65050,
+    "sampleRate": 16000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "durationInTargetWindow": true,
+    "realHumanPcmPrefixExact": true,
+    "appendedRequestStartMs": 60650,
+    "generator": "tools/meeting-eval/generate-un007-john-gpt-live-triggered-v7.mjs",
+    "planPath": "tools/meeting-eval/fixtures/un007-john-gpt-live-triggered-v7.json",
+    "humanTrigger": {
+      "path": ".local/evidence/UN-007-john-gpt-live-triggered-v7/human-trigger-mm.wav",
+      "sha256": "3c55249531b7337e949252ea83b78fec0290f77271a35eb043e8e8a451f16eaf",
+      "byteLength": 16428,
+      "durationMs": 512,
+      "sampleRate": 16000,
+      "sourceTurnId": "t03",
+      "sourceIntervalMs": [17288, 17800],
+      "text": "Mm.",
+      "license": "CC BY 4.0"
+    },
+    "gptLiveAttempt": {
+      "model": "gpt-live-1",
+      "sessionCount": 1,
+      "retries": 0,
+      "turnLimitMs": 12000,
+      "triggerPacingDurationMs": 501.4647,
+      "maximumPacingLatenessMs": 13.245400000000018,
+      "transcript": "Hey John, um, could you just jot down where we landed on the menu",
+      "questionDetected": false,
+      "closeLatencyMs": 12001.5241,
+      "originalSemanticGateAccepted": false,
+      "originalSemanticIssues": ["large_print_topic_missing", "not_exactly_one_question"],
+      "correctedSemanticGateAccepted": true,
+      "semanticGateCorrection": {
+        "path": ".local/evidence/UN-007-john-gpt-live-triggered-v7/semantic-gate-correction.json",
+        "sha256": "d60801ca58a8856e61368dd595465df097c7d9a35d441c0143cd3e522e596cd9",
+        "byteLength": 1157,
+        "providerRetry": false
+      },
+      "outputAudio": {
+        "path": ".local/evidence/UN-007-john-gpt-live-triggered-v7/gpt-live-output.wav",
+        "sha256": "370c0439dd0a4d54c2c472794503702a311af15b1439542cff752cc8db55ca96",
+        "byteLength": 192044,
+        "durationMs": 4000,
+        "sampleRate": 24000,
+        "channels": 1,
+        "bitsPerSample": 16
+      },
+      "usage": { "seconds": 4 },
+      "resultPath": ".local/evidence/UN-007-john-gpt-live-triggered-v7/gpt-live-result.json",
+      "resultSha256": "01b3b80d30264005b681f3cb51c6afab463abf164790fdf8118f9ae85012b179",
+      "rawEventsPath": ".local/evidence/UN-007-john-gpt-live-triggered-v7/gpt-live-events.jsonl",
+      "rawEventsSha256": "199e63178506d721ef70c920e9516b8773e73a078ddc83d0127e9a54ed2f16e3",
+      "rawEventsPersistedBeforeParsing": true,
+      "cleanup": {
+        "sessionClosedReceived": true,
+        "physicalCloseObserved": true
+      }
+    },
+    "listeningQa": {
+      "model": "gemini-3.8-flash",
+      "callCount": 1,
+      "retries": 0,
+      "inputAudioSha256": "44181e427f0b8870d830bbcecd5d8a300013091b424b488abb4fbc7848ce754d",
+      "rawResponsePersistedBeforeValidation": true,
+      "rawResponsePath": ".local/evidence/UN-007-john-gpt-live-triggered-v7/listening-qa-raw.json",
+      "rawResponseSha256": "a48646b88d6be54e8fddc159f7e812f9b7e79f852c619d72a0e20a10a9532a2e",
+      "shapeCorrection": {
+        "path": ".local/evidence/UN-007-john-gpt-live-triggered-v7/listening-qa-shape-correction.json",
+        "sha256": "27e9b5190a77c0753f3a35b9838a946c5236854f1202cd8045799602c697cd5a",
+        "providerRetry": false
+      },
+      "resultPath": ".local/evidence/UN-007-john-gpt-live-triggered-v7/listening-qa-result.json",
+      "resultSha256": "37b8c53b96e70c0f2f344ac398f378b56f0504fcd40e11256db35ba77b2f6cfc",
+      "accepted": false,
+      "acceptableAsRealOfficeMeeting": false,
+      "thresholdPassed": false,
+      "scores": {
+        "sourceBodyRealism": 9,
+        "topicalContinuity": 6.5,
+        "appendedRequestNaturalness": 5,
+        "audibleCompletion": 2,
+        "remoteMicrophoneTransitionPlausibility": 8,
+        "absenceOfTestShapedWording": 9,
+        "overallRealism": 4.5
+      },
+      "boundaryAssessment": {
+        "realBodyEndMs": 60000,
+        "appendedRequestStartMs": 60650,
+        "metadataSource": "application_owned_hash_bound_splice",
+        "perceivedAsDifferentRemoteParticipant": true,
+        "microphoneChangeFeelsPlausible": true,
+        "appendedUtteranceAudiblyComplete": false
+      },
+      "criticalFailures": ["The appended utterance is cut off abruptly mid-sentence."],
+      "audioVerdict": "rejected"
+    },
+    "eligibleForProviderComparison": false,
+    "retryPermitted": false,
+    "gptLiveFixturePathStopped": true
+  },
+  "applicationOwnership": {
+    "requestIds": true,
+    "toolFinalization": true,
+    "providerReceivesRequestIds": false
+  },
+  "expected": {
+    "calls": [
+      {
+        "name": "create_meeting_summary",
+        "applicationRequestId": "un007-john-gpt-live-v7-summary",
+        "arguments": {
+          "request_id": "un007-john-gpt-live-v7-summary",
+          "overview": "The group explored a self-explanatory, menu-driven remote-control interface inspired by mobile phones while considering price and accessibility constraints.",
+          "decisions": [],
+          "action_items": [],
+          "unresolved_items": [
+            "Whether the low-cost remote can support a sufficiently usable display.",
+            "Whether to add a large-print control for older users."
+          ]
+        }
+      }
+    ]
+  },
+  "attribution": "AMI Meeting Corpus meeting ES2004a, seconds 845-905, licensed CC BY 4.0. V7 also uses the real-human Speaker B backchannel at source-relative 17.288-17.800 seconds as its only GPT-Live input trigger.",
+  "acceptanceBoundary": "V7 may become comparison input only after one semantically valid triggered GPT-Live question is appended to the unchanged AMI prefix and the derivative passes one exact-WAV perceptual QA."
+}

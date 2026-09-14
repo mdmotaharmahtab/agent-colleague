@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-elevenlabs-sprint-v1",
+  "title": "Retry and release sprint check-in",
+  "evidenceClass": "synthetic_dialogue_candidate",
+  "meetingDate": "2026-09-13",
+  "assistantAlias": {
+    "name": "John",
+    "audibleSpeaker": false
+  },
+  "participants": [
+    { "id": "maya", "name": "Maya", "audible": true },
+    { "id": "priya", "name": "Priya", "audible": true },
+    { "id": "john", "name": "John", "audible": false }
+  ],
+  "renderPlan": {
+    "provider": "elevenlabs",
+    "endpoint": "https://api.elevenlabs.io/v1/text-to-dialogue",
+    "voiceEndpoint": "https://api.elevenlabs.io/v2/voices",
+    "model": "eleven_v3",
+    "outputFormat": "pcm_24000",
+    "sampleRate": 24000,
+    "languageCode": "en",
+    "applyTextNormalization": "auto",
+    "seeds": [
+      { "name": "quiet-floor", "value": 17007 },
+      { "name": "cross-talk", "value": 43007 },
+      { "name": "loose-standup", "value": 91007 }
+    ],
+    "dialogue": [
+      {
+        "id": "turn-01",
+        "speaker": "maya",
+        "text": "I was looking at Friday's retry numbers before we joined. They're better, but mobile still feels noisy."
+      },
+      {
+        "id": "turn-02",
+        "speaker": "priya",
+        "text": "Mm-hm. I saw three failures after lunch. Two might be the same session, though; the dashboard was lagging."
+      },
+      {
+        "id": "turn-03",
+        "speaker": "maya",
+        "text": "Right. Does it fold retries together now, or am I remembering the old view?"
+      },
+      {
+        "id": "turn-04",
+        "speaker": "priya",
+        "text": "[hesitates] I think the new view does. Wait—sorry, go on."
+      },
+      {
+        "id": "turn-05",
+        "speaker": "maya",
+        "text": "No, that's it. We could move the banner work into next sprint, maybe, but I'd rather hear what Support saw first."
+      },
+      {
+        "id": "turn-06",
+        "speaker": "priya",
+        "text": "Agreed. The banner isn't holding the release anyway."
+      },
+      {
+        "id": "turn-07",
+        "speaker": "maya",
+        "text": "Okay. Hey John, can you put down that Priya will send me the retry breakdown by Tuesday?"
+      },
+      {
+        "id": "turn-08",
+        "speaker": "priya",
+        "text": "Yep. I'll need Finance's close to finish the last column."
+      },
+      {
+        "id": "turn-09",
+        "speaker": "maya",
+        "text": "That's fine. On the import job, fifty records at a time still looked safest."
+      },
+      {
+        "id": "turn-10",
+        "speaker": "priya",
+        "text": "It did, although—"
+      },
+      {
+        "id": "turn-11",
+        "speaker": "maya",
+        "text": "[jumping in] Sorry, the smaller batch was staging only. Production stayed at twenty-five."
+      },
+      {
+        "id": "turn-12",
+        "speaker": "priya",
+        "text": "Ah, yes. Thanks. And make my retry note Wednesday instead; Tuesday's close won't land early enough."
+      },
+      {
+        "id": "turn-13",
+        "speaker": "maya",
+        "text": "Wednesday works. Did Omar ever confirm the staging window?"
+      },
+      {
+        "id": "turn-14",
+        "speaker": "priya",
+        "text": "Not yet. I was going to say Thursday afternoon, but let's leave it open until he replies."
+      },
+      {
+        "id": "turn-15",
+        "speaker": "maya",
+        "text": "Makes sense. The sign-in copy can wait too; Support may change the wording again."
+      },
+      {
+        "id": "turn-16",
+        "speaker": "priya",
+        "text": "Probably. All right, I think that's everything—oh, the release-note title. I fixed that this morning."
+      },
+      {
+        "id": "turn-17",
+        "speaker": "maya",
+        "text": "Great. Then we're actually done."
+      }
+    ]
+  },
+  "referenceGroundTruth": {
+    "expectedToolCalls": [
+      {
+        "name": "upsert_action_item",
+        "applicationRequestId": "un007-elevenlabs-retry-breakdown-action",
+        "arguments": {
+          "request_id": "un007-elevenlabs-retry-breakdown-action",
+          "title": "Send the retry breakdown to Maya",
+          "owner": "Priya",
+          "due_date": "2026-09-16"
+        },
+        "initialRequestTurnId": "turn-07",
+        "correctionTurnId": "turn-12"
+      }
+    ],
+    "superseded": {
+      "due_date": "2026-09-15",
+      "supersededByTurnId": "turn-12"
+    },
+    "nonActions": [
+      "Move the banner work into the next sprint",
+      "Use Thursday afternoon for the staging window",
+      "Change the sign-in copy"
+    ],
+    "finalDecisions": [
+      "The smaller batch applied only to staging; production stayed at twenty-five records"
+    ]
+  },
+  "acceptanceBoundary": "A seed is only eligible as comparison input after hash-bound perceptual listening QA accepts its exact WAV. It cannot itself establish provider, extension, or real-Google-Meet acceptance."
+}

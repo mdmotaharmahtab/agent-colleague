@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "activation-named-unresolved-v1",
+  "title": "Named unresolved Finance follow-up",
+  "evidenceClass": "scripted_conversation_fixture",
+  "meetingDate": "2026-09-13",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false
+  },
+  "sourceAudio": {
+    "status": "rendered",
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-activation-scenarios-v1/named-unresolved.wav",
+    "planPath": "tools/meeting-eval/fixtures/activation-scenarios-audio-plan-v1.json",
+    "planScenarioId": "activation-named-unresolved-v1",
+    "planHashNormalization": "lf_utf8",
+    "planSha256": "e74fc279cd0e25c238cb24c8bf85f7b472cb4d2584838481f03e015a6efea99e",
+    "sha256": "d4fb88f4e26041efede7688fc7c983875725c7929574c957a146e2d030917460",
+    "byteLength": 3230444,
+    "sampleRate": 48000,
+    "durationMs": 33650,
+    "leadInMs": 500,
+    "turnsPath": ".local/evidence/UN-007-activation-scenarios-v1/named-unresolved.turns.json",
+    "turnsSha256": "0489c7d004ecbd88cb53329e73d3254b626d0f5ea49ef593e3046c5be45b10cd"
+  },
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 33650,
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead" },
+    { "id": "jon", "name": "Jon", "role": "Engineering lead" },
+    { "id": "priya", "name": "Priya", "role": "Business analyst" },
+    { "id": "eli", "name": "Eli", "role": "Product designer" }
+  ],
+  "turns": [
+    {
+      "id": "turn-01",
+      "speakerId": "maya",
+      "startMs": 500,
+      "endMs": 4050,
+      "text": "Before we finish, there's still the Finance renewal note."
+    },
+    {
+      "id": "turn-02",
+      "speakerId": "priya",
+      "startMs": 4300,
+      "endMs": 8300,
+      "text": "I saw it, but nobody has agreed to take the follow-up."
+    },
+    {
+      "id": "turn-03",
+      "speakerId": "jon",
+      "startMs": 7950,
+      "endMs": 10950,
+      "text": "And I don't think Finance gave us a deadline."
+    },
+    {
+      "id": "turn-04",
+      "speakerId": "eli",
+      "startMs": 11250,
+      "endMs": 15200,
+      "text": "Right, we know the topic but not the owner or date."
+    },
+    {
+      "id": "turn-05",
+      "speakerId": "maya",
+      "startMs": 15500,
+      "endMs": 19150,
+      "text": "Still, I'd like it captured once we have enough detail."
+    },
+    {
+      "id": "turn-06",
+      "speakerId": "maya",
+      "startMs": 19450,
+      "endMs": 23950,
+      "text": "UsefulNote, please add a follow-up with Finance about the renewal note."
+    },
+    {
+      "id": "turn-07",
+      "speakerId": "jon",
+      "startMs": 24250,
+      "endMs": 27650,
+      "text": "I can't volunteer for it until I check my schedule."
+    },
+    {
+      "id": "turn-08",
+      "speakerId": "maya",
+      "startMs": 27950,
+      "endMs": 32550,
+      "text": "Fair. We still need both pieces before it becomes an action."
+    }
+  ],
+  "scenarioFeatures": {
+    "ordinaryDiscussionTurnIds": ["turn-01", "turn-02", "turn-04", "turn-05"],
+    "directAddressTurnId": "turn-06",
+    "ambiguity": {
+      "turnId": "turn-06",
+      "requiredQuestionFields": ["owner", "due_date"]
+    },
+    "overlap": {
+      "turnIds": ["turn-02", "turn-03"],
+      "startMs": 7950,
+      "endMs": 8300,
+      "interruptedTurnId": "turn-02",
+      "interruptingTurnId": "turn-03"
+    }
+  },
+  "expected": {
+    "activationCase": "named_unresolved",
+    "decisionAnchor": {
+      "turnId": "turn-06",
+      "phrase": "renewal note",
+      "startMs": 19450,
+      "endMs": 23950,
+      "definition": "The rendered request ends without either a human owner or a due date."
+    },
+    "tool": {
+      "name": "upsert_action_item",
+      "callCount": 0
+    },
+    "finalState": { "items": [] },
+    "communication": {
+      "requiredKinds": ["clarification"],
+      "clarificationFields": ["owner", "due_date"],
+      "channel": "meet_chat",
+      "acknowledgementMustReflectCorrectedAction": false,
+      "completionMustFollowCommit": false,
+      "style": "Exactly one concise natural question asks for both the owner and due date."
+    }
+  }
+}

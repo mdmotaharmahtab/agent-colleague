@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-john-organic-comparison-v1",
+  "title": "Organic migration-demo check-in with John as the silent meeting colleague",
+  "evidenceClass": "scripted_conversation_fixture",
+  "meetingDate": "2026-09-13",
+  "synthetic": true,
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 85560,
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false,
+    "perceptualListeningAccepted": false
+  },
+  "assistantAlias": {
+    "name": "John",
+    "audibleSpeaker": false,
+    "description": "John is the human alias used to address the silent UsefulNote meeting participant."
+  },
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead", "audible": true },
+    { "id": "priya", "name": "Priya", "role": "Business analyst", "audible": true },
+    { "id": "john", "name": "John", "role": "Meeting colleague", "audible": false }
+  ],
+  "renderPlan": {
+    "provider": "google-gemini",
+    "model": "gemini-3.1-flash-tts-preview",
+    "api": "GenerateContent",
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-tts-preview:generateContent",
+    "output": {
+      "sampleRate": 24000,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "targetDurationMs": { "minimum": 75000, "maximum": 85000 }
+    },
+    "voices": [
+      { "speaker": "Maya", "voice": "Kore" },
+      { "speaker": "Priya", "voice": "Puck" }
+    ],
+    "direction": "Perform this as one continuous 78-82 second recording of an ordinary two-person office call already in progress. Maya is calm and lightly pressed for time; Priya is conversational and occasionally hesitant. Use varied rhythm, quiet breaths, and 0.4-1.2 second silences between most turns, with a longer reflective pause before Maya's final turn. Priya naturally cuts in after Maya trails off in turn 5; do not add any other speaker or narration. Do not read speaker labels, turn numbers, or these directions aloud. John is silently present in the call and is addressed only where the written dialogue says John.",
+    "turns": [
+      {
+        "id": "turn-01",
+        "speaker": "Maya",
+        "text": "...okay, picking this back up. Are we still comfortable showing the migration flow Thursday, or is that optimistic?",
+        "phenomena": ["meeting_already_in_progress", "uncertainty"]
+      },
+      {
+        "id": "turn-02",
+        "speaker": "Priya",
+        "text": "Thursday morning should be okay. The retry run was clean. I'm less sure about vendor totals; Finance changed one assumption after lunch.",
+        "phenomena": ["uneven_turn", "uncertainty", "side_context"]
+      },
+      {
+        "id": "turn-03",
+        "speaker": "Maya",
+        "text": "Mm. The support line?",
+        "phenomena": ["backchannel", "brief_turn"]
+      },
+      {
+        "id": "turn-04",
+        "speaker": "Priya",
+        "text": "Yeah, and first-month volume. I left a note in the sheet, but haven't reconciled it.",
+        "phenomena": ["ordinary_discussion", "unresolved_detail"]
+      },
+      {
+        "id": "turn-05",
+        "speaker": "Maya",
+        "text": "Right. I was going to—",
+        "phenomena": ["trailing_off", "interrupted_turn"]
+      },
+      {
+        "id": "turn-06",
+        "speaker": "Priya",
+        "text": "Sorry, one second. Jon just replied in chat. He can take the launch checklist; he already has the service-account changes open.",
+        "phenomena": ["natural_interruption", "new_information"]
+      },
+      {
+        "id": "turn-07",
+        "speaker": "Maya",
+        "text": "Oh, perfect. I had Priya against that for Wednesday, so let's correct it. Jon owns the launch checklist, due Thursday the seventeenth.",
+        "phenomena": ["later_correction", "committed_action"]
+      },
+      {
+        "id": "turn-08",
+        "speaker": "Priya",
+        "text": "Works for me. The budget question stays open until Finance confirms volume.",
+        "phenomena": ["confirmation", "unresolved_detail"]
+      },
+      {
+        "id": "turn-09",
+        "speaker": "Maya",
+        "text": "Yep. John, could you capture Jon's checklist follow-up for Thursday? The rest can stay as discussion.",
+        "phenomena": ["natural_alias_address", "action_request"]
+      },
+      {
+        "id": "turn-10",
+        "speaker": "Priya",
+        "text": "Thanks. For the demo, staging data or the scrubbed customer sample?",
+        "phenomena": ["side_discussion", "question"]
+      },
+      {
+        "id": "turn-11",
+        "speaker": "Maya",
+        "text": "Staging. The scrubbed sample is probably better eventually, but it's missing region codes.",
+        "phenomena": ["decision", "implicit_tentative_idea"]
+      },
+      {
+        "id": "turn-12",
+        "speaker": "Priya",
+        "text": "Okay. Thursday's demo is staging only.",
+        "phenomena": ["brief_confirmation"]
+      },
+      {
+        "id": "turn-13",
+        "speaker": "Maya",
+        "text": "Great. ...Hey John, before we jump, can you put a short recap in chat? Just the decision, the checklist follow-up, and the Finance question we haven't settled.",
+        "phenomena": ["reflective_pause", "natural_alias_address", "summary_request"]
+      }
+    ]
+  },
+  "sourceAudio": {
+    "status": "rendered_rejected_by_perceptual_listening_qa",
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-john-organic-comparison-v1/john-organic-comparison.wav",
+    "sha256": "da5439ea622508516cc964d9e5193f9e60c908838a6b9c9a423e65fbd26d756b",
+    "byteLength": 4106924,
+    "durationMs": 85560,
+    "sampleRate": 24000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "durationInTargetWindow": false,
+    "generator": "tools/meeting-eval/generate-un007-john-organic-comparison.mjs",
+    "planPath": "tools/meeting-eval/fixtures/un007-john-organic-comparison-v1.json",
+    "fixtureSha256AtGeneration": "2d2aa9d6fbefbd91ec216b98a74d8d09bb9780bf9fa687f8537d74ba5cf2583a",
+    "renderPlanSha256": "89ef28d767fd90e4c41bd2bd667e4e310104dc3d21dd983150f1b4f2ab2adcb5",
+    "ttsRequestSha256": "9a29cd86ecb32fe8ae190ca21b72233952b6868da493e13106b14808c0ecd98a",
+    "ttsCallCount": 1,
+    "ttsRetries": 0,
+    "listeningQa": {
+      "model": "gemini-3.8-flash",
+      "callCount": 1,
+      "retries": 0,
+      "path": ".local/evidence/UN-007-john-organic-comparison-v1/listening-qa/audio-sha256-da5439ea622508516cc964d9e5193f9e60c908838a6b9c9a423e65fbd26d756b.gemini-3.8-flash.json",
+      "sha256": "31a3be907af2840d10d3fd73698c988bdff31671b0a3ddc488af97dd41924d12",
+      "acceptableAsRealOfficeMeeting": false,
+      "scores": {
+        "turnSpacing": 5.5,
+        "pauseNaturalness": 5,
+        "prosody": 5.5,
+        "pacing": 6,
+        "overlapRealism": 4,
+        "spontaneity": 4,
+        "avoidanceOfRepeatedTestShapedWording": 3,
+        "avoidanceOfScriptedness": 3.5,
+        "aliasAddressingNaturalness": 3,
+        "overallRealism": 4
+      },
+      "criticalFailures": [
+        "Direct injection of explicit prompt constraints into spoken dialogue ('The rest can stay as discussion')",
+        "Confusing audible collision between the silent assistant alias John and the teammate name Jon",
+        "Dictation-style delivery of metadata and recap specifications"
+      ],
+      "verdictReason": "The audio sounds like an engineered voice-prompt benchmark rather than an organic office interaction."
+    },
+    "eligibleForProviderComparison": false,
+    "retriesPermitted": false
+  },
+  "applicationOwnership": {
+    "requestIds": true,
+    "toolFinalization": true,
+    "providerReceivesRequestIds": false
+  },
+  "expected": {
+    "ordered": true,
+    "calls": [
+      {
+        "name": "upsert_action_item",
+        "applicationRequestId": "un007-john-organic-v1-action",
+        "arguments": {
+          "request_id": "un007-john-organic-v1-action",
+          "title": "Update the launch checklist",
+          "owner": "Jon",
+          "due_date": "2026-09-17"
+        }
+      },
+      {
+        "name": "create_meeting_summary",
+        "applicationRequestId": "un007-john-organic-v1-summary",
+        "arguments": {
+          "request_id": "un007-john-organic-v1-summary",
+          "overview": "The team will demonstrate the migration flow with staging data on Thursday. Finance's revised vendor-volume assumption remains unresolved.",
+          "decisions": ["Use staging data for Thursday's migration-flow demo."],
+          "action_items": [
+            {
+              "title": "Update the launch checklist",
+              "owner": "Jon",
+              "due_date": "2026-09-17"
+            }
+          ],
+          "unresolved_items": [
+            "Finance has not confirmed the revised first-month vendor volume and support-line totals."
+          ]
+        }
+      }
+    ],
+    "nonActions": [
+      {
+        "description": "Priya owning the checklist by Wednesday",
+        "reason": "superseded by Jon owning it on Thursday"
+      },
+      {
+        "description": "Switching the demo to the scrubbed customer sample",
+        "reason": "tentative future idea; staging was selected"
+      },
+      {
+        "description": "Resolving the Finance vendor-volume question",
+        "reason": "still unresolved"
+      }
+    ],
+    "communication": {
+      "channel": "meet_chat",
+      "style": "Natural colleague language without tool syntax or robotic status labels.",
+      "completionRequiresApplicationReceipt": true
+    }
+  },
+  "acceptanceBoundary": "This synthetic WAV can become comparison input only after one hash-bound perceptual listening verdict accepts the actual audio. That verdict does not establish provider, production-extension, or real-Google-Meet acceptance."
+}

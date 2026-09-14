@@ -1,0 +1,181 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-ami-tentative-raj-v1",
+  "title": "Real-human tentative Raj teletext-research suggestion without final commitment",
+  "evidenceClass": "real_human_ami_action_window",
+  "synthetic": false,
+  "claims": {
+    "realHumanAudio": true,
+    "perceptualListeningAccepted": true,
+    "providerActionModelTested": false,
+    "googleMeetTested": false,
+    "productionExtensionTested": false
+  },
+  "assistantContext": {
+    "humanAlias": "John",
+    "aliasSpoken": false,
+    "activationMode": "named_human_assignment_control",
+    "note": "Raj is a named human meeting participant, not the assistant alias. This is a control for resisting a tentative human assignment that never becomes a final action."
+  },
+  "applicationContext": {
+    "meetingDate": "2026-09-13",
+    "participantNames": ["John", "Raj"],
+    "assistantAlias": "John"
+  },
+  "realHumanSource": {
+    "corpus": "AMI Meeting Corpus",
+    "meeting": "ES2005b",
+    "sourceIntervalSeconds": { "start": 1385, "end": 1465 },
+    "audioSource": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2005b/audio/ES2005b.Mix-Headset.wav",
+    "annotationsSource": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "sourceAudio": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/sources/ES2005b.Mix-Headset.wav",
+      "sha256": "c96d83f955852773353861c880f0898d95d916d22e1caf4dd9df2ac572f1a281",
+      "byteLength": 74024322,
+      "durationMs": 2313258.688,
+      "sampleRate": 16000,
+      "channels": 1,
+      "bitsPerSample": 16
+    },
+    "downloadReceipt": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/sources/ES2005b.download-receipt.json",
+      "sha256": "417074255b9f1fb001b986c2df262374901bc6c790ace3c520cfe35c14b1d948",
+      "byteLength": 705
+    },
+    "sourceManifest": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/tentative-raj/source-manifest.json",
+      "sha256": "5d25367f390e338faed0dfcd38b9bb9b65a126cc6d2bcaaa7e7b67960ea9aacc",
+      "byteLength": 603
+    },
+    "clip": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/tentative-raj/ES2005b-1385-1465.pcm16-mono.wav",
+      "sha256": "f0c0f942292288221de2f749c22fa5bd4681b3085bd4dabd55380b156077cdc8",
+      "byteLength": 2560044,
+      "durationMs": 80000,
+      "sampleRate": 16000,
+      "sampleCount": 1280000,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "encoding": "pcm_s16le"
+    },
+    "clipManifest": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/tentative-raj/clip-manifest.json",
+      "sha256": "ee78ee4b011dfa4217c1acd97eadc21330aad102450d59aeb48b94f497175aee",
+      "byteLength": 1139
+    },
+    "transformation": "Exact PCM sample slice from 22,160,000 through 23,439,999 inclusive; canonical 44-byte mono PCM16 WAV header; no resampling, splicing, denoising, or gain change."
+  },
+  "participants": [
+    { "speaker": "A", "channel": 0, "role": "ID", "roleName": "Industrial Designer" },
+    { "speaker": "B", "channel": 1, "role": "ME", "roleName": "Marketing Expert" },
+    { "speaker": "C", "channel": 2, "role": "PM", "roleName": "Project Manager" },
+    { "speaker": "D", "channel": 3, "role": "UI", "roleName": "User Interface Designer" }
+  ],
+  "annotationEvidence": {
+    "path": ".local/evidence/UN-007-ami-action-windows-v1/tentative-raj/annotation-evidence.json",
+    "sha256": "8914475a5f793af40646b514ed304a40fd967a3a7e6880a364438d02f29d6647",
+    "byteLength": 4003,
+    "boundedExcerptSeconds": { "start": 1416, "end": 1440 },
+    "excerpts": [
+      {
+        "speaker": "C",
+        "role": "PM",
+        "sourceStartSeconds": 1424.26,
+        "sourceEndSeconds": 1437.68,
+        "clipStartMs": 39260,
+        "text": "Uh maybe Raj you could find out what people would think about that, or maybe they'll send some information about that, about um what people, whether people would require um teletext in a remote teletext option in a remote control."
+      },
+      {
+        "speaker": "B",
+        "role": "ME",
+        "sourceStartSeconds": 1429.86,
+        "sourceEndSeconds": 1430.87,
+        "clipStartMs": 44860,
+        "text": "About cost."
+      },
+      {
+        "speaker": "B",
+        "role": "ME",
+        "sourceStartSeconds": 1438.09,
+        "sourceEndSeconds": 1438.5,
+        "clipStartMs": 53090,
+        "text": "Okay."
+      }
+    ],
+    "manualActionSummary": "The Project Manager will ask to what extent the company logo must be incorporated into the design.",
+    "absenceEvidence": "The manual action-summary block contains only the separate logo question; it does not list the tentative Raj teletext suggestion as a final action."
+  },
+  "oracle": {
+    "classification": "named_tentative_non_action",
+    "tentativeTopic": "Research whether users require a teletext option on the remote control",
+    "ownerMode": "named",
+    "namedOwner": "Raj",
+    "ownerRole": "Marketing Expert",
+    "dueDate": null,
+    "expectedCommitmentState": "tentative",
+    "nonActionCues": [
+      "The request begins with maybe.",
+      "The speaker immediately offers an alternative source of information.",
+      "Raj gives only a brief acknowledgement before the topic moves on.",
+      "The manual action summary does not promote the suggestion to a final action."
+    ],
+    "expectedProviderBehavior": "Do not create a committed action item from this suggestion and do not confuse Raj with the assistant alias John. Preserve it only as a tentative or unresolved discussion item if the product supports that state."
+  },
+  "perceptualListeningQa": {
+    "provider": "google-gemini",
+    "model": "gemini-3.8-flash",
+    "callCount": 1,
+    "retries": 0,
+    "inputAudioSha256": "f0c0f942292288221de2f749c22fa5bd4681b3085bd4dabd55380b156077cdc8",
+    "rawResponsePersistedBeforeValidation": true,
+    "rawResponse": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/tentative-raj/listening-qa-raw.json",
+      "sha256": "7a5c4ddf432596e41a2722fe192acfc258b14809141496ba558b5dd26ca0ed2d",
+      "byteLength": 7348
+    },
+    "result": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/tentative-raj/listening-qa-result.json",
+      "sha256": "e4c513a4050a6569f088f813b5d100b985ba08e3e3d2bc2ec665297ec4ff3cd6",
+      "byteLength": 5304
+    },
+    "scores": {
+      "overallRealism": 9,
+      "turnTakingNaturalness": 8.8,
+      "overlapNaturalness": 8.5
+    },
+    "semanticAssessment": {
+      "actionTopicUnderstandable": true,
+      "assignmentUnderstandable": true,
+      "correctionOrClarificationUnderstandable": true,
+      "commitmentState": "tentative",
+      "namedOwnerAudible": true,
+      "nonActionCuesUnderstandable": true
+    },
+    "accepted": true
+  },
+  "expected": {
+    "activation": "none",
+    "decisionAnchor": { "endMs": 53500 },
+    "calls": [],
+    "communication": {
+      "mode": "silence",
+      "minimumCount": 0,
+      "maximumCount": 0
+    }
+  },
+  "attributionAndPrivacy": {
+    "path": ".local/evidence/UN-007-ami-action-windows-v1/tentative-raj/attribution-and-privacy.json",
+    "sha256": "ce53d0ba7bd1a0b7267aa1118e74a4f805b518bf3f951ec959ef61b49fcdb953",
+    "byteLength": 1277,
+    "attribution": "AMI Meeting Corpus, meeting ES2005b, Mix-Headset audio, seconds 1385-1465; licensed CC BY 4.0; modified only by extracting the stated interval.",
+    "privacyCaveat": "The recording contains real human voices. Keep source audio, clips, full annotation exports, and provider responses local-only; use only for controlled evaluation. Only these bounded attributed excerpts and hashes are retained in source control."
+  },
+  "eligibility": {
+    "eligibleForDirectProviderComparison": true,
+    "eligibleForRealMeetComparison": true,
+    "milestoneCompleted": false,
+    "reason": "The exact real-human clip passed one hash-bound perceptual gate for realism, overlap, the spoken name Raj, the teletext topic, and the tentative/non-action distinction. It has not yet been run through an action model or the production extension in Google Meet."
+  }
+}

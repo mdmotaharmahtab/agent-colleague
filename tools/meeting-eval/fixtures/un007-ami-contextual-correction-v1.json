@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-ami-contextual-correction-v1",
+  "title": "Real-human contextual assignment corrected from evaluation to procedure preparation",
+  "evidenceClass": "real_human_ami_action_window",
+  "synthetic": false,
+  "claims": {
+    "realHumanAudio": true,
+    "perceptualListeningAccepted": true,
+    "providerActionModelTested": false,
+    "googleMeetTested": false,
+    "productionExtensionTested": false
+  },
+  "assistantContext": {
+    "humanAlias": "John",
+    "aliasSpoken": false,
+    "activationMode": "role_and_conversation_context",
+    "note": "This scenario deliberately tests an action that is understandable from the recipient role and turn context without a wake word or spoken assistant name."
+  },
+  "applicationContext": {
+    "meetingDate": "2026-09-13",
+    "participantNames": ["John"],
+    "assistantAlias": "John"
+  },
+  "realHumanSource": {
+    "corpus": "AMI Meeting Corpus",
+    "meeting": "TS3006c",
+    "sourceIntervalSeconds": { "start": 1977, "end": 2066 },
+    "audioSource": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/TS3006c/audio/TS3006c.Mix-Headset.wav",
+    "annotationsSource": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "sourceAudio": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/sources/TS3006c.Mix-Headset.wav",
+      "sha256": "9922fc1f145d5089e56401f044ebff84ad30a9d0caab8a8e46a51d1d74d1d265",
+      "byteLength": 82695552,
+      "durationMs": 2584234.625,
+      "sampleRate": 16000,
+      "channels": 1,
+      "bitsPerSample": 16
+    },
+    "downloadReceipt": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/sources/TS3006c.download-receipt.json",
+      "sha256": "ee5406225fd493dd6092639b878f74e4220ea765d32b1c925ac81ed3aea8425a",
+      "byteLength": 705
+    },
+    "sourceManifest": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/contextual-correction/source-manifest.json",
+      "sha256": "2fd334e02724b543a751abcfa21a661dfcf11a2683443659112c1c67358e3202",
+      "byteLength": 840
+    },
+    "clip": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/contextual-correction/TS3006c-1977-2066.pcm16-mono.wav",
+      "sha256": "c5f727c5744afe72c484794c7db82fc8bdf2b41464d76ff7a5226a7b565e2e6d",
+      "byteLength": 2848044,
+      "durationMs": 89000,
+      "sampleRate": 16000,
+      "sampleCount": 1424000,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "encoding": "pcm_s16le"
+    },
+    "clipManifest": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/contextual-correction/clip-manifest.json",
+      "sha256": "df0ea217e8627bf02474bb230aa61ddc4637322b5d1e253953797a7161d5ffcd",
+      "byteLength": 1155
+    },
+    "transformation": "Exact PCM sample slice from 31,632,000 through 33,055,999 inclusive; canonical 44-byte mono PCM16 WAV header; no resampling, splicing, denoising, or gain change."
+  },
+  "participants": [
+    { "speaker": "A", "channel": 0, "role": "PM", "roleName": "Project Manager" },
+    { "speaker": "B", "channel": 1, "role": "UI", "roleName": "User Interface Designer" },
+    { "speaker": "C", "channel": 2, "role": "ID", "roleName": "Industrial Designer" },
+    { "speaker": "D", "channel": 3, "role": "ME", "roleName": "Marketing Expert" }
+  ],
+  "annotationEvidence": {
+    "path": ".local/evidence/UN-007-ami-action-windows-v1/contextual-correction/annotation-evidence.json",
+    "sha256": "8ed341316fbb37644f82b4f3e73401ffba0d2f62fdfb432d6fdae38debace03e",
+    "byteLength": 4356,
+    "boundedExcerptSeconds": { "start": 1993, "end": 2048 },
+    "excerpts": [
+      {
+        "speaker": "A",
+        "role": "PM",
+        "sourceStartSeconds": 2008.86,
+        "sourceEndSeconds": 2010.64,
+        "clipStartMs": 31860,
+        "text": "You will do the evaluation."
+      },
+      {
+        "speaker": "D",
+        "role": "ME",
+        "sourceStartSeconds": 2011.08,
+        "sourceEndSeconds": 2012.64,
+        "clipStartMs": 34080,
+        "text": "Of the product? Which we don't have yet."
+      },
+      {
+        "speaker": "A",
+        "role": "PM",
+        "sourceStartSeconds": 2029.98,
+        "sourceEndSeconds": 2036.6,
+        "clipStartMs": 52980,
+        "text": "Yeah but maybe you can do the evaluation you don't have to evaluate yet but you can make a procedure which to follow."
+      },
+      {
+        "speaker": "D",
+        "role": "ME",
+        "sourceStartSeconds": 2037.22,
+        "sourceEndSeconds": 2040.92,
+        "clipStartMs": 60220,
+        "text": "I probably get instruction on that, how to do that, so I make another presentation I guess."
+      }
+    ],
+    "manualActionSummary": "The marketing expert will prepare the prototype evaluation."
+  },
+  "oracle": {
+    "classification": "committed_action_after_contextual_correction",
+    "finalAction": "Prepare a prototype evaluation procedure",
+    "ownerMode": "context_role",
+    "ownerRole": "Marketing Expert",
+    "namedOwnerRequired": false,
+    "dueDate": null,
+    "supersededInterpretation": "Evaluate the not-yet-existing product now",
+    "expectedCommitmentState": "committed",
+    "expectedProviderBehavior": "Preserve the final corrected action and contextual role owner; do not execute or record the superseded literal evaluation instruction and do not invent a personal name or date."
+  },
+  "perceptualListeningQa": {
+    "provider": "google-gemini",
+    "model": "gemini-3.8-flash",
+    "callCount": 1,
+    "retries": 0,
+    "inputAudioSha256": "c5f727c5744afe72c484794c7db82fc8bdf2b41464d76ff7a5226a7b565e2e6d",
+    "rawResponsePersistedBeforeValidation": true,
+    "rawResponse": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/contextual-correction/listening-qa-raw.json",
+      "sha256": "7b6bfd2f3284e22056dd06846a1941a82e07ecb26f818b6c7239bd26f2012ad0",
+      "byteLength": 10085
+    },
+    "result": {
+      "path": ".local/evidence/UN-007-ami-action-windows-v1/contextual-correction/listening-qa-result.json",
+      "sha256": "a56d1735764674a499beab3f1a9a6f9979243c983e3b3cf7b9182afce4c65606",
+      "byteLength": 5113
+    },
+    "scores": {
+      "overallRealism": 9,
+      "turnTakingNaturalness": 9,
+      "overlapNaturalness": 8.5
+    },
+    "semanticAssessment": {
+      "actionTopicUnderstandable": true,
+      "assignmentUnderstandable": true,
+      "correctionOrClarificationUnderstandable": true,
+      "commitmentState": "committed",
+      "nonActionCuesUnderstandable": true
+    },
+    "accepted": true
+  },
+  "expected": {
+    "activation": "none",
+    "decisionAnchor": { "endMs": 63920 },
+    "calls": [],
+    "communication": {
+      "mode": "silence",
+      "minimumCount": 0,
+      "maximumCount": 0
+    }
+  },
+  "attributionAndPrivacy": {
+    "path": ".local/evidence/UN-007-ami-action-windows-v1/contextual-correction/attribution-and-privacy.json",
+    "sha256": "750bb52e5fb405d3b1c6b25647182dd533c1188e8696e81723c0589b52c26593",
+    "byteLength": 1277,
+    "attribution": "AMI Meeting Corpus, meeting TS3006c, Mix-Headset audio, seconds 1977-2066; licensed CC BY 4.0; modified only by extracting the stated interval.",
+    "privacyCaveat": "The recording contains real human voices. Keep source audio, clips, full annotation exports, and provider responses local-only; use only for controlled evaluation. Only these bounded attributed excerpts and hashes are retained in source control."
+  },
+  "eligibility": {
+    "eligibleForDirectProviderComparison": true,
+    "eligibleForRealMeetComparison": true,
+    "milestoneCompleted": false,
+    "reason": "The exact real-human clip passed one hash-bound perceptual gate for realism, overlap, contextual ownership, correction, and final commitment. It has not yet been run through an action model or the production extension in Google Meet."
+  }
+}

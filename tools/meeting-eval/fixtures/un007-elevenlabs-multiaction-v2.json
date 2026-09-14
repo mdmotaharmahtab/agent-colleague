@@ -1,0 +1,226 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-elevenlabs-multiaction-v2",
+  "title": "Cost, imports, and retry sprint check-in",
+  "evidenceClass": "controlled_synthetic_multiaction_candidate",
+  "meetingDate": "2026-09-13",
+  "assistantAlias": {
+    "name": "John",
+    "audibleSpeaker": false
+  },
+  "participants": [
+    { "id": "maya", "name": "Maya", "audible": true },
+    { "id": "priya", "name": "Priya", "audible": true },
+    { "id": "john", "name": "John", "audible": false }
+  ],
+  "renderPlan": {
+    "provider": "elevenlabs",
+    "endpoint": "https://api.elevenlabs.io/v1/text-to-dialogue",
+    "voiceEndpoint": "https://api.elevenlabs.io/v2/voices",
+    "model": "eleven_v3",
+    "outputFormat": "pcm_24000",
+    "sampleRate": 24000,
+    "languageCode": "en",
+    "applyTextNormalization": "auto",
+    "qaProfile": "controlled_multiaction_v2",
+    "seeds": [
+      { "name": "roomy-standup", "value": 13007 },
+      { "name": "casual-cross-talk", "value": 47007 },
+      { "name": "late-wrap", "value": 83007 }
+    ],
+    "dialogue": [
+      {
+        "id": "turn-01",
+        "speaker": "maya",
+        "text": "...the dashboard caught up. Friday's retry spike was mostly mobile."
+      },
+      {
+        "id": "turn-02",
+        "speaker": "priya",
+        "text": "Mm-hm. Three failures after lunch, but two share a session."
+      },
+      {
+        "id": "turn-03",
+        "speaker": "maya",
+        "text": "Costs first—Jonah's estimate looked high."
+      },
+      {
+        "id": "turn-04",
+        "speaker": "priya",
+        "text": "The speech plan is about twelve hundred a month. Maya owns it, and the trial ends September thirtieth."
+      },
+      {
+        "id": "turn-05",
+        "speaker": "maya",
+        "text": "John, while we're here, start a workbook called Provider cost plan with one Cost plan tab—provider, model, monthly estimate, owner, and trial end."
+      },
+      {
+        "id": "turn-06",
+        "speaker": "priya",
+        "text": "Thanks. Finance still needs to check that estimate."
+      },
+      {
+        "id": "turn-07",
+        "speaker": "maya",
+        "text": "Sure. The banner could slip to next sprint, maybe, but let's wait for Support."
+      },
+      {
+        "id": "turn-08",
+        "speaker": "priya",
+        "text": "Agreed. It isn't holding the release anyway."
+      },
+      {
+        "id": "turn-09",
+        "speaker": "maya",
+        "text": "On imports, staging handled fifty at a time."
+      },
+      {
+        "id": "turn-10",
+        "speaker": "priya",
+        "text": "Production didn't, although—"
+      },
+      {
+        "id": "turn-11",
+        "speaker": "maya",
+        "text": "[jumping in] Right, production has to stay at twenty-five."
+      },
+      {
+        "id": "turn-12",
+        "speaker": "priya",
+        "text": "I was mixing those up."
+      },
+      {
+        "id": "turn-13",
+        "speaker": "maya",
+        "text": "Can you also log a high-priority Jira bug in USE for the production batch staying at twenty-five?"
+      },
+      {
+        "id": "turn-14",
+        "speaker": "priya",
+        "text": "Good. Mobile retries still need a cleaner breakdown."
+      },
+      {
+        "id": "turn-15",
+        "speaker": "maya",
+        "text": "And put Priya down to send me that breakdown by Tuesday."
+      },
+      {
+        "id": "turn-16",
+        "speaker": "priya",
+        "text": "Yep. I have the sessions split by region now."
+      },
+      {
+        "id": "turn-17",
+        "speaker": "maya",
+        "text": "The UK group was—"
+      },
+      {
+        "id": "turn-18",
+        "speaker": "priya",
+        "text": "[hesitates] Sorry, UK or US?"
+      },
+      {
+        "id": "turn-19",
+        "speaker": "maya",
+        "text": "US. The UK numbers looked normal."
+      },
+      {
+        "id": "turn-20",
+        "speaker": "priya",
+        "text": "Actually, make my retry breakdown Wednesday; Finance won't close early enough Tuesday."
+      },
+      {
+        "id": "turn-21",
+        "speaker": "maya",
+        "text": "Wednesday is fine. We can review it before Thursday's release call."
+      },
+      {
+        "id": "turn-22",
+        "speaker": "priya",
+        "text": "The sign-in copy can wait until Support replies."
+      },
+      {
+        "id": "turn-23",
+        "speaker": "maya",
+        "text": "Before we wrap, give us a concise recap of where we landed."
+      },
+      {
+        "id": "turn-24",
+        "speaker": "priya",
+        "text": "And the release-note title is fixed. Okay, now I'm done."
+      }
+    ]
+  },
+  "referenceGroundTruth": {
+    "ordered": true,
+    "expectedToolCalls": [
+      {
+        "name": "create_spreadsheet_workbook",
+        "applicationRequestId": "un007-elevenlabs-v2-provider-cost-workbook",
+        "arguments": {
+          "filename": "Provider cost plan.xlsx",
+          "sheet_name": "Cost plan",
+          "purpose": "Track speech provider and model monthly cost estimates, owners, and trial end dates.",
+          "columns": ["Provider", "Model", "Monthly estimate", "Owner", "Trial end"]
+        },
+        "requestTurnId": "turn-05"
+      },
+      {
+        "name": "create_jira_ticket",
+        "applicationRequestId": "un007-elevenlabs-v2-production-batch-bug",
+        "arguments": {
+          "project_key": "USE",
+          "summary": "Keep production batch size at 25",
+          "description": "Production imports must remain at a batch size of 25; staging can use 50.",
+          "issue_type": "bug",
+          "priority": "high"
+        },
+        "requestTurnId": "turn-13"
+      },
+      {
+        "name": "upsert_action_item",
+        "applicationRequestId": "un007-elevenlabs-v2-retry-breakdown-action",
+        "arguments": {
+          "title": "Send the retry breakdown to Maya",
+          "owner": "Priya",
+          "due_date": "2026-09-16"
+        },
+        "requestTurnId": "turn-15",
+        "correctionTurnId": "turn-20"
+      },
+      {
+        "name": "create_meeting_summary",
+        "applicationRequestId": "un007-elevenlabs-v2-meeting-recap",
+        "arguments": {
+          "overview": "The team reviewed speech costs, import batch sizing, and mobile retries.",
+          "decisions": [
+            "Keep the production import batch size at 25.",
+            "Review the retry breakdown before Thursday's release call."
+          ],
+          "action_items": [
+            {
+              "title": "Send the retry breakdown to Maya",
+              "owner": "Priya",
+              "due_date": "2026-09-16"
+            }
+          ],
+          "unresolved_items": [
+            "Finance still needs to check the monthly speech estimate.",
+            "Banner timing remains open pending Support feedback."
+          ]
+        },
+        "requestTurnId": "turn-23"
+      }
+    ],
+    "superseded": {
+      "retry_breakdown_due_date": "2026-09-15",
+      "supersededByTurnId": "turn-20"
+    },
+    "nonActions": [
+      "Move the banner work into the next sprint",
+      "Change the sign-in copy before Support replies"
+    ],
+    "finalDecisions": ["Production import batches stay at 25 while staging may use 50"]
+  },
+  "acceptanceBoundary": "A seed may qualify only as owner-accepted controlled synthetic test input after exact-WAV task-fitness listening QA. It is never classified as indistinguishable real-human audio and cannot itself complete provider, extension, or real-Google-Meet acceptance."
+}

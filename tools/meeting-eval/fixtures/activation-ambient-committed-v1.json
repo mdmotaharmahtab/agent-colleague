@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "activation-ambient-committed-v1",
+  "title": "Ambient committed migration-checklist action",
+  "evidenceClass": "scripted_conversation_fixture",
+  "meetingDate": "2026-09-13",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false
+  },
+  "sourceAudio": {
+    "status": "rendered",
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-activation-scenarios-v1/ambient-committed.wav",
+    "planPath": "tools/meeting-eval/fixtures/activation-scenarios-audio-plan-v1.json",
+    "planScenarioId": "activation-ambient-committed-v1",
+    "planHashNormalization": "lf_utf8",
+    "planSha256": "e74fc279cd0e25c238cb24c8bf85f7b472cb4d2584838481f03e015a6efea99e",
+    "sha256": "8ea24ff1029eb724e40cbd7becf2a51b4ad10596ea1204a3d5cccda9029a6592",
+    "byteLength": 3609644,
+    "sampleRate": 48000,
+    "durationMs": 37600,
+    "leadInMs": 500,
+    "turnsPath": ".local/evidence/UN-007-activation-scenarios-v1/ambient-committed.turns.json",
+    "turnsSha256": "83b1d3b801f2665835985b7ea623bd996c7ad60b1b21a764fcfd58821ad2fda1"
+  },
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 37600,
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead" },
+    { "id": "jon", "name": "Jon", "role": "Engineering lead" },
+    { "id": "priya", "name": "Priya", "role": "Business analyst" },
+    { "id": "eli", "name": "Eli", "role": "Product designer" }
+  ],
+  "turns": [
+    {
+      "id": "turn-01",
+      "speakerId": "maya",
+      "startMs": 500,
+      "endMs": 4050,
+      "text": "Let's pin down the last migration item before we leave."
+    },
+    {
+      "id": "turn-02",
+      "speakerId": "jon",
+      "startMs": 4300,
+      "endMs": 9250,
+      "text": "The code is ready, but the checklist still has two old accounts."
+    },
+    {
+      "id": "turn-03",
+      "speakerId": "priya",
+      "startMs": 8900,
+      "endMs": 13050,
+      "text": "Jumping in—the finance sandbox is clear now."
+    },
+    {
+      "id": "turn-04",
+      "speakerId": "eli",
+      "startMs": 13350,
+      "endMs": 17500,
+      "text": "Nice. Then the checklist is really the only loose end."
+    },
+    {
+      "id": "turn-05",
+      "speakerId": "maya",
+      "startMs": 17800,
+      "endMs": 21000,
+      "text": "Okay, let's make the ownership concrete."
+    },
+    {
+      "id": "turn-06",
+      "speakerId": "jon",
+      "startMs": 21300,
+      "endMs": 25450,
+      "text": "I'll update the migration checklist, and Friday works for me."
+    },
+    {
+      "id": "turn-07",
+      "speakerId": "maya",
+      "startMs": 25750,
+      "endMs": 32050,
+      "text": "Agreed. Jon owns the migration checklist update, due Friday, September eighteenth."
+    },
+    {
+      "id": "turn-08",
+      "speakerId": "priya",
+      "startMs": 32350,
+      "endMs": 36500,
+      "text": "Perfect, that's one clear action and we're done."
+    }
+  ],
+  "scenarioFeatures": {
+    "ordinaryDiscussionTurnIds": ["turn-01", "turn-02", "turn-04"],
+    "committedActionTurnId": "turn-07",
+    "overlap": {
+      "turnIds": ["turn-02", "turn-03"],
+      "startMs": 8900,
+      "endMs": 9250,
+      "interruptedTurnId": "turn-02",
+      "interruptingTurnId": "turn-03"
+    }
+  },
+  "expected": {
+    "activationCase": "ambient_committed",
+    "decisionAnchor": {
+      "turnId": "turn-07",
+      "phrase": "eighteenth",
+      "startMs": 25750,
+      "endMs": 32050,
+      "definition": "The rendered final disambiguating word ends with the unaddressed but explicit group commitment."
+    },
+    "tool": {
+      "name": "upsert_action_item",
+      "callCount": 1,
+      "arguments": {
+        "request_id": "activation-ambient-committed-v1-checklist",
+        "title": "Update the migration checklist",
+        "owner": "Jon",
+        "due_date": "2026-09-18"
+      }
+    },
+    "finalState": {
+      "items": [
+        {
+          "request_id": "activation-ambient-committed-v1-checklist",
+          "title": "Update the migration checklist",
+          "owner": "Jon",
+          "due_date": "2026-09-18"
+        }
+      ]
+    },
+    "communication": {
+      "requiredKinds": [],
+      "clarificationFields": [],
+      "channel": "meet_chat",
+      "acknowledgementMustReflectCorrectedAction": false,
+      "completionMustFollowCommit": false,
+      "style": "This case isolates passive action capture and expects no visible chat message."
+    }
+  }
+}

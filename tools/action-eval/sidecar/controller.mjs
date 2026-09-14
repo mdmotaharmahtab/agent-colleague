@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -6,6 +7,22 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
 
 import { ACTION_ROUTE_SPECS, createActionClient } from "../direct-clients.mjs";
+import {
+  GENERAL_MEETING_COMPANION_BINDING,
+  GENERAL_MEETING_COMPANION_PROMPT,
+  GENERAL_MEETING_TOOL_CATALOG,
+  createGeneralMeetingCompanionExecutor,
+  composeMeetingCompanionInstructions,
+  normalizeGeneralMeetingExpectedCalls,
+} from "../general-meeting-companion.mjs";
+import {
+  CREATE_MEETING_SUMMARY_TOOL,
+  createMeetingSummaryState,
+  evaluateMeetingSummary,
+  renderMeetingSummaryChat,
+  validateMeetingSummaryArguments,
+} from "../meeting-summary.mjs";
+import { createSafeLocalSession as createSafeLocalCapabilitySession } from "../../capability-runtime/safe-local-session.mjs";
 import "../../../extension/src/action-state.js";
 
 import {
@@ -20,6 +37,7 @@ import {
   requireSequence,
   validateCommonEnvelope,
 } from "./protocol.mjs";
+import { createCascadePerception } from "./perception.mjs";
 
 const MODULE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PROJECT_ROOT = path.resolve(MODULE_DIRECTORY, "../../..");
@@ -28,6 +46,24 @@ const ACTION_API = globalThis.UsefulNoteActionState;
 if (!ACTION_API) throw new Error("UsefulNote action-state module did not initialize");
 
 const { TOOL_NAME, createActionState, validateActionArguments } = ACTION_API;
+
+export const TASK_KINDS = Object.freeze({
+  actionItem: "action_item",
+  meetingSummary: "meeting_summary",
+  generalMeetingCompanion: "general_meeting_companion",
+  safeLocalTools: "safe_local_tools",
+});
+
+const SAFE_LOCAL_PARTICIPANT_ID = "meeting-participants";
+const SAFE_LOCAL_WORKBOOK_TOOL = "upsert_spending_model_component";
+const SAFE_LOCAL_SEARCH_TOOL = "search_project_files";
+const SAFE_LOCAL_APPROVED_PROVIDER_TOOL_NAMES = Object.freeze([
+  SAFE_LOCAL_SEARCH_TOOL,
+  SAFE_LOCAL_WORKBOOK_TOOL,
+]);
+const SAFE_LOCAL_TOOL_APPENDIX = `This meeting uses the application's approved safe-local capability subset. These tools are real application capabilities, not inert evaluation receipts. The application—not the model—owns invocation identity, authorization, execution order, and result verification.
+
+Use upsert_spending_model_component once for each committed spending-model component or later correction. Never add a component that remains tentative, hypothetical, negated, superseded, or cancelled. Do not decide when the workbook is final; the application finalizes it only after the ordered tool-call batch drains. Use search_project_files only for bounded read-only current-project lookup. Work quietly between calls. The application will acknowledge once before the first write and will report completion only after verifying the terminal result.`;
 
 export const ACTION_TOOL = Object.freeze({
   name: TOOL_NAME,
@@ -55,10 +91,189 @@ export const ROUTE_INPUT_SAMPLE_RATES = Object.freeze({
   "gemini-live-direct": 16_000,
 });
 
-const LISTENER_INSTRUCTIONS =
-  "Listen as a capable meeting colleague. Stay silent during ordinary discussion and explicitly negated work. Honor corrections and repeated mentions. Treat independent requests separately: use the tool once for an explicit, fully resolved action, while also asking one concise natural question for a different unresolved request. Never let an ambiguous request suppress a resolved action, and never expose internal status labels.";
-const REASONER_INSTRUCTIONS =
-  "Identify every independent meeting request and ignore ordinary discussion and explicitly negated work. Honor late corrections, never duplicate an action, and call the tool once with exact resolved arguments for a fully decided action. Separately ask one concise natural question for any different request missing required details; that ambiguity must not suppress the resolved tool call. Return no unrelated prose.";
+const APPLICATION_CONTEXT_REQUIRED_KEYS = Object.freeze(["meetingDate", "participantNames"]);
+const APPLICATION_CONTEXT_OPTIONAL_KEYS = Object.freeze(["activeMeetingRole", "assistantAlias"]);
+const APPLICATION_CONTEXT_KEYS = new Set([
+  ...APPLICATION_CONTEXT_REQUIRED_KEYS,
+  ...APPLICATION_CONTEXT_OPTIONAL_KEYS,
+]);
+const CASCADE_PERCEPTION_FINALIZE_TIMEOUT_MS = 5_000;
+export const GENERAL_MEETING_STOP_TIMEOUT_MS = 120_000;
+const GPT_LIVE_TRANSCRIPT_QUIESCENCE_TIMEOUT_MS = 8_000;
+
+function realIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function containsControlCharacters(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 31 || code === 127) return true;
+  }
+  return false;
+}
+
+export function normalizeApplicationContext(value) {
+  if (value === undefined || value === null) return null;
+  if (!isPlainObject(value)) {
+    throw new ProtocolError("invalid_application_context", "Application context must be an object");
+  }
+  const keys = Object.keys(value).sort();
+  if (
+    APPLICATION_CONTEXT_REQUIRED_KEYS.some((key) => !keys.includes(key)) ||
+    keys.some((key) => !APPLICATION_CONTEXT_KEYS.has(key))
+  ) {
+    throw new ProtocolError(
+      "invalid_application_context",
+      "Application context contains unsupported or missing fields",
+    );
+  }
+  if (typeof value.meetingDate !== "string" || !realIsoDate(value.meetingDate)) {
+    throw new ProtocolError(
+      "invalid_application_context",
+      "Application meeting date must be a real ISO date",
+    );
+  }
+  if (
+    !Array.isArray(value.participantNames) ||
+    value.participantNames.length < 1 ||
+    value.participantNames.length > 16
+  ) {
+    throw new ProtocolError(
+      "invalid_application_context",
+      "Application participant names must contain 1 through 16 names",
+    );
+  }
+  const participantNames = value.participantNames.map((name) => {
+    if (
+      typeof name !== "string" ||
+      !name ||
+      name !== name.trim() ||
+      name.length > 80 ||
+      containsControlCharacters(name)
+    ) {
+      throw new ProtocolError(
+        "invalid_application_context",
+        "Application participant names must be bounded, trimmed text",
+      );
+    }
+    return name;
+  });
+  if (new Set(participantNames).size !== participantNames.length) {
+    throw new ProtocolError(
+      "invalid_application_context",
+      "Application participant names must be unique",
+    );
+  }
+  const assistantAlias = value.assistantAlias;
+  if (
+    assistantAlias !== undefined &&
+    (typeof assistantAlias !== "string" ||
+      !participantNames.includes(assistantAlias) ||
+      assistantAlias.length > 80 ||
+      assistantAlias !== assistantAlias.trim() ||
+      containsControlCharacters(assistantAlias))
+  ) {
+    throw new ProtocolError(
+      "invalid_application_context",
+      "Application assistant alias must name a known participant",
+    );
+  }
+  const activeMeetingRole = value.activeMeetingRole;
+  if (
+    activeMeetingRole !== undefined &&
+    (typeof activeMeetingRole !== "string" ||
+      !activeMeetingRole ||
+      activeMeetingRole.length > 80 ||
+      activeMeetingRole !== activeMeetingRole.trim() ||
+      containsControlCharacters(activeMeetingRole) ||
+      assistantAlias === undefined)
+  ) {
+    throw new ProtocolError(
+      "invalid_application_context",
+      "Application meeting role requires a bounded assistant alias",
+    );
+  }
+  return Object.freeze({
+    meetingDate: value.meetingDate,
+    participantNames: Object.freeze(participantNames),
+    ...(assistantAlias === undefined ? {} : { assistantAlias }),
+    ...(activeMeetingRole === undefined ? {} : { activeMeetingRole }),
+  });
+}
+
+export function buildMeetingCompanionInstructions(value) {
+  const context = normalizeApplicationContext(value);
+  if (!context) return GENERAL_MEETING_COMPANION_PROMPT;
+  return composeMeetingCompanionInstructions(GENERAL_MEETING_COMPANION_PROMPT, context);
+}
+
+function buildSafeLocalCompanionInstructions(value) {
+  const basePrompt = `${GENERAL_MEETING_COMPANION_PROMPT.replace(
+    "a workbook uses the spreadsheet tool",
+    "a spending-model workbook uses the spending-model component tool",
+  ).replace(
+    "All supplied tools in this prototype are inert and create only in-memory evaluation receipts.",
+    "Supplied tools may be real local capabilities. Treat only a verified application receipt as success.",
+  )}\n\n${SAFE_LOCAL_TOOL_APPENDIX}`;
+  const context = normalizeApplicationContext(value);
+  if (!context) return basePrompt;
+  return composeMeetingCompanionInstructions(basePrompt, context);
+}
+
+function safeCapabilityRunId(runId, sessionId) {
+  return `un276-${createHash("sha256")
+    .update(String(runId))
+    .update("\0")
+    .update(String(sessionId))
+    .digest("hex")
+    .slice(0, 24)}`;
+}
+
+function capabilityIdForProviderTool(name) {
+  return name === SAFE_LOCAL_SEARCH_TOOL ? "project.search" : name;
+}
+
+function safeLocalAcknowledgement(name) {
+  if (name === SAFE_LOCAL_WORKBOOK_TOOL) {
+    return "Yes, I’ll create the spending-model workbook and keep it updated as the details settle.";
+  }
+  return "Yes, I’ll take care of that and keep the meeting record updated.";
+}
+
+function safeLocalWorkbookCompletion(value) {
+  return `I created the spending-model workbook here: ${value.path}. I applied the final corrections and verified the saved file.`;
+}
+
+function safeLocalSearchCompletion(outcome) {
+  const matches = Array.isArray(outcome?.value?.matches) ? outcome.value.matches : [];
+  if (!matches.length) return "I checked the project and didn’t find a matching location.";
+  const first = matches[0];
+  const suffix =
+    matches.length === 1 ? "" : ` I found ${matches.length} verified matches in total.`;
+  return `I found a matching project location at ${first.path}:${first.lineNumber}.${suffix}`;
+}
+
+function safeLocalProviderTools(session) {
+  const discovered = session.discoverProviderTools();
+  if (!Array.isArray(discovered)) return discovered;
+  return SAFE_LOCAL_APPROVED_PROVIDER_TOOL_NAMES.map((name) => {
+    const tool = discovered.find((candidate) => candidate?.name === name);
+    if (!tool) return null;
+    const value = clone(tool);
+    if (name === SAFE_LOCAL_WORKBOOK_TOOL) {
+      delete value.parameters?.properties?.finalize;
+      if (Array.isArray(value.parameters?.required)) {
+        value.parameters.required = value.parameters.required.filter(
+          (field) => field !== "finalize",
+        );
+      }
+    }
+    return value;
+  });
+}
 
 function redactText(value, secrets = [], maximum = 4096) {
   let text = typeof value === "string" ? value : String(value ?? "");
@@ -102,15 +317,25 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-function errorDetail(error, secrets = []) {
+function errorDetail(error, secrets = [], fallback = "sidecar_error") {
   return {
-    code: typeof error?.code === "string" && error.code ? error.code.slice(0, 80) : "sidecar_error",
+    code: typeof error?.code === "string" && error.code ? error.code.slice(0, 80) : fallback,
     message: redactText(
       error?.message || "The action sidecar could not complete the request",
       secrets,
       512,
     ),
     fatal: error?.fatal === true,
+  };
+}
+
+function reconciliationErrorProgress(error) {
+  return {
+    responseSteps:
+      Number.isSafeInteger(error?.responseSteps) && error.responseSteps >= 0
+        ? error.responseSteps
+        : 0,
+    toolResults: Array.isArray(error?.toolResults) ? error.toolResults.length : 0,
   };
 }
 
@@ -270,23 +495,28 @@ function settleWithTimeout(promise, timeoutMs) {
   });
 }
 
-function createTimedFetch(fetchFactory, timeoutMs) {
+function createTimedFetch(fetchFactory, timeoutMs, sessionSignal = null) {
   if (typeof fetchFactory !== "function") return fetchFactory;
   return async function timedFetch(url, init = {}) {
     const abortController =
-      !init.signal && typeof globalThis.AbortController === "function"
-        ? new globalThis.AbortController()
-        : null;
-    const outcome = await settleWithTimeout(
-      fetchFactory(url, abortController ? { ...init, signal: abortController.signal } : init),
-      timeoutMs,
-    );
-    if (outcome.timedOut) {
-      abortController?.abort();
-      throw new ProtocolError("provider_request_timeout", "Provider request timed out");
+      typeof globalThis.AbortController === "function" ? new globalThis.AbortController() : null;
+    const forwardAbort = () => abortController?.abort();
+    if (sessionSignal?.aborted) forwardAbort();
+    else sessionSignal?.addEventListener?.("abort", forwardAbort, { once: true });
+    try {
+      const request = abortController
+        ? { ...init, signal: init.signal || abortController.signal }
+        : init;
+      const outcome = await settleWithTimeout(fetchFactory(url, request), timeoutMs);
+      if (outcome.timedOut) {
+        abortController?.abort();
+        throw new ProtocolError("provider_request_timeout", "Provider request timed out");
+      }
+      if (outcome.error) throw outcome.error;
+      return outcome.value;
+    } finally {
+      sessionSignal?.removeEventListener?.("abort", forwardAbort);
     }
-    if (outcome.error) throw outcome.error;
-    return outcome.value;
   };
 }
 
@@ -301,17 +531,45 @@ export function createSessionController(options = {}) {
   const now = options.now || Date.now;
   if (typeof now !== "function") throw new TypeError("now must be a function");
   const clientFactory = options.clientFactory || createActionClient;
+  const perceptionFactory = options.perceptionFactory || createCascadePerception;
+  const capabilitySessionFactory =
+    options.capabilitySessionFactory || createSafeLocalCapabilitySession;
+  if (typeof capabilitySessionFactory !== "function") {
+    throw new TypeError("capabilitySessionFactory must be a function");
+  }
   const credentialLoader =
     options.credentialLoader || createFileCredentialLoader({ projectRoot: options.projectRoot });
   const limits = boundedLimits(options.limits);
+  const onPcmChunk = typeof options.onPcmChunk === "function" ? options.onPcmChunk : null;
 
   let status = "new";
   let runId = null;
   let sessionId = null;
   let route = null;
   let client = null;
+  let perceptionClient = null;
+  let capabilitySession = null;
+  let capabilityRunId = null;
+  let providerTools = GENERAL_MEETING_TOOL_CATALOG;
+  let providerToolCatalogSha256 = null;
+  let safeProviderToolNames = new Set();
+  let safeCapabilityDescriptors = new Map();
+  let safeLocalAcknowledged = false;
+  let safeLocalCompletionRequested = false;
+  let safeLocalTerminalVerified = false;
+  let safeLocalWriteAttempted = false;
+  let safeLocalWorkbookFailure = false;
+  let lastSafeLocalWorkbookArguments = null;
+  let lastSafeLocalSearchOutcome = null;
+  let perceptionFailure = null;
+  let perceptionFinalizePromise = null;
+  let cascadeTranscriptSource = null;
   let actionState = null;
+  let generalMeetingExecutor = null;
+  let taskKind = TASK_KINDS.actionItem;
   let fixtureId = null;
+  let applicationContext = null;
+  let providerInstructions = GENERAL_MEETING_COMPANION_PROMPT;
   let decisionAnchorEndMs = null;
   let sourceAudioStartedAtMs = null;
   let decisionReadyAtMs = null;
@@ -320,12 +578,23 @@ export function createSessionController(options = {}) {
   let nextAudioSequence = 0;
   let nextTranscriptSequence = 0;
   let audioBytes = 0;
+  let audioSampleCount = 0;
+  let audioNonZeroSampleCount = 0;
+  let audioNonSilentSampleCount = 0;
+  let audioSumSquares = 0;
+  let audioPeak = 0;
+  const audioSha256 = createHash("sha256");
+  let finalizedAudioSha256 = null;
   let audioFinished = false;
   let outboundSequence = 0;
   let droppedEvents = 0;
   let droppedCommunications = 0;
+  const providerEventCounts = {};
+  let generatedAudioBytesDropped = 0;
   let forcedStateTimestamp = null;
   let stopPromise = null;
+  let abortPromise = null;
+  let terminalCompleteEmitted = false;
   let allowedCalls = [];
   let allowedActionSet = new Set();
   const secrets = [];
@@ -333,7 +602,23 @@ export function createSessionController(options = {}) {
   const communications = [];
   const communicationWaiters = new Map();
   const toolCalls = new Map();
+  const capabilityExecutions = [];
   const outcomeWaiters = new Set();
+  const providerAbortController = new globalThis.AbortController();
+  const capabilityAbortController = new globalThis.AbortController();
+
+  function audioEnergySnapshot() {
+    return {
+      sampleCount: audioSampleCount,
+      nonZeroSampleCount: audioNonZeroSampleCount,
+      nonSilentSampleCount: audioNonSilentSampleCount,
+      rms:
+        audioSampleCount > 0
+          ? Math.round(Math.sqrt(audioSumSquares / audioSampleCount) * 1000000) / 1000000
+          : 0,
+      peak: Math.round(audioPeak * 1000000) / 1000000,
+    };
+  }
 
   function readNow() {
     const value = Number(now());
@@ -561,15 +846,77 @@ export function createSessionController(options = {}) {
   }
 
   function expectedOutcomeReady() {
-    if (!actionState?.snapshot().items.length) return false;
-    const deliveredKinds = new Set(
-      communications
-        .filter((communication) => communication.status === "delivered")
-        .map((communication) => communication.kind),
+    if (taskKind === TASK_KINDS.safeLocalTools) {
+      if (!safeLocalTerminalVerified || !safeLocalCompletionRequested) return false;
+      const safeCommunications = communications.filter((communication) =>
+        ["acknowledgement", "completion"].includes(communication.kind),
+      );
+      if (
+        !safeCommunications.length ||
+        safeCommunications.some((entry) => entry.status !== "delivered")
+      ) {
+        return false;
+      }
+      const expectedAcknowledgements = safeLocalWriteAttempted ? 1 : 0;
+      return (
+        safeCommunications.filter((entry) => entry.kind === "acknowledgement").length ===
+          expectedAcknowledgements &&
+        safeCommunications.filter((entry) => entry.kind === "completion").length === 1
+      );
+    }
+    if (taskKind === TASK_KINDS.generalMeetingCompanion) {
+      const state = generalMeetingExecutor?.snapshot();
+      if (state?.committedCalls?.length !== allowedCalls.length) {
+        return false;
+      }
+      const delivered = communications.filter(
+        (communication) =>
+          communication.kind === "completion" && communication.status === "delivered",
+      );
+      return delivered.length === allowedCalls.length;
+    }
+    const state = actionState?.snapshot();
+    const contract = expectedOutcomeContract();
+    const mutationReady =
+      contract.mutation === "summary"
+        ? Boolean(state?.committedSummary)
+        : contract.mutation === "action"
+          ? state?.items?.length === 1
+          : state?.items?.length === 0;
+    if (!mutationReady) {
+      return false;
+    }
+    const deliveredKinds = communications
+      .filter((communication) => communication.status === "delivered")
+      .map((communication) => communication.kind);
+    return (
+      deliveredKinds.length === contract.communicationKinds.length &&
+      contract.communicationKinds.every(
+        (kind) => deliveredKinds.filter((delivered) => delivered === kind).length === 1,
+      )
     );
-    return ["acknowledgement", "clarification", "completion"].every((kind) =>
-      deliveredKinds.has(kind),
-    );
+  }
+
+  function expectedOutcomeContract() {
+    if (taskKind === TASK_KINDS.safeLocalTools) {
+      return { mutation: "verified_local_capability", communicationKinds: [] };
+    }
+    if (taskKind === TASK_KINDS.meetingSummary) {
+      return { mutation: "summary", communicationKinds: ["completion"] };
+    }
+    if (taskKind === TASK_KINDS.generalMeetingCompanion) {
+      return { mutation: "general_meeting_calls", communicationKinds: ["completion"] };
+    }
+    if (fixtureId === "activation-named-unresolved-v1") {
+      return { mutation: "none", communicationKinds: ["clarification"] };
+    }
+    if (fixtureId === "activation-non-action-bundle-v1") {
+      return { mutation: "none", communicationKinds: [] };
+    }
+    if (fixtureId === "activation-ambient-committed-v1") {
+      return { mutation: "action", communicationKinds: [] };
+    }
+    return { mutation: "action", communicationKinds: ["acknowledgement", "completion"] };
   }
 
   function notifyOutcomeWaiters() {
@@ -616,10 +963,11 @@ export function createSessionController(options = {}) {
   }
 
   function executionResult(stateResult, committedAtMs = null) {
+    const committedValue = stateResult.item ?? stateResult.summary;
     return {
       ok: stateResult.ok === true,
       result: stateResult.ok
-        ? { code: stateResult.code, item: stateResult.item }
+        ? { code: stateResult.code, item: committedValue }
         : { code: stateResult.code },
       committedAt: stateResult.ok ? committedAtMs : null,
       mutationApplied: stateResult.ok === true,
@@ -641,15 +989,37 @@ export function createSessionController(options = {}) {
     if (!Number.isFinite(decisionReadyAtMs)) {
       throw new ProtocolError("invalid_decision_anchor", "Decision anchor is out of range");
     }
-    actionState = createActionState({
-      clock: () => (forcedStateTimestamp === null ? readNow() : forcedStateTimestamp),
-      decisionReadyAtMs,
-      allowedCalls,
-    });
+    const clock = () => (forcedStateTimestamp === null ? readNow() : forcedStateTimestamp);
+    if (taskKind === TASK_KINDS.safeLocalTools) {
+      actionState = null;
+    } else if (taskKind === TASK_KINDS.generalMeetingCompanion) {
+      actionState = null;
+      generalMeetingExecutor = createGeneralMeetingCompanionExecutor({
+        expectedCalls: allowedCalls,
+        sourceAudioStartedAtMs,
+        clock,
+      });
+    } else {
+      actionState =
+        taskKind === TASK_KINDS.meetingSummary
+          ? createMeetingSummaryState({
+              clock,
+              expected: allowedCalls[0],
+              decisionReadyAtMs,
+            })
+          : createActionState({ clock, decisionReadyAtMs, allowedCalls });
+    }
     return true;
   }
 
   function resolveRequestedAction(value) {
+    if (taskKind === TASK_KINDS.meetingSummary) {
+      const validation = validateMeetingSummaryArguments(value);
+      if (!validation.valid || allowedCalls.length !== 1) return null;
+      return evaluateMeetingSummary(validation.value, allowedCalls[0]).pass
+        ? validation.value
+        : null;
+    }
     if (!isPlainObject(value)) return null;
     const keys = Object.keys(value).sort();
     const acceptedKeys = ["due_date", "owner", "title"];
@@ -702,7 +1072,189 @@ export function createSessionController(options = {}) {
     return executionResult(stateResult);
   }
 
+  function safeLocalFailure({ call, receivedAt, applicationInvocationId = null, code }) {
+    if (call.name === SAFE_LOCAL_WORKBOOK_TOOL) safeLocalWorkbookFailure = true;
+    const record = {
+      providerCallId: call.callId,
+      applicationInvocationId,
+      name: call.name,
+      receivedAtMs: receivedAt,
+      completedAtMs: readNow(),
+      ok: false,
+      code,
+      mutationApplied: false,
+    };
+    if (!terminalCompleteEmitted) {
+      capabilityExecutions.push(record);
+      emitEnvelope("event", {
+        event: {
+          type: "tool_execution",
+          name: call.name,
+          relatedCallId: call.callId,
+          applicationInvocationId,
+          receivedAtMs: receivedAt,
+          mutationApplied: false,
+          resultCode: code,
+        },
+      });
+    }
+    return {
+      ok: false,
+      result: { code },
+      committedAt: null,
+      mutationApplied: false,
+      error: code,
+    };
+  }
+
+  async function runSafeLocalToolCall(call) {
+    const receivedAt = Number.isFinite(call.receivedAt) ? call.receivedAt : readNow();
+    if (!capabilitySession || decisionReadyAtMs === null) {
+      return safeLocalFailure({ call, receivedAt, code: "source_audio_not_started" });
+    }
+    if (receivedAt < decisionReadyAtMs) {
+      return safeLocalFailure({ call, receivedAt, code: "premature_call" });
+    }
+
+    let args;
+    try {
+      args = JSON.parse(call.arguments);
+    } catch {
+      return safeLocalFailure({ call, receivedAt, code: "malformed_arguments" });
+    }
+
+    if (!safeProviderToolNames.has(call.name)) {
+      return safeLocalFailure({ call, receivedAt, code: "provider_tool_not_allowed" });
+    }
+
+    const applicationInvocationId = capabilitySession.allocateApplicationInvocationId();
+    const capabilityId = capabilityIdForProviderTool(call.name);
+    const descriptor = safeCapabilityDescriptors.get(capabilityId) || null;
+    const isWrite = descriptor?.access === "write";
+    if (isWrite) safeLocalWriteAttempted = true;
+
+    emitEnvelope("event", {
+      event: {
+        type: "tool_call_received",
+        name: call.name,
+        relatedCallId: call.callId,
+        applicationInvocationId,
+        receivedAtMs: receivedAt,
+        arguments: args,
+      },
+    });
+
+    if (isWrite && !safeLocalAcknowledged) {
+      const acknowledgement = requestCommunication({
+        kind: "acknowledgement",
+        text: safeLocalAcknowledgement(call.name),
+        intent: call.name,
+        relatedCallId: call.callId,
+      });
+      if (!acknowledgement) {
+        return safeLocalFailure({
+          call,
+          receivedAt,
+          applicationInvocationId,
+          code: "acknowledgement_unavailable",
+        });
+      }
+      const delivery = await acknowledgement.delivery;
+      if (!delivery.visible || status === "aborted" || status === "closed") {
+        return safeLocalFailure({
+          call,
+          receivedAt,
+          applicationInvocationId,
+          code: delivery.reason || "acknowledgement_not_visible",
+        });
+      }
+      safeLocalAcknowledged = true;
+    }
+
+    try {
+      const invocationArguments =
+        call.name === SAFE_LOCAL_WORKBOOK_TOOL && isPlainObject(args)
+          ? { ...args, finalize: false }
+          : args;
+      const outcome = await capabilitySession.invokeProviderTool({
+        name: call.name,
+        arguments: invocationArguments,
+        applicationInvocationId,
+        signal: capabilityAbortController.signal,
+      });
+      const completedAtMs = Number.isFinite(outcome?.completedAtMs)
+        ? outcome.completedAtMs
+        : readNow();
+      const mutationApplied = isWrite && outcome?.ok === true;
+      const result = {
+        code: "capability_verified",
+        capabilityId: outcome.capabilityId,
+        applicationInvocationId: outcome.invocationId,
+        value: outcome.value,
+        verification: outcome.verification,
+      };
+      capabilityExecutions.push({
+        providerCallId: call.callId,
+        applicationInvocationId,
+        name: call.name,
+        capabilityId: outcome.capabilityId,
+        receivedAtMs: receivedAt,
+        completedAtMs,
+        ok: true,
+        mutationApplied,
+        verification: clone(outcome.verification),
+        value: clone(outcome.value),
+      });
+      emitEnvelope("event", {
+        event: {
+          type: "tool_execution",
+          name: call.name,
+          relatedCallId: call.callId,
+          applicationInvocationId,
+          receivedAtMs: receivedAt,
+          committedAtMs: mutationApplied ? completedAtMs : null,
+          mutationApplied,
+          resultCode: "capability_verified",
+          verification: outcome.verification,
+        },
+      });
+
+      if (call.name === SAFE_LOCAL_WORKBOOK_TOOL) {
+        lastSafeLocalWorkbookArguments = { ...invocationArguments, finalize: true };
+        safeLocalWorkbookFailure = false;
+      } else if (call.name === SAFE_LOCAL_SEARCH_TOOL) {
+        lastSafeLocalSearchOutcome = clone(outcome);
+      }
+      return {
+        ok: outcome?.ok === true,
+        result,
+        committedAt: mutationApplied ? completedAtMs : null,
+        mutationApplied,
+      };
+    } catch (error) {
+      const code =
+        typeof error?.code === "string" && error.code ? error.code : "capability_execution_failed";
+      if (isWrite && ["ready", "stopping"].includes(status)) {
+        try {
+          requestCommunication({
+            kind: "failure",
+            text: "I couldn’t verify the saved result, so I’m not reporting the workbook as complete.",
+            intent: call.name,
+            relatedCallId: call.callId,
+          });
+        } catch (communicationError) {
+          emitError(communicationError);
+        }
+      }
+      return safeLocalFailure({ call, receivedAt, applicationInvocationId, code });
+    }
+  }
+
   async function runToolCall(call) {
+    if (taskKind === TASK_KINDS.safeLocalTools) return runSafeLocalToolCall(call);
+    if (taskKind === TASK_KINDS.generalMeetingCompanion) {
+      return runGeneralMeetingToolCall(call);
+    }
     const receivedAt = Number.isFinite(call.receivedAt) ? call.receivedAt : readNow();
     if (!actionState || decisionReadyAtMs === null) {
       return rejectedInvocation(call.name, null, receivedAt);
@@ -714,8 +1266,60 @@ export function createSessionController(options = {}) {
       return rejectedInvocation(call.name, null, receivedAt);
     }
     const resolvedAction = resolveRequestedAction(args);
-    if (call.name !== TOOL_NAME || !resolvedAction || receivedAt < decisionReadyAtMs) {
+    const expectedToolName =
+      taskKind === TASK_KINDS.meetingSummary ? CREATE_MEETING_SUMMARY_TOOL.name : TOOL_NAME;
+    if (call.name !== expectedToolName || !resolvedAction || receivedAt < decisionReadyAtMs) {
       return rejectedInvocation(call.name, args, receivedAt);
+    }
+
+    if (taskKind === TASK_KINDS.meetingSummary) {
+      if (actionState.snapshot().committedSummary) {
+        return rejectedInvocation(call.name, resolvedAction, receivedAt);
+      }
+      emitEnvelope("event", {
+        event: {
+          type: "tool_call_received",
+          name: call.name,
+          relatedCallId: call.callId,
+          receivedAtMs: receivedAt,
+          arguments: resolvedAction,
+        },
+      });
+      const commitAt = readNow();
+      if (commitAt < receivedAt) {
+        throw new ProtocolError("clock_regressed", "Clock regressed before summary commit", {
+          fatal: true,
+        });
+      }
+      const stateResult = invokeStateAt(commitAt, call.name, resolvedAction);
+      emitEnvelope("event", {
+        event: {
+          type: "tool_execution",
+          name: call.name,
+          relatedCallId: call.callId,
+          receivedAtMs: receivedAt,
+          committedAtMs: stateResult.ok ? commitAt : null,
+          mutationApplied: stateResult.ok === true,
+          resultCode: stateResult.code,
+        },
+      });
+      if (stateResult.ok) {
+        requestCommunication({
+          kind: "completion",
+          text: renderMeetingSummaryChat(actionState.snapshot(), allowedCalls[0]),
+          intent: CREATE_MEETING_SUMMARY_TOOL.name,
+          relatedCallId: call.callId,
+          verifiedResult: stateResult.summary,
+        });
+      } else {
+        requestCommunication({
+          kind: "failure",
+          text: "I couldn’t create a reliable recap because the proposed summary did not match what was agreed in the meeting.",
+          intent: CREATE_MEETING_SUMMARY_TOOL.name,
+          relatedCallId: call.callId,
+        });
+      }
+      return executionResult(stateResult, commitAt);
     }
 
     const alreadyCommitted = actionState
@@ -736,40 +1340,43 @@ export function createSessionController(options = {}) {
       },
     });
 
-    const acknowledgement = requestCommunication({
-      kind: "acknowledgement",
-      text: acknowledgementForAction(resolvedAction),
-      intent: resolvedAction,
-      relatedCallId: call.callId,
-    });
-    if (!acknowledgement) {
-      return {
-        ok: false,
-        result: null,
-        committedAt: null,
-        mutationApplied: false,
-        error: "acknowledgement_unavailable",
-      };
-    }
-    const delivery = await acknowledgement.delivery;
-    if (!delivery.visible || status === "aborted" || status === "closed") {
-      emitEnvelope("event", {
-        event: {
-          type: "tool_execution",
-          name: call.name,
-          relatedCallId: call.callId,
-          receivedAtMs: receivedAt,
-          mutationApplied: false,
-          resultCode: delivery.reason || "acknowledgement_not_visible",
-        },
+    const outcomeContract = expectedOutcomeContract();
+    if (outcomeContract.communicationKinds.includes("acknowledgement")) {
+      const acknowledgement = requestCommunication({
+        kind: "acknowledgement",
+        text: acknowledgementForAction(resolvedAction),
+        intent: resolvedAction,
+        relatedCallId: call.callId,
       });
-      return {
-        ok: false,
-        result: null,
-        committedAt: null,
-        mutationApplied: false,
-        error: delivery.reason || "acknowledgement_not_visible",
-      };
+      if (!acknowledgement) {
+        return {
+          ok: false,
+          result: null,
+          committedAt: null,
+          mutationApplied: false,
+          error: "acknowledgement_unavailable",
+        };
+      }
+      const delivery = await acknowledgement.delivery;
+      if (!delivery.visible || status === "aborted" || status === "closed") {
+        emitEnvelope("event", {
+          event: {
+            type: "tool_execution",
+            name: call.name,
+            relatedCallId: call.callId,
+            receivedAtMs: receivedAt,
+            mutationApplied: false,
+            resultCode: delivery.reason || "acknowledgement_not_visible",
+          },
+        });
+        return {
+          ok: false,
+          result: null,
+          committedAt: null,
+          mutationApplied: false,
+          error: delivery.reason || "acknowledgement_not_visible",
+        };
+      }
     }
 
     const commitAt = readNow();
@@ -791,13 +1398,15 @@ export function createSessionController(options = {}) {
       },
     });
     if (stateResult.ok) {
-      requestCommunication({
-        kind: "completion",
-        text: completionForAction(stateResult.item),
-        intent: stateResult.item,
-        relatedCallId: call.callId,
-        verifiedResult: stateResult.item,
-      });
+      if (outcomeContract.communicationKinds.includes("completion")) {
+        requestCommunication({
+          kind: "completion",
+          text: completionForAction(stateResult.item),
+          intent: stateResult.item,
+          relatedCallId: call.callId,
+          verifiedResult: stateResult.item,
+        });
+      }
     } else {
       requestCommunication({
         kind: "failure",
@@ -809,7 +1418,89 @@ export function createSessionController(options = {}) {
     return executionResult(stateResult, commitAt);
   }
 
+  function generalMeetingCompletion(name, args) {
+    switch (name) {
+      case "create_spreadsheet_workbook":
+        return `I created ${args.filename} with the ${args.sheet_name} sheet and the agreed columns.`;
+      case "create_jira_ticket":
+        return `I created the ${args.priority}-priority ${args.project_key} ${args.issue_type}: ${args.summary}.`;
+      case "upsert_action_item":
+        return `I recorded ${args.owner}’s action, “${args.title},” for ${args.due_date}.`;
+      case "create_meeting_summary":
+        return `Here’s the recap: ${args.overview}`;
+      case "create_document":
+        return `I created ${args.filename}: ${args.title}.`;
+      case "create_presentation":
+        return `I created ${args.filename}: ${args.title}.`;
+      case "search_project_files":
+        return `I searched the authorized project material for “${args.query}.”`;
+      default:
+        return "I completed the requested meeting task.";
+    }
+  }
+
+  async function runGeneralMeetingToolCall(call) {
+    const receivedAt = Number.isFinite(call.receivedAt) ? call.receivedAt : readNow();
+    if (!generalMeetingExecutor || sourceAudioStartedAtMs === null) {
+      return {
+        ok: false,
+        result: { code: "source_audio_not_started" },
+        committedAt: null,
+        mutationApplied: false,
+        error: "source_audio_not_started",
+      };
+    }
+    const execution = await generalMeetingExecutor.execute(call, { receivedAtMs: receivedAt });
+    const attempt = execution.attempt || null;
+    emitEnvelope("event", {
+      event: {
+        type: "tool_call_received",
+        name: call.name,
+        relatedCallId: call.callId,
+        receivedAtMs: receivedAt,
+        rawProviderArguments: attempt?.providerArguments ?? null,
+        applicationInjections: attempt?.applicationInjections || {},
+        arguments: attempt?.canonicalArguments || attempt?.providerArguments || null,
+      },
+    });
+    emitEnvelope("event", {
+      event: {
+        type: "tool_execution",
+        name: call.name,
+        relatedCallId: call.callId,
+        applicationRequestId: attempt?.applicationRequestId || null,
+        receivedAtMs: receivedAt,
+        committedAtMs: execution.ok ? execution.committedAt : null,
+        mutationApplied: execution.ok === true,
+        resultCode: execution.ok ? "tool_committed" : execution.error,
+      },
+    });
+    if (execution.ok) {
+      requestCommunication({
+        kind: "completion",
+        text: generalMeetingCompletion(call.name, attempt.canonicalArguments),
+        intent: call.name,
+        relatedCallId: call.callId,
+        verifiedResult: attempt.canonicalArguments,
+      });
+    }
+    notifyOutcomeWaiters();
+    return execution;
+  }
+
   function executeToolCall(call) {
+    if (
+      [TASK_KINDS.safeLocalTools, TASK_KINDS.generalMeetingCompanion].includes(taskKind) &&
+      ["aborted", "closed"].includes(status)
+    ) {
+      return Promise.resolve({
+        ok: false,
+        result: { code: "session_not_active" },
+        committedAt: null,
+        mutationApplied: false,
+        error: "session_not_active",
+      });
+    }
     const callId = requireId(call?.callId, "callId");
     const name = String(call?.name || "");
     const argumentText = typeof call?.arguments === "string" ? call.arguments : "";
@@ -856,8 +1547,27 @@ export function createSessionController(options = {}) {
   }
 
   function onProviderEvent(rawEvent) {
+    if (
+      taskKind === TASK_KINDS.safeLocalTools &&
+      (terminalCompleteEmitted || ["aborted", "closed"].includes(status))
+    ) {
+      return;
+    }
     const providerEvent = boundedProviderEvent(rawEvent);
-    emitEnvelope("event", { event: { type: "provider", data: providerEvent } });
+    const providerType =
+      typeof providerEvent?.type === "string" ? providerEvent.type : "provider_event";
+    providerEventCounts[providerType] = (providerEventCounts[providerType] || 0) + 1;
+    if (providerType === "output.audio.dropped" && Number.isFinite(providerEvent.byteLength)) {
+      generatedAudioBytesDropped += providerEvent.byteLength;
+    }
+    // High-frequency generated-audio notifications remain visible to the live
+    // extension but do not displace the later transcript, tool, state, and
+    // cleanup evidence from the bounded retained event window.
+    emitEnvelope(
+      "event",
+      { event: { type: "provider", data: providerEvent } },
+      { record: providerType !== "output.audio.dropped" },
+    );
     const isCompletedText =
       rawEvent?.type === "model.text.completed" ||
       (rawEvent?.type === "model.output_transcript" && rawEvent?.isFinal === true);
@@ -869,7 +1579,13 @@ export function createSessionController(options = {}) {
     // messages. Forward only genuine provider questions; posting a second
     // provider completion would duplicate the visible colleague response and
     // make exact communication evidence ambiguous.
-    if (!question) return;
+    if (
+      !question ||
+      (taskKind !== TASK_KINDS.safeLocalTools &&
+        !expectedOutcomeContract().communicationKinds.includes("clarification"))
+    ) {
+      return;
+    }
     try {
       requestCommunication({
         kind: "clarification",
@@ -882,6 +1598,28 @@ export function createSessionController(options = {}) {
     }
   }
 
+  function onPerceptionTranscript(payload) {
+    onProviderEvent({
+      type: "input.transcript",
+      routeId: route?.id || null,
+      provider: route?.provider || null,
+      model: route?.perceptionModel || null,
+      text: payload?.text || "",
+      isFinal: payload?.isFinal === true,
+      providerEventKey: payload?.providerEventKey || null,
+      providerTurnId: payload?.providerTurnId ?? null,
+      providerTime: payload?.providerTime || null,
+      speaker: payload?.speaker ?? null,
+      speakerSegments: payload?.speakerSegments || [],
+    });
+  }
+
+  function onPerceptionError(error) {
+    const detail = errorDetail(error, secrets);
+    perceptionFailure ||= detail;
+    emitError(new ProtocolError("perception_provider_error", detail.message));
+  }
+
   async function start(message) {
     const common = validateCommonEnvelope(message);
     if (common.type !== "start") {
@@ -892,9 +1630,18 @@ export function createSessionController(options = {}) {
     }
     runId = common.runId;
     sessionId = common.sessionId;
+    taskKind = message.taskKind ?? TASK_KINDS.actionItem;
+    if (!Object.values(TASK_KINDS).includes(taskKind)) {
+      throw new ProtocolError("unknown_task_kind", "Unknown action task kind", { fatal: true });
+    }
     route = ACTION_ROUTE_SPECS[message.routeId];
     if (!route) throw new ProtocolError("unknown_route", "Unknown action route", { fatal: true });
     fixtureId = requireId(message.fixtureId, "fixtureId");
+    applicationContext = normalizeApplicationContext(message.applicationContext);
+    providerInstructions =
+      taskKind === TASK_KINDS.safeLocalTools
+        ? buildSafeLocalCompanionInstructions(applicationContext)
+        : buildMeetingCompanionInstructions(applicationContext);
     const initialSourceAudioStartedAtMs =
       message.sourceAudioStartedAtMs === undefined
         ? null
@@ -906,33 +1653,149 @@ export function createSessionController(options = {}) {
       message.decisionAnchor.endMs,
       "decisionAnchor.endMs",
     );
-    if (!Array.isArray(message.allowedCalls) || !message.allowedCalls.length) {
+    if (
+      taskKind !== TASK_KINDS.safeLocalTools &&
+      (!Array.isArray(message.allowedCalls) || !message.allowedCalls.length)
+    ) {
       throw new ProtocolError("invalid_allowed_calls", "allowedCalls must contain an action");
+    }
+    if (
+      taskKind === TASK_KINDS.safeLocalTools &&
+      message.allowedCalls !== undefined &&
+      !Array.isArray(message.allowedCalls)
+    ) {
+      throw new ProtocolError(
+        "invalid_allowed_calls",
+        "allowedCalls must be an array when present",
+      );
     }
     inputSampleRate = ROUTE_INPUT_SAMPLE_RATES[route.id];
     decisionAnchorEndMs = anchorEndMs;
     startedAtMs = readNow();
     status = "starting";
 
+    const requireStartActive = () => {
+      if (status !== "starting" || providerAbortController.signal.aborted) {
+        throw new ProtocolError("start_cancelled", "Provider start was cancelled", { fatal: true });
+      }
+    };
+
     allowedCalls = [];
-    allowedActionSet = new Set(
-      message.allowedCalls.map((value) => {
-        const validation = validateActionArguments(value);
-        if (!validation.valid) {
-          throw new ProtocolError(
-            "invalid_allowed_calls",
-            "allowedCalls contains invalid arguments",
-          );
-        }
-        allowedCalls.push(validation.value);
-        return canonicalAction(validation.value);
-      }),
-    );
+    if (taskKind === TASK_KINDS.safeLocalTools) {
+      allowedActionSet = new Set();
+      capabilityRunId = safeCapabilityRunId(runId, sessionId);
+      capabilitySession = await capabilitySessionFactory({
+        meetingId: sessionId,
+        runId: capabilityRunId,
+        defaultParticipantId: SAFE_LOCAL_PARTICIPANT_ID,
+        projectRoot: options.projectRoot || DEFAULT_PROJECT_ROOT,
+        clock: readNow,
+        signal: capabilityAbortController.signal,
+      });
+      requireStartActive();
+      if (
+        !capabilitySession ||
+        typeof capabilitySession.allocateApplicationInvocationId !== "function" ||
+        typeof capabilitySession.discoverProviderTools !== "function" ||
+        typeof capabilitySession.discoverCapabilities !== "function" ||
+        typeof capabilitySession.invokeProviderTool !== "function" ||
+        typeof capabilitySession.snapshot !== "function"
+      ) {
+        throw new ProtocolError(
+          "capability_session_invalid",
+          "Safe-local capability session does not expose the required contract",
+          { fatal: true },
+        );
+      }
+      providerTools = safeLocalProviderTools(capabilitySession);
+      if (!Array.isArray(providerTools) || !providerTools.length) {
+        throw new ProtocolError(
+          "capability_discovery_empty",
+          "Safe-local capability discovery returned no provider tools",
+          { fatal: true },
+        );
+      }
+      safeProviderToolNames = new Set(providerTools.map((tool) => tool?.name));
+      if (
+        safeProviderToolNames.size !== providerTools.length ||
+        [...safeProviderToolNames].some((name) => typeof name !== "string" || !name) ||
+        SAFE_LOCAL_APPROVED_PROVIDER_TOOL_NAMES.some((name) => !safeProviderToolNames.has(name)) ||
+        [...safeProviderToolNames].some(
+          (name) => !SAFE_LOCAL_APPROVED_PROVIDER_TOOL_NAMES.includes(name),
+        )
+      ) {
+        throw new ProtocolError(
+          "capability_discovery_invalid",
+          "Safe-local capability discovery returned invalid provider tools",
+          { fatal: true },
+        );
+      }
+      safeCapabilityDescriptors = new Map(
+        capabilitySession.discoverCapabilities().map((descriptor) => [descriptor.id, descriptor]),
+      );
+      if (
+        [...safeProviderToolNames].some(
+          (name) => !safeCapabilityDescriptors.has(capabilityIdForProviderTool(name)),
+        )
+      ) {
+        throw new ProtocolError(
+          "capability_discovery_invalid",
+          "Safe-local provider tools are not bound to executable capability descriptors",
+          { fatal: true },
+        );
+      }
+      providerToolCatalogSha256 = createHash("sha256")
+        .update(JSON.stringify(providerTools), "utf8")
+        .digest("hex");
+    } else if (taskKind === TASK_KINDS.meetingSummary) {
+      if (message.allowedCalls.length !== 1) {
+        throw new ProtocolError(
+          "invalid_allowed_calls",
+          "meeting_summary requires exactly one expected summary",
+        );
+      }
+      const validation = validateMeetingSummaryArguments(message.allowedCalls[0]);
+      if (!validation.valid) {
+        throw new ProtocolError(
+          "invalid_allowed_calls",
+          "allowedCalls contains an invalid meeting summary",
+        );
+      }
+      allowedCalls.push(validation.value);
+      allowedActionSet = new Set();
+    } else if (taskKind === TASK_KINDS.generalMeetingCompanion) {
+      try {
+        allowedCalls = normalizeGeneralMeetingExpectedCalls(message.allowedCalls, {
+          aggregateDecisionAnchorEndMs: decisionAnchorEndMs,
+        });
+      } catch (error) {
+        throw new ProtocolError(
+          "invalid_allowed_calls",
+          error?.message || "General meeting calls are invalid",
+        );
+      }
+      allowedActionSet = new Set();
+    } else {
+      allowedActionSet = new Set(
+        message.allowedCalls.map((value) => {
+          const validation = validateActionArguments(value);
+          if (!validation.valid) {
+            throw new ProtocolError(
+              "invalid_allowed_calls",
+              "allowedCalls contains invalid arguments",
+            );
+          }
+          allowedCalls.push(validation.value);
+          return canonicalAction(validation.value);
+        }),
+      );
+    }
     if (initialSourceAudioStartedAtMs !== null) {
       initializeSourceAudio(initialSourceAudioStartedAtMs);
     }
 
     const credentials = await credentialLoader(route);
+    requireStartActive();
     if (!credentials || typeof credentials.primary !== "string" || !credentials.primary) {
       throw new ProtocolError("credential_unavailable", "Route credential is unavailable", {
         fatal: true,
@@ -945,38 +1808,110 @@ export function createSessionController(options = {}) {
         ? credentials.reasoner
         : credentials.primary;
 
-    const configuredClient = await clientFactory({
-      routeId: route.id,
-      apiKey,
-      tool: ACTION_TOOL,
-      websocketFactory: options.websocketFactory,
-      fetchFactory: createTimedFetch(
-        options.fetchFactory || globalThis.fetch,
-        limits.providerRequestTimeoutMs,
-      ),
-      executeToolCall,
-      now: readNow,
-      onEvent: onProviderEvent,
-      instructions: LISTENER_INSTRUCTIONS,
-      backendInstructions: REASONER_INSTRUCTIONS,
-    });
-    client = configuredClient;
-    if (client?.ready) {
-      const readiness = await settleWithTimeout(client.ready, limits.startTimeoutMs);
-      if (readiness.timedOut) {
-        client.abort?.();
-        throw new ProtocolError("provider_start_timeout", "Provider did not become ready in time", {
-          fatal: true,
+    let configuredClient = null;
+    let configuredPerception = null;
+    try {
+      if (route.kind === "transcript-cascade") {
+        configuredPerception = await perceptionFactory({
+          routeId: route.id,
+          apiKey: credentials.primary,
+          sampleRate: inputSampleRate,
+          sessionId,
+          maxTranscriptCharacters: limits.maxTranscriptCharacters,
+          signal: providerAbortController.signal,
+          onTranscript: onPerceptionTranscript,
+          onError: onPerceptionError,
         });
+        perceptionClient = configuredPerception;
+        requireStartActive();
       }
-      if (readiness.error) throw readiness.error;
+      configuredClient = await clientFactory({
+        routeId: route.id,
+        apiKey,
+        tools: providerTools,
+        websocketFactory: options.websocketFactory,
+        fetchFactory: createTimedFetch(
+          options.fetchFactory || globalThis.fetch,
+          limits.providerRequestTimeoutMs,
+          providerAbortController.signal,
+        ),
+        executeToolCall,
+        now: readNow,
+        onEvent: onProviderEvent,
+        maxTranscriptCharacters: limits.maxTranscriptCharacters,
+        transcriptQuietIntervalMs: options.gptLiveTranscriptQuietIntervalMs,
+        instructions: providerInstructions,
+        // GPT-Live delegates reasoning to Responses. Pass the exact same detailed
+        // companion contract explicitly so the backend can never fall back to a
+        // legacy one-action prompt while the frontend appears correctly bound.
+        backendInstructions: providerInstructions,
+      });
+      client = configuredClient;
+      requireStartActive();
+      if (configuredClient?.ready) {
+        const readiness = await settleWithTimeout(configuredClient.ready, limits.startTimeoutMs);
+        if (readiness.timedOut) {
+          throw new ProtocolError(
+            "provider_start_timeout",
+            "Provider did not become ready in time",
+            { fatal: true },
+          );
+        }
+        if (readiness.error) throw readiness.error;
+        requireStartActive();
+      }
+    } catch (error) {
+      configuredPerception?.abort?.();
+      configuredClient?.abort?.();
+      if (!configuredClient?.abort && configuredClient?.stop) {
+        void configuredClient.stop({ timeoutMs: 0 });
+      }
+      throw error;
     }
+    perceptionClient = configuredPerception;
+    client = configuredClient;
+    requireStartActive();
     status = "ready";
     emitEnvelope("ready", {
       routeId: route.id,
+      taskKind,
       inputSampleRate,
       model: route.frontendModel || route.model || route.perceptionModel,
       ...(route.backendModel ? { backendModel: route.backendModel } : {}),
+      ...(perceptionClient
+        ? {
+            perception: {
+              provider: perceptionClient.provider,
+              model: perceptionClient.model,
+              inputSampleRate: perceptionClient.sampleRate,
+              location: "loopback-sidecar",
+            },
+          }
+        : {}),
+      companionBinding:
+        taskKind === TASK_KINDS.safeLocalTools
+          ? {
+              schemaVersion: 1,
+              grantProfileId: capabilitySession.grantProfileId,
+              providerInstructionsSha256: createHash("sha256")
+                .update(providerInstructions, "utf8")
+                .digest("hex"),
+              providerToolCatalogSha256,
+            }
+          : {
+              ...GENERAL_MEETING_COMPANION_BINDING,
+              providerInstructionsSha256: createHash("sha256")
+                .update(providerInstructions, "utf8")
+                .digest("hex"),
+            },
+      ...(taskKind === TASK_KINDS.safeLocalTools
+        ? {
+            capability: {
+              grantProfileId: capabilitySession.grantProfileId,
+              providerTools: [...safeProviderToolNames],
+            },
+          }
+        : {}),
     });
     return { ok: true, status };
   }
@@ -1016,25 +1951,92 @@ export function createSessionController(options = {}) {
         fatal: true,
       });
     }
-    const forwarded = route.kind === "direct-live-audio";
-    if (forwarded) client.sendAudio(pcm);
+    const audioTarget = route.kind === "transcript-cascade" ? perceptionClient : client;
+    const forwarded = Boolean(audioTarget);
+    if (audioTarget) audioTarget.sendAudio(pcm);
+    if (onPcmChunk) {
+      try {
+        onPcmChunk(Buffer.from(pcm), {
+          runId,
+          sessionId,
+          sequence,
+          sampleRate: inputSampleRate,
+        });
+      } catch {
+        // Optional local diagnostics must never change provider transport behavior.
+      }
+    }
+    for (let offset = 0; offset < pcm.byteLength; offset += 2) {
+      const sample = pcm.readInt16LE(offset) / 32768;
+      const absolute = Math.abs(sample);
+      audioSampleCount += 1;
+      if (absolute > 0) audioNonZeroSampleCount += 1;
+      if (absolute >= 0.005) audioNonSilentSampleCount += 1;
+      audioSumSquares += sample * sample;
+      audioPeak = Math.max(audioPeak, absolute);
+    }
+    audioSha256.update(pcm);
     audioBytes += pcm.byteLength;
     nextAudioSequence += 1;
-    emitEnvelope("event", {
-      event: { type: "audio_receipt", sequence, byteLength: pcm.byteLength, forwarded },
-    });
+    // The rolling byte count and SHA bind input exactly; retaining one receipt
+    // per audio frame would evict the semantically important end-of-run events.
+    emitEnvelope(
+      "event",
+      { event: { type: "audio_receipt", sequence, byteLength: pcm.byteLength, forwarded } },
+      { record: false },
+    );
     return { ok: true, sequence };
   }
 
   function finishInput(message) {
     requireActiveIdentity(message);
     if (audioFinished) return { ok: true, alreadyFinished: true };
-    if (typeof client.finishInput === "function") client.finishInput();
+    if (route.kind === "direct-live-audio" && typeof client.finishInput === "function") {
+      client.finishInput();
+    }
+    finalizedAudioSha256 = audioSha256.digest("hex");
     audioFinished = true;
     emitEnvelope("event", {
-      event: { type: "input_finished", audioChunks: nextAudioSequence, audioBytes },
+      event: {
+        type: "input_finished",
+        audioChunks: nextAudioSequence,
+        audioBytes,
+        audioEnergy: audioEnergySnapshot(),
+      },
     });
     return { ok: true, alreadyFinished: false };
+  }
+
+  function finalizeCascadePerception(timeoutMs = CASCADE_PERCEPTION_FINALIZE_TIMEOUT_MS) {
+    if (perceptionFinalizePromise) return perceptionFinalizePromise;
+    perceptionFinalizePromise = (async () => {
+      if (route?.kind !== "transcript-cascade" || !perceptionClient) {
+        return { required: route?.kind === "transcript-cascade", drained: false };
+      }
+      const boundedTimeoutMs = Math.min(
+        CASCADE_PERCEPTION_FINALIZE_TIMEOUT_MS,
+        Math.max(1, timeoutMs),
+      );
+      const finalized = await settleWithTimeout(
+        perceptionClient.finalize({ timeoutMs: boundedTimeoutMs }),
+        boundedTimeoutMs,
+      );
+      if (finalized.timedOut) {
+        perceptionClient.abort();
+        return { required: true, drained: false, timedOut: true };
+      }
+      if (finalized.error) {
+        perceptionClient.abort();
+        return {
+          required: true,
+          drained: false,
+          timedOut: false,
+          error: errorDetail(finalized.error, secrets).code,
+        };
+      }
+      return { required: true, ...sanitize(finalized.value, secrets) };
+    })();
+    return perceptionFinalizePromise;
   }
 
   async function submitFinalTranscript(message) {
@@ -1048,7 +2050,7 @@ export function createSessionController(options = {}) {
         "Finish audio before submitting final transcript",
       );
     }
-    if (!actionState || sourceAudioStartedAtMs === null) {
+    if ((!actionState && !generalMeetingExecutor) || sourceAudioStartedAtMs === null) {
       throw new ProtocolError(
         "source_audio_not_started",
         "Record source audio start before submitting the final transcript",
@@ -1084,7 +2086,16 @@ export function createSessionController(options = {}) {
         "Cumulative transcript timing must cover the decision anchor",
       );
     }
+    const perception = await finalizeCascadePerception();
+    if (!perception.drained || perceptionFailure) {
+      throw new ProtocolError(
+        "perception_finalize_failed",
+        "Cascade perception did not finalize before transcript submission",
+      );
+    }
+    requireActiveIdentity(message);
     nextTranscriptSequence += 1;
+    cascadeTranscriptSource = "external";
     const result = await client.submitFinalTranscript(message.text, {
       startMs,
       endMs,
@@ -1092,9 +2103,504 @@ export function createSessionController(options = {}) {
       correlationId: `${sessionId}:transcript:${sequence}`,
     });
     emitEnvelope("event", {
-      event: { type: "transcript_submitted", sequence, startMs, endMs },
+      event: {
+        type: "transcript_submitted",
+        sequence,
+        startMs,
+        endMs,
+        source: cascadeTranscriptSource,
+      },
     });
     return { ok: true, result: sanitize(result, secrets) };
+  }
+
+  async function drainToolCallChain(timeoutMs) {
+    const started = performance.now();
+    while (true) {
+      const pending = [...toolCalls.values()].map((entry) => entry.promise);
+      if (!pending.length) return { drained: true, timedOut: false, count: 0 };
+      const remaining = Math.max(1, timeoutMs - Math.round(performance.now() - started));
+      const settled = await settleWithTimeout(Promise.allSettled(pending), remaining);
+      if (settled.timedOut) {
+        return { drained: false, timedOut: true, count: pending.length };
+      }
+      if (toolCalls.size === pending.length) {
+        return { drained: true, timedOut: false, count: pending.length };
+      }
+    }
+  }
+
+  function requestSafeLocalCompletion({ text, intent, relatedCallId = null, verifiedResult }) {
+    if (safeLocalCompletionRequested) return true;
+    try {
+      const completion = requestCommunication({
+        kind: "completion",
+        text,
+        intent,
+        relatedCallId,
+        verifiedResult,
+      });
+      safeLocalCompletionRequested = Boolean(completion);
+      return safeLocalCompletionRequested;
+    } catch (error) {
+      emitError(error);
+      return false;
+    }
+  }
+
+  async function finalizeSafeLocalTask(timeoutMs) {
+    if (taskKind !== TASK_KINDS.safeLocalTools) {
+      return { required: false, ready: true, timedOut: false };
+    }
+    if (safeLocalWorkbookFailure) {
+      return {
+        required: true,
+        ready: false,
+        timedOut: false,
+        reason: "latest_workbook_update_failed",
+      };
+    }
+    if (lastSafeLocalWorkbookArguments) {
+      const applicationInvocationId = capabilitySession.allocateApplicationInvocationId();
+      const finalized = await settleWithTimeout(
+        capabilitySession.invokeProviderTool({
+          name: SAFE_LOCAL_WORKBOOK_TOOL,
+          arguments: lastSafeLocalWorkbookArguments,
+          applicationInvocationId,
+          signal: capabilityAbortController.signal,
+        }),
+        Math.max(1, timeoutMs),
+      );
+      if (finalized.timedOut) {
+        capabilityAbortController.abort();
+        return { required: true, ready: false, timedOut: true, reason: "finalization_timeout" };
+      }
+      if (finalized.error) {
+        const code =
+          typeof finalized.error?.code === "string" && finalized.error.code
+            ? finalized.error.code
+            : "capability_finalization_failed";
+        safeLocalWorkbookFailure = true;
+        capabilityExecutions.push({
+          phase: "application_finalization",
+          providerCallId: null,
+          applicationInvocationId,
+          name: SAFE_LOCAL_WORKBOOK_TOOL,
+          completedAtMs: readNow(),
+          ok: false,
+          code,
+          mutationApplied: false,
+        });
+        emitEnvelope("event", {
+          event: {
+            type: "tool_execution",
+            source: "application_finalization",
+            name: SAFE_LOCAL_WORKBOOK_TOOL,
+            applicationInvocationId,
+            mutationApplied: false,
+            resultCode: code,
+          },
+        });
+        try {
+          requestCommunication({
+            kind: "failure",
+            text: "I couldn’t verify the saved workbook, so I’m not reporting it as complete.",
+            intent: SAFE_LOCAL_WORKBOOK_TOOL,
+          });
+        } catch (communicationError) {
+          emitError(communicationError);
+        }
+        return { required: true, ready: false, timedOut: false, reason: code };
+      }
+
+      const outcome = finalized.value;
+      const verified =
+        outcome?.ok === true &&
+        outcome.capabilityId === SAFE_LOCAL_WORKBOOK_TOOL &&
+        outcome.verification?.ok === true &&
+        typeof outcome.value?.path === "string" &&
+        outcome.value.finalized === true &&
+        outcome.verification.path === outcome.value.path &&
+        outcome.verification.sha256 === outcome.value.sha256 &&
+        outcome.verification.digest === outcome.value.verificationDigest;
+      if (!verified) {
+        safeLocalWorkbookFailure = true;
+        return {
+          required: true,
+          ready: false,
+          timedOut: false,
+          reason: "capability_receipt_invalid",
+        };
+      }
+      capabilityExecutions.push({
+        phase: "application_finalization",
+        providerCallId: null,
+        applicationInvocationId,
+        name: SAFE_LOCAL_WORKBOOK_TOOL,
+        capabilityId: outcome.capabilityId,
+        completedAtMs: outcome.completedAtMs,
+        ok: true,
+        mutationApplied: true,
+        verification: clone(outcome.verification),
+        value: clone(outcome.value),
+      });
+      emitEnvelope("event", {
+        event: {
+          type: "tool_execution",
+          source: "application_finalization",
+          name: SAFE_LOCAL_WORKBOOK_TOOL,
+          applicationInvocationId,
+          committedAtMs: outcome.completedAtMs,
+          mutationApplied: true,
+          resultCode: "capability_verified",
+          verification: outcome.verification,
+        },
+      });
+      safeLocalTerminalVerified = true;
+      requestSafeLocalCompletion({
+        text: safeLocalWorkbookCompletion(outcome.value),
+        intent: SAFE_LOCAL_WORKBOOK_TOOL,
+        verifiedResult: {
+          path: outcome.value.path,
+          bytes: outcome.value.bytes,
+          sha256: outcome.value.sha256,
+          revision: outcome.value.revision,
+          rowCount: outcome.verification.rowCount,
+          verificationDigest: outcome.verification.digest,
+        },
+      });
+      return { required: true, ready: safeLocalCompletionRequested, timedOut: false };
+    }
+
+    if (lastSafeLocalSearchOutcome?.verification?.ok === true) {
+      safeLocalTerminalVerified = true;
+      requestSafeLocalCompletion({
+        text: safeLocalSearchCompletion(lastSafeLocalSearchOutcome),
+        intent: SAFE_LOCAL_SEARCH_TOOL,
+        verifiedResult: {
+          matches: clone(lastSafeLocalSearchOutcome.value.matches),
+          resultCount: lastSafeLocalSearchOutcome.verification.resultCount,
+          digest: lastSafeLocalSearchOutcome.verification.digest,
+        },
+      });
+      return { required: true, ready: safeLocalCompletionRequested, timedOut: false };
+    }
+    return {
+      required: true,
+      ready: false,
+      timedOut: false,
+      reason: "no_verified_capability_result",
+    };
+  }
+
+  function generalMeetingCallsComplete() {
+    return (
+      taskKind === TASK_KINDS.generalMeetingCompanion &&
+      generalMeetingExecutor?.snapshot()?.committedCalls?.length === allowedCalls.length
+    );
+  }
+
+  function generalMeetingToolNamesComplete(expectedNames) {
+    const remainingNames = [...expectedNames];
+    const committedNames = (generalMeetingExecutor?.snapshot()?.committedCalls || []).map(
+      (entry) => entry.name,
+    );
+    for (const name of committedNames) {
+      const index = remainingNames.indexOf(name);
+      if (index >= 0) remainingNames.splice(index, 1);
+    }
+    return remainingNames.length === 0;
+  }
+
+  function verifiedCommittedReceipts() {
+    const committed = generalMeetingExecutor?.snapshot()?.committedCalls;
+    if (!Array.isArray(committed)) return [];
+    return committed.map((entry) => ({
+      name: entry.name,
+      receipt: clone(entry.receipt),
+    }));
+  }
+
+  async function reconcileGptLiveEndOfInput(timeoutMs) {
+    const startedAt = performance.now();
+    const remaining = (reserveMs = 0) =>
+      Math.max(1, timeoutMs - Math.round(performance.now() - startedAt) - reserveMs);
+    if (taskKind !== TASK_KINDS.generalMeetingCompanion || route?.id !== "openai-live-delegated") {
+      return { required: false, attempted: false };
+    }
+    if (typeof client?.waitForInputTranscriptQuiescence !== "function") {
+      const error = new ProtocolError(
+        "transcript_quiescence_unavailable",
+        "GPT-Live cannot reconcile before its input transcript becomes quiet",
+      );
+      emitError(error);
+      return { required: true, attempted: false, ready: false, error: error.code };
+    }
+    const quiescenceTimeoutMs = Math.min(GPT_LIVE_TRANSCRIPT_QUIESCENCE_TIMEOUT_MS, remaining());
+    const quiescence = await settleWithTimeout(
+      client.waitForInputTranscriptQuiescence({ timeoutMs: quiescenceTimeoutMs }),
+      quiescenceTimeoutMs,
+    );
+    if (
+      quiescence.timedOut ||
+      quiescence.error ||
+      quiescence.value?.drained === false ||
+      quiescence.value?.quiet !== true
+    ) {
+      const code =
+        quiescence.timedOut || quiescence.value?.timedOut
+          ? "transcript_quiescence_timeout"
+          : quiescence.error
+            ? errorDetail(quiescence.error, secrets).code
+            : "transcript_quiescence_incomplete";
+      emitError(
+        new ProtocolError(
+          code,
+          "GPT-Live input transcript did not become quiet before reconciliation",
+        ),
+      );
+      return {
+        required: true,
+        attempted: false,
+        ready: false,
+        timedOut: quiescence.timedOut || quiescence.value?.timedOut === true,
+        error: code,
+      };
+    }
+    if (typeof client?.waitForNativeDelegatedResponses !== "function") {
+      const error = new ProtocolError(
+        "native_delegated_response_drain_unavailable",
+        "GPT-Live cannot reconcile before its delegated Responses work is terminal",
+      );
+      emitError(error);
+      return {
+        required: true,
+        attempted: false,
+        ready: false,
+        timedOut: false,
+        error: error.code,
+        quiescence: quiescence.value,
+      };
+    }
+    const nativeResponseTimeoutMs = remaining();
+    const nativeResponseWait = await settleWithTimeout(
+      client.waitForNativeDelegatedResponses({ timeoutMs: nativeResponseTimeoutMs }),
+      nativeResponseTimeoutMs,
+    );
+    const nativeResponses = nativeResponseWait.value || {
+      drained: false,
+      timedOut: nativeResponseWait.timedOut === true,
+    };
+    if (
+      nativeResponseWait.timedOut ||
+      nativeResponseWait.error ||
+      nativeResponses.drained !== true
+    ) {
+      const code =
+        nativeResponseWait.timedOut || nativeResponses.timedOut
+          ? "native_delegated_response_timeout"
+          : nativeResponseWait.error
+            ? errorDetail(nativeResponseWait.error, secrets, "native_delegated_response_failed")
+                .code
+            : "native_delegated_response_incomplete";
+      emitError(
+        new ProtocolError(
+          code,
+          "GPT-Live delegated Responses work did not reach a terminal event before reconciliation",
+        ),
+      );
+      return {
+        required: true,
+        attempted: false,
+        ready: false,
+        timedOut: nativeResponseWait.timedOut || nativeResponses.timedOut === true,
+        error: code,
+        quiescence: quiescence.value,
+        nativeResponses,
+      };
+    }
+    const expectedNames = allowedCalls.map((call) => call.name);
+    const concreteExpectedNames = expectedNames.filter((name) => name !== "create_meeting_summary");
+    const summaryExpected = expectedNames.includes("create_meeting_summary");
+    const skippedPhase = (reason) => ({
+      attempted: false,
+      skipped: true,
+      reason,
+      freshRequest: true,
+      model: route.reconciliationModel ?? null,
+      reasoningEffort: route.reconciliationReasoningEffort ?? null,
+      responseSteps: 0,
+      toolResults: 0,
+    });
+    const phases = {
+      concrete: skippedPhase("not_needed"),
+      summary: skippedPhase(summaryExpected ? "not_needed" : "summary_not_expected"),
+    };
+    const reconciliationWasRequired = !generalMeetingCallsComplete();
+    const result = (overrides = {}) => ({
+      required: reconciliationWasRequired,
+      attempted: phases.concrete.attempted || phases.summary.attempted,
+      ready: generalMeetingCallsComplete(),
+      timedOut: phases.concrete.timedOut === true || phases.summary.timedOut === true,
+      quiescence: quiescence.value,
+      nativeResponses,
+      phases,
+      freshRequest: true,
+      model: route.reconciliationModel ?? null,
+      reasoningEffort: route.reconciliationReasoningEffort ?? null,
+      responseSteps: (phases.concrete.responseSteps || 0) + (phases.summary.responseSteps || 0),
+      toolResults: (phases.concrete.toolResults || 0) + (phases.summary.toolResults || 0),
+      ...overrides,
+    });
+    if (generalMeetingCallsComplete()) {
+      phases.concrete = skippedPhase("already_complete");
+      phases.summary = skippedPhase("already_complete");
+      return result({ required: false, attempted: false, ready: true, alreadyComplete: true });
+    }
+
+    if (!generalMeetingToolNamesComplete(concreteExpectedNames)) {
+      if (typeof client?.reconcileConcreteEndOfInput !== "function") {
+        const error = new ProtocolError(
+          "concrete_reconciliation_unavailable",
+          "GPT-Live concrete end-of-input reconciliation is unavailable",
+        );
+        emitError(error);
+        phases.concrete = {
+          ...skippedPhase(error.code),
+          skipped: false,
+          error: error.code,
+        };
+        phases.summary = skippedPhase("concrete_incomplete");
+        return result({ ready: false, error: error.code });
+      }
+      const concrete = await settleWithTimeout(
+        client.reconcileConcreteEndOfInput({
+          committedReceipts: verifiedCommittedReceipts(),
+          nativeResponseTimeoutMs: remaining(),
+        }),
+        remaining(Math.min(500, Math.floor(timeoutMs / 4))),
+      );
+      if (concrete.timedOut || concrete.error) {
+        if (concrete.timedOut) providerAbortController.abort();
+        const progress = concrete.timedOut
+          ? { responseSteps: 0, toolResults: 0 }
+          : reconciliationErrorProgress(concrete.error);
+        const detail = concrete.timedOut
+          ? {
+              code: "concrete_reconciliation_timeout",
+              message: "GPT-Live concrete reconciliation timed out",
+            }
+          : errorDetail(concrete.error, secrets, "concrete_reconciliation_failed");
+        emitError(new ProtocolError(detail.code, detail.message));
+        phases.concrete = {
+          attempted: true,
+          skipped: false,
+          freshRequest: true,
+          ready: false,
+          timedOut: concrete.timedOut === true,
+          error: detail.code,
+          model: route.reconciliationModel ?? null,
+          reasoningEffort: route.reconciliationReasoningEffort ?? null,
+          responseSteps: progress.responseSteps,
+          toolResults: progress.toolResults,
+        };
+        phases.summary = skippedPhase("concrete_failed");
+        return result({ ready: false, error: detail.code });
+      }
+      const toolDrain = await drainToolCallChain(remaining());
+      phases.concrete = {
+        attempted: true,
+        skipped: false,
+        freshRequest: true,
+        ready: generalMeetingToolNamesComplete(concreteExpectedNames) && toolDrain.drained,
+        timedOut: toolDrain.timedOut,
+        toolDrain,
+        model: concrete.value?.model ?? route.reconciliationModel ?? null,
+        reasoningEffort:
+          concrete.value?.reasoningEffort ?? route.reconciliationReasoningEffort ?? null,
+        responseSteps: concrete.value?.responseSteps ?? null,
+        toolResults: Array.isArray(concrete.value?.toolResults)
+          ? concrete.value.toolResults.length
+          : 0,
+      };
+      if (!phases.concrete.ready) {
+        phases.summary = skippedPhase("concrete_incomplete");
+        return result({ ready: false, error: "concrete_reconciliation_incomplete" });
+      }
+    } else {
+      phases.concrete = skippedPhase(
+        concreteExpectedNames.length ? "concrete_already_complete" : "no_concrete_expected",
+      );
+    }
+
+    if (summaryExpected && !generalMeetingToolNamesComplete(["create_meeting_summary"])) {
+      if (typeof client?.reconcileSummaryEndOfInput !== "function") {
+        const error = new ProtocolError(
+          "summary_reconciliation_unavailable",
+          "GPT-Live summary reconciliation is unavailable",
+        );
+        emitError(error);
+        phases.summary = { ...skippedPhase(error.code), skipped: false, error: error.code };
+        return result({ ready: false, error: error.code });
+      }
+      const summary = await settleWithTimeout(
+        client.reconcileSummaryEndOfInput({
+          committedReceipts: verifiedCommittedReceipts(),
+          nativeResponseTimeoutMs: remaining(),
+        }),
+        remaining(Math.min(500, Math.floor(timeoutMs / 4))),
+      );
+      if (summary.timedOut || summary.error) {
+        if (summary.timedOut) providerAbortController.abort();
+        const progress = summary.timedOut
+          ? { responseSteps: 0, toolResults: 0 }
+          : reconciliationErrorProgress(summary.error);
+        const detail = summary.timedOut
+          ? {
+              code: "summary_reconciliation_timeout",
+              message: "GPT-Live summary reconciliation timed out",
+            }
+          : errorDetail(summary.error, secrets, "summary_reconciliation_failed");
+        emitError(new ProtocolError(detail.code, detail.message));
+        phases.summary = {
+          attempted: true,
+          skipped: false,
+          freshRequest: true,
+          ready: false,
+          timedOut: summary.timedOut === true,
+          error: detail.code,
+          model: route.reconciliationModel ?? null,
+          reasoningEffort: route.reconciliationReasoningEffort ?? null,
+          responseSteps: progress.responseSteps,
+          toolResults: progress.toolResults,
+        };
+        return result({ ready: false, error: detail.code });
+      }
+      const toolDrain = await drainToolCallChain(remaining());
+      phases.summary = {
+        attempted: true,
+        skipped: false,
+        freshRequest: true,
+        ready: generalMeetingToolNamesComplete(["create_meeting_summary"]) && toolDrain.drained,
+        timedOut: toolDrain.timedOut,
+        toolDrain,
+        model: summary.value?.model ?? route.reconciliationModel ?? null,
+        reasoningEffort:
+          summary.value?.reasoningEffort ?? route.reconciliationReasoningEffort ?? null,
+        responseSteps: summary.value?.responseSteps ?? null,
+        toolResults: Array.isArray(summary.value?.toolResults)
+          ? summary.value.toolResults.length
+          : 0,
+      };
+      if (!phases.summary.ready) {
+        return result({ ready: false, error: "summary_reconciliation_incomplete" });
+      }
+    } else {
+      phases.summary = skippedPhase(
+        summaryExpected ? "summary_already_complete" : "summary_not_expected",
+      );
+    }
+    return result({ required: true, ready: generalMeetingCallsComplete() });
   }
 
   function snapshot() {
@@ -1104,6 +2610,24 @@ export function createSessionController(options = {}) {
       runId,
       sessionId,
       fixtureId,
+      taskKind,
+      applicationContext,
+      companionBinding:
+        taskKind === TASK_KINDS.safeLocalTools && capabilitySession
+          ? {
+              schemaVersion: 1,
+              grantProfileId: capabilitySession.grantProfileId,
+              providerInstructionsSha256: createHash("sha256")
+                .update(providerInstructions, "utf8")
+                .digest("hex"),
+              providerToolCatalogSha256,
+            }
+          : {
+              ...GENERAL_MEETING_COMPANION_BINDING,
+              providerInstructionsSha256: createHash("sha256")
+                .update(providerInstructions, "utf8")
+                .digest("hex"),
+            },
       routeId: route?.id || null,
       status,
       startedAtMs,
@@ -1114,10 +2638,33 @@ export function createSessionController(options = {}) {
       input: {
         audioChunks: nextAudioSequence,
         audioBytes,
+        pcmSha256: finalizedAudioSha256,
         audioFinished,
+        audioEnergy: audioEnergySnapshot(),
         finalTranscripts: nextTranscriptSequence,
+        finalTranscriptSource: cascadeTranscriptSource,
       },
-      action: actionState?.snapshot() || null,
+      perception: perceptionClient?.snapshot?.() || null,
+      action:
+        taskKind === TASK_KINDS.generalMeetingCompanion
+          ? generalMeetingExecutor?.snapshot() || null
+          : actionState?.snapshot() || null,
+      ...(taskKind === TASK_KINDS.safeLocalTools
+        ? {
+            capability: {
+              runId: capabilityRunId,
+              acknowledged: safeLocalAcknowledged,
+              terminalVerified: safeLocalTerminalVerified,
+              completionRequested: safeLocalCompletionRequested,
+              writeAttempted: safeLocalWriteAttempted,
+              latestWorkbookUpdateFailed: safeLocalWorkbookFailure,
+              abortRequested: capabilityAbortController.signal.aborted,
+              providerTools: [...safeProviderToolNames],
+              executions: capabilityExecutions.map((execution) => clone(execution)),
+              session: capabilitySession?.snapshot?.() || null,
+            },
+          }
+        : {}),
       events,
       communications,
       counters: {
@@ -1126,6 +2673,8 @@ export function createSessionController(options = {}) {
         pendingCommunications: communicationWaiters.size,
         droppedEvents,
         droppedCommunications,
+        providerEvents: { ...providerEventCounts },
+        generatedAudioBytesDropped,
       },
     });
   }
@@ -1136,31 +2685,132 @@ export function createSessionController(options = {}) {
     stopPromise = (async () => {
       status = "stopping";
       const stopStartedAt = performance.now();
+      const stopTimeoutLimitMs =
+        taskKind === TASK_KINDS.generalMeetingCompanion
+          ? GENERAL_MEETING_STOP_TIMEOUT_MS
+          : limits.stopTimeoutMs;
       const timeoutMs = Math.min(
         Number.isSafeInteger(message?.timeoutMs) && message.timeoutMs > 0
           ? message.timeoutMs
-          : limits.stopTimeoutMs,
-        limits.stopTimeoutMs,
+          : stopTimeoutLimitMs,
+        stopTimeoutLimitMs,
       );
-      if (!audioFinished && typeof client?.finishInput === "function") {
+      if (!audioFinished) {
         try {
-          client.finishInput();
+          if (route?.kind === "direct-live-audio" && typeof client?.finishInput === "function") {
+            client.finishInput();
+          }
+          finalizedAudioSha256 = audioSha256.digest("hex");
           audioFinished = true;
         } catch (error) {
           emitError(new ProtocolError("finish_input_failed", errorDetail(error, secrets).message));
         }
       }
+      let perception = { required: route?.kind === "transcript-cascade", drained: true };
+      if (route?.kind === "transcript-cascade" && perceptionClient) {
+        const perceptionTimeoutMs = Math.min(
+          CASCADE_PERCEPTION_FINALIZE_TIMEOUT_MS,
+          Math.max(1, timeoutMs - Math.round(performance.now() - stopStartedAt)),
+        );
+        perception = await finalizeCascadePerception(perceptionTimeoutMs);
+      }
+      if (
+        route?.kind === "transcript-cascade" &&
+        nextTranscriptSequence === 0 &&
+        perception.drained === true &&
+        !perceptionFailure
+      ) {
+        const transcript = String(perception.finalText || "").trim();
+        const endMs = inputSampleRate ? Math.round((audioBytes * 1000) / (2 * inputSampleRate)) : 0;
+        if (
+          transcript &&
+          sourceAudioStartedAtMs !== null &&
+          endMs >= decisionAnchorEndMs &&
+          typeof client?.submitFinalTranscript === "function"
+        ) {
+          nextTranscriptSequence += 1;
+          cascadeTranscriptSource = "sidecar-perception";
+          const reasoningTimeoutMs = Math.max(
+            1,
+            timeoutMs - Math.round(performance.now() - stopStartedAt),
+          );
+          const submitted = await settleWithTimeout(
+            client.submitFinalTranscript(transcript, {
+              startMs: 0,
+              endMs,
+              correlation: { runId, sessionId, transcriptSequence: 0 },
+              correlationId: `${sessionId}:transcript:0`,
+            }),
+            reasoningTimeoutMs,
+          );
+          if (submitted.timedOut) {
+            providerAbortController.abort();
+            perception = { ...perception, reasoningTimedOut: true };
+          } else if (submitted.error) {
+            perception = {
+              ...perception,
+              reasoningError: errorDetail(submitted.error, secrets).code,
+            };
+          } else {
+            emitEnvelope("event", {
+              event: {
+                type: "transcript_submitted",
+                sequence: 0,
+                startMs: 0,
+                endMs,
+                source: cascadeTranscriptSource,
+              },
+            });
+          }
+        }
+      }
+      let reconciliation = { required: false, attempted: false };
+      if (
+        taskKind === TASK_KINDS.generalMeetingCompanion &&
+        route?.id === "openai-live-delegated" &&
+        audioFinished &&
+        sourceAudioStartedAtMs !== null
+      ) {
+        reconciliation = await reconcileGptLiveEndOfInput(
+          Math.max(1, timeoutMs - Math.round(performance.now() - stopStartedAt)),
+        );
+      }
       let outcome = { ready: true, timedOut: false, required: false };
-      if (route?.kind === "direct-live-audio" && audioFinished && sourceAudioStartedAtMs !== null) {
+      if (reconciliation.required === true && reconciliation.ready !== true) {
         outcome = {
-          ...(await waitForExpectedOutcome(Math.max(1, timeoutMs - 750))),
+          ready: false,
+          timedOut: reconciliation.timedOut === true,
+          required: true,
+          reason: reconciliation.error || "end_of_input_reconciliation_incomplete",
+        };
+      } else if (
+        taskKind !== TASK_KINDS.safeLocalTools &&
+        audioFinished &&
+        sourceAudioStartedAtMs !== null &&
+        (route?.kind === "direct-live-audio" || nextTranscriptSequence > 0)
+      ) {
+        outcome = {
+          ...(await waitForExpectedOutcome(
+            Math.max(1, timeoutMs - Math.round(performance.now() - stopStartedAt) - 500),
+          )),
           required: true,
         };
+      } else if (route?.kind === "transcript-cascade") {
+        outcome = {
+          ready: false,
+          timedOut: false,
+          required: true,
+          reason: perceptionFailure ? "perception_failed" : "final_transcript_unavailable",
+        };
       }
-      const providerTimeoutMs = Math.max(
-        250,
+      const providerRemainingMs = Math.max(
+        1,
         timeoutMs - Math.round(performance.now() - stopStartedAt),
       );
+      const providerTimeoutMs =
+        taskKind === TASK_KINDS.safeLocalTools
+          ? Math.max(1, providerRemainingMs - Math.min(5_000, Math.floor(timeoutMs / 2)))
+          : Math.max(250, providerRemainingMs);
       let provider = { drained: true, timedOut: false };
       try {
         if (typeof client?.stop === "function") {
@@ -1168,6 +2818,46 @@ export function createSessionController(options = {}) {
         }
       } catch (error) {
         provider = { drained: false, timedOut: false, error: errorDetail(error, secrets).code };
+      }
+      let capabilityDrain = { required: false, drained: true, timedOut: false, count: 0 };
+      let capabilityFinalization = { required: false, ready: true, timedOut: false };
+      if (taskKind === TASK_KINDS.safeLocalTools) {
+        const callDrainTimeoutMs = Math.max(
+          1,
+          timeoutMs - Math.round(performance.now() - stopStartedAt),
+        );
+        capabilityDrain = {
+          required: true,
+          ...(await drainToolCallChain(callDrainTimeoutMs)),
+        };
+        const finalizationTimeoutMs = Math.max(
+          1,
+          timeoutMs - Math.round(performance.now() - stopStartedAt),
+        );
+        capabilityFinalization =
+          provider.drained !== false && !provider.timedOut && capabilityDrain.drained
+            ? await finalizeSafeLocalTask(finalizationTimeoutMs)
+            : {
+                required: true,
+                ready: false,
+                timedOut: provider.timedOut || capabilityDrain.timedOut,
+                reason: provider.timedOut ? "provider_not_drained" : "capability_calls_not_drained",
+              };
+        if (capabilityFinalization.ready) {
+          outcome = {
+            ...(await waitForExpectedOutcome(
+              Math.max(1, timeoutMs - Math.round(performance.now() - stopStartedAt)),
+            )),
+            required: true,
+          };
+        } else {
+          outcome = {
+            ready: false,
+            timedOut: capabilityFinalization.timedOut === true,
+            required: true,
+            reason: capabilityFinalization.reason || "capability_finalization_incomplete",
+          };
+        }
       }
       const pendingDeliveries = [...communicationWaiters.values()].map((waiter) => waiter.delivery);
       const communicationTimeoutMs = Math.max(
@@ -1177,6 +2867,13 @@ export function createSessionController(options = {}) {
       const communicationsDrained = await waitForAll(pendingDeliveries, communicationTimeoutMs);
       if (!communicationsDrained.drained) cancelPendingCommunications("session_stop_timeout");
       if (provider.timedOut && typeof client?.abort === "function") client.abort();
+      if (provider.timedOut) providerAbortController.abort();
+      if (taskKind === TASK_KINDS.safeLocalTools && !capabilityAbortController.signal.aborted) {
+        capabilityAbortController.abort();
+      }
+      if (taskKind === TASK_KINDS.generalMeetingCompanion) {
+        generalMeetingExecutor?.stop();
+      }
       status = "closed";
       const finalSnapshot = snapshot();
       emitEnvelope(
@@ -1185,31 +2882,90 @@ export function createSessionController(options = {}) {
           reason: "stopped",
           drain: {
             outcome,
+            perception,
+            reconciliation,
             provider: sanitize(provider, secrets),
             communications: communicationsDrained,
+            ...(taskKind === TASK_KINDS.safeLocalTools
+              ? {
+                  capabilities: {
+                    calls: capabilityDrain,
+                    finalization: capabilityFinalization,
+                  },
+                }
+              : {}),
           },
           snapshot: finalSnapshot,
         },
         { record: false },
       );
+      terminalCompleteEmitted = true;
       return { provider, communications: communicationsDrained, snapshot: finalSnapshot };
     })();
     return stopPromise;
   }
 
   function abort({ sendComplete = true, reason = "aborted" } = {}) {
+    if (abortPromise) return abortPromise;
     if (["aborted", "closed"].includes(status)) return snapshot();
     status = "aborted";
     cancelPendingCommunications(reason);
     cancelOutcomeWaiters();
+    providerAbortController.abort();
+    capabilityAbortController.abort();
+    perceptionClient?.abort?.();
+    if (taskKind === TASK_KINDS.generalMeetingCompanion) {
+      generalMeetingExecutor?.stop();
+    }
     if (typeof client?.abort === "function") client.abort();
+    else if (typeof client?.stop === "function") void client.stop({ timeoutMs: 0 });
+
+    if (taskKind === TASK_KINDS.safeLocalTools) {
+      abortPromise = (async () => {
+        const capabilityDrain = await drainToolCallChain(limits.stopTimeoutMs);
+        cancelPendingCommunications(reason);
+        const finalSnapshot = snapshot();
+        if (sendComplete && runId && sessionId) {
+          emitEnvelope(
+            "complete",
+            {
+              reason: "aborted",
+              drain: {
+                perception: { drained: false },
+                provider: { drained: false },
+                communications: { drained: communicationWaiters.size === 0 },
+                capabilities: {
+                  calls: { required: true, ...capabilityDrain },
+                  finalization: {
+                    required: true,
+                    ready: false,
+                    timedOut: false,
+                    reason: "aborted",
+                  },
+                },
+              },
+              snapshot: finalSnapshot,
+            },
+            { record: false },
+          );
+          terminalCompleteEmitted = true;
+        }
+        return finalSnapshot;
+      })();
+      return abortPromise;
+    }
+
     const finalSnapshot = snapshot();
     if (sendComplete && runId && sessionId) {
       emitEnvelope(
         "complete",
         {
           reason: "aborted",
-          drain: { provider: { drained: false }, communications: { drained: false } },
+          drain: {
+            perception: { drained: false },
+            provider: { drained: false },
+            communications: { drained: false },
+          },
           snapshot: finalSnapshot,
         },
         { record: false },
@@ -1240,7 +2996,7 @@ export function createSessionController(options = {}) {
       } else if (common.type === "stop") result = await stop(message);
       else if (common.type === "abort") {
         requireActiveIdentity(message, { allowClosed: true });
-        result = abort();
+        result = await abort();
       } else {
         throw new ProtocolError("unknown_message_type", "Unknown protocol message type");
       }
@@ -1250,7 +3006,9 @@ export function createSessionController(options = {}) {
       const detail = errorDetail(error, secrets);
       detail.fatal ||= startFailure;
       emitError(error, { fatal: detail.fatal });
-      if (detail.fatal && status !== "new") abort({ sendComplete: false, reason: detail.code });
+      if (detail.fatal && status !== "new") {
+        void abort({ sendComplete: false, reason: detail.code });
+      }
       return { ok: false, error: detail };
     }
   }

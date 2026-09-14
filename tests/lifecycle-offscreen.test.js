@@ -223,6 +223,7 @@ function actionStartMessage(routeId = "openai-live-delegated", overrides = {}) {
     keys: {},
     action: {
       routeId,
+      taskKind: "action_item",
       runId: "action-run-1",
       relayUrl: "ws://127.0.0.1:43127/v1/action",
       fixtureId: "action-meeting-v1",
@@ -235,6 +236,10 @@ function actionStartMessage(routeId = "openai-live-delegated", overrides = {}) {
           due_date: "2026-09-18",
         },
       ],
+      applicationContext: {
+        meetingDate: "2026-09-13",
+        participantNames: ["Maya", "Jon", "Priya", "Eli"],
+      },
     },
     ...overrides,
   });
@@ -283,12 +288,18 @@ describe("offscreen capture lifecycle", () => {
       action: {
         status: "ready",
         routeId: "openai-live-delegated",
+        taskKind: "action_item",
         runId: "action-run-1",
         inputSampleRate: 24000,
       },
     });
     const relayOptions = harness.actionRelay.createClient.mock.calls[0][0];
     expect(relayOptions).not.toHaveProperty("apiKey");
+    expect(relayOptions.taskKind).toBe("action_item");
+    expect(relayOptions.applicationContext).toEqual({
+      meetingDate: "2026-09-13",
+      participantNames: ["Maya", "Jon", "Priya", "Eli"],
+    });
 
     for (let index = 1; index <= 100; index++) {
       relayOptions.onEvent({
@@ -394,57 +405,67 @@ describe("offscreen capture lifecycle", () => {
     expect(harness.actionClient.close).toHaveBeenCalledWith({ timeoutMs: 15000 });
   });
 
-  it("finalizes cascade STT before submitting one cumulative transcript and draining actions", async () => {
-    let perceptionOptions;
-    const perception = fakeClient("assemblyai", {
-      model: "universal-3-5-pro",
-      pcmSampleRate: 16000,
-      close: vi.fn(async () => {
-        perceptionOptions.onTranscript({
-          provider: "assemblyai",
-          providerEventKey: "turn-1",
-          text: "Priya owns the migration checklist by Thursday.",
-          isFinal: true,
-        });
-        perceptionOptions.onTranscript({
-          provider: "assemblyai",
-          providerEventKey: "turn-1",
-          text: "Jon owns the migration checklist by Friday September eighteenth.",
-          isFinal: true,
-        });
-        return { timedOut: false };
-      }),
+  it("propagates meeting_summary through the offscreen relay and ready contract", async () => {
+    const harness = createHarness();
+    const start = actionStartMessage();
+    start.action.taskKind = "meeting_summary";
+    start.action.fixtureId = "natural-named-summary-meeting-v1";
+    start.action.decisionAnchor = { endMs: 104670 };
+    const response = await harness.dispatch(start);
+    expect(response).toMatchObject({
+      ok: true,
+      action: {
+        taskKind: "meeting_summary",
+      },
     });
-    const assemblyai = {
-      INPUT_SAMPLE_RATE: 16000,
-      createClient: vi.fn(async (options) => {
-        perceptionOptions = options;
-        return perception;
-      }),
-    };
+    const relayOptions = harness.actionRelay.createClient.mock.calls[0][0];
+    expect(relayOptions.taskKind).toBe("meeting_summary");
+    expect(relayOptions.fixtureId).toBe("natural-named-summary-meeting-v1");
+  });
+
+  it("uses the bounded 120-second drain only for a general meeting companion", async () => {
+    const harness = createHarness();
+    const start = actionStartMessage();
+    start.action.taskKind = "general_meeting_companion";
+    start.action.fixtureId = "un007-elevenlabs-multiaction-clear-v3-selected";
+    start.action.decisionAnchor = { endMs: 108575 };
+    start.action.allowedCalls = [
+      {
+        name: "create_document",
+        applicationRequestId: "general-document",
+        decisionAnchorEndMs: 100000,
+        arguments: {
+          request_id: "general-document",
+          filename: "Decision log.docx",
+          title: "Decision log",
+          purpose: "Record final decisions.",
+          sections: ["Decisions"],
+        },
+      },
+    ];
+    await expect(harness.dispatch(start)).resolves.toMatchObject({
+      ok: true,
+      action: { taskKind: "general_meeting_companion" },
+    });
+    await expect(
+      harness.dispatch({ target: "offscreen", type: "STOP", sessionId: "session-current" }),
+    ).resolves.toEqual({ ok: true, sessionId: "session-current" });
+    expect(harness.actionClient.close).toHaveBeenCalledWith({ timeoutMs: 120000 });
+  });
+
+  it("sends cascade PCM only to the sidecar and never starts or closes local STT", async () => {
+    const assemblyai = { INPUT_SAMPLE_RATE: 16000, createClient: vi.fn() };
     const actionClient = fakeClient("action", {
       model: "assemblyai-cascade",
       audioTransport: "loopback-websocket-pcm16-json",
       pcmSampleRate: 16000,
       inputKind: "captured-tab-pcm16",
       sourceStarted: vi.fn(() => true),
-      finishInput: vi.fn(),
-      sendFinalTranscript: vi.fn(() => 0),
       communicationDelivered: vi.fn(() => true),
       requestSnapshot: vi.fn(),
     });
     const harness = createHarness({ assemblyai, actionClient });
-    await harness.dispatch(
-      actionStartMessage("assemblyai-cascade", {
-        engines: ["assemblyai"],
-        keys: { assemblyai: "provider-key" },
-        action: {
-          ...actionStartMessage("assemblyai-cascade").action,
-          perceptionEngine: "assemblyai",
-          perceptionModel: "universal-3-5-pro",
-        },
-      }),
-    );
+    await harness.dispatch(actionStartMessage("assemblyai-cascade"));
     await harness.dispatch({
       target: "offscreen",
       type: "BRIDGE_PCM",
@@ -458,22 +479,11 @@ describe("offscreen capture lifecycle", () => {
       harness.dispatch({ target: "offscreen", type: "STOP", sessionId: "session-current" }),
     ).resolves.toEqual({ ok: true, sessionId: "session-current" });
 
-    expect(perceptionOptions.model).toBe("universal-3-5-pro");
-    expect(perception.close).toHaveBeenCalledOnce();
-    expect(actionClient.finishInput).toHaveBeenCalledOnce();
-    expect(actionClient.sendFinalTranscript).toHaveBeenCalledOnce();
-    expect(actionClient.sendFinalTranscript).toHaveBeenCalledWith({
-      text: "Jon owns the migration checklist by Friday September eighteenth.",
-      startMs: 0,
-      endMs: 10,
-    });
-    expect(perception.close.mock.invocationCallOrder[0]).toBeLessThan(
-      actionClient.finishInput.mock.invocationCallOrder[0],
-    );
-    expect(actionClient.finishInput.mock.invocationCallOrder[0]).toBeLessThan(
-      actionClient.close.mock.invocationCallOrder[0],
-    );
+    expect(assemblyai.createClient).not.toHaveBeenCalled();
+    expect(actionClient.sendAudio).toHaveBeenCalledOnce();
     expect(actionClient.close).toHaveBeenCalledWith({ timeoutMs: 15000 });
+    const relayOptions = harness.actionRelay.createClient.mock.calls[0][0];
+    expect(relayOptions.connectTimeoutMs).toBe(30000);
   });
 
   it("starts bridge providers without tab capture and relays sequential PCM", async () => {
@@ -567,7 +577,7 @@ describe("offscreen capture lifecycle", () => {
     });
   });
 
-  it("caps bridge PCM at 120 seconds", async () => {
+  it("keeps legacy PCM at 120 seconds and permits five minutes only for the general companion", async () => {
     const harness = createHarness();
     await harness.dispatch(bridgeStartMessage());
     const chunk = pcmBase64(Array(12000).fill(1000));
@@ -591,6 +601,51 @@ describe("offscreen capture lifecycle", () => {
         runId: "listener-run",
         sessionId: "session-current",
         sequence: 81,
+        sampleRate: 8000,
+        pcmBase64: chunk,
+      }),
+    ).resolves.toMatchObject({ ok: false, error: "bridge_duration_exceeded" });
+
+    const general = createHarness();
+    const generalStart = actionStartMessage();
+    generalStart.action.taskKind = "general_meeting_companion";
+    generalStart.action.fixtureId = "un007-elevenlabs-multiaction-clear-v3-selected";
+    generalStart.action.decisionAnchor = { endMs: 108575 };
+    generalStart.action.allowedCalls = [
+      {
+        name: "create_document",
+        applicationRequestId: "general-document",
+        decisionAnchorEndMs: 100000,
+        arguments: {
+          request_id: "general-document",
+          filename: "Decision log.docx",
+          title: "Decision log",
+          purpose: "Record final decisions.",
+          sections: ["Decisions"],
+        },
+      },
+    ];
+    await general.dispatch(generalStart);
+    for (let sequence = 1; sequence <= 200; sequence++) {
+      await expect(
+        general.dispatch({
+          target: "offscreen",
+          type: "BRIDGE_PCM",
+          runId: "listener-run",
+          sessionId: "session-current",
+          sequence,
+          sampleRate: 8000,
+          pcmBase64: chunk,
+        }),
+      ).resolves.toMatchObject({ ok: true, sequence });
+    }
+    await expect(
+      general.dispatch({
+        target: "offscreen",
+        type: "BRIDGE_PCM",
+        runId: "listener-run",
+        sessionId: "session-current",
+        sequence: 201,
         sampleRate: 8000,
         pcmBase64: chunk,
       }),

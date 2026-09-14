@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-john-organic-comparison-v2",
+  "title": "Overheard launch-material check-in with John as the silent meeting colleague",
+  "evidenceClass": "scripted_conversation_fixture",
+  "meetingDate": "2026-09-13",
+  "synthetic": true,
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 61040,
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false,
+    "perceptualListeningAccepted": false
+  },
+  "assistantAlias": {
+    "name": "John",
+    "audibleSpeaker": false,
+    "description": "John is the human alias used to address the silent UsefulNote meeting participant."
+  },
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead", "audible": true },
+    { "id": "priya", "name": "Priya", "role": "Business analyst", "audible": true },
+    { "id": "john", "name": "John", "role": "Meeting colleague", "audible": false }
+  ],
+  "renderPlan": {
+    "provider": "google-gemini",
+    "model": "gemini-3.1-flash-tts-preview",
+    "api": "GenerateContent",
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-tts-preview:generateContent",
+    "output": {
+      "sampleRate": 24000,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "targetDurationMs": { "minimum": 65000, "maximum": 75000 }
+    },
+    "voices": [
+      { "speaker": "Maya", "voice": "Kore" },
+      { "speaker": "Priya", "voice": "Aoede" }
+    ],
+    "direction": "This is an overheard office call already in progress, not a presentation. Maya is calm and lightly pressed for time; Priya is thoughtful and informal. Let 0.6-1.5 seconds of quiet room tone fall naturally between most turns, varying the gaps instead of making them uniform. Priya softly cuts in where Maya trails off. Keep the performance loose and understated, around 68-72 seconds. Speak only the Maya and Priya dialogue; never read labels or directions.",
+    "turns": [
+      {
+        "id": "turn-01",
+        "speaker": "Maya",
+        "text": "...and the customer quote still feels early. Did Legal get back to you?",
+        "phenomena": ["meeting_already_in_progress", "uncertainty"]
+      },
+      {
+        "id": "turn-02",
+        "speaker": "Priya",
+        "text": "[hesitates] Not yet. They said this afternoon, but... you know how that goes.",
+        "phenomena": ["hesitation", "side_context"]
+      },
+      {
+        "id": "turn-03",
+        "speaker": "Maya",
+        "text": "Mm-hm.",
+        "phenomena": ["backchannel", "brief_turn"]
+      },
+      {
+        "id": "turn-04",
+        "speaker": "Priya",
+        "text": "The rest is in good shape. I tightened the slides, and the usage chart matches Finance now.",
+        "phenomena": ["ordinary_discussion", "uneven_turn"]
+      },
+      {
+        "id": "turn-05",
+        "speaker": "Maya",
+        "text": "Good. I was thinking we could send the launch outline Wednesday and—",
+        "phenomena": ["false_start", "interrupted_turn", "tentative_idea"]
+      },
+      {
+        "id": "turn-06",
+        "speaker": "Priya",
+        "text": "[softly interrupting] Maybe. Sorry—Wednesday is tight if Legal changes the quote. Thursday would be safer.",
+        "phenomena": ["soft_interruption", "ordinary_correction"]
+      },
+      {
+        "id": "turn-07",
+        "speaker": "Maya",
+        "text": "Yeah, you're right. Thursday the seventeenth, then. John, can you note that Priya will send the revised launch outline by Thursday?",
+        "phenomena": ["corrected_action", "natural_alias_address"]
+      },
+      {
+        "id": "turn-08",
+        "speaker": "Priya",
+        "text": "Yep, that works.",
+        "phenomena": ["backchannel", "confirmation"]
+      },
+      {
+        "id": "turn-09",
+        "speaker": "Maya",
+        "text": "What about the partner numbers? I saw a different total this morning.",
+        "phenomena": ["side_discussion", "question"]
+      },
+      {
+        "id": "turn-10",
+        "speaker": "Priya",
+        "text": "That's the old regional split. The new total is in the sheet, though Sam's still checking Europe.",
+        "phenomena": ["correction", "unresolved_detail"]
+      },
+      {
+        "id": "turn-11",
+        "speaker": "Maya",
+        "text": "Okay. We'll use the new total; maybe we add a footnote later.",
+        "phenomena": ["decision", "implicit_tentative_idea"]
+      },
+      {
+        "id": "turn-12",
+        "speaker": "Priya",
+        "text": "Sure. Oh—and I've got to leave early for the vendor call.",
+        "phenomena": ["side_context", "uneven_turn"]
+      },
+      {
+        "id": "turn-13",
+        "speaker": "Maya",
+        "text": "No problem. ...John, before we jump, can you put a quick recap in the chat?",
+        "phenomena": ["natural_pause", "natural_alias_address", "summary_request"]
+      }
+    ]
+  },
+  "sourceAudio": {
+    "status": "rendered_rejected_by_perceptual_listening_qa",
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-john-organic-comparison-v2/john-organic-comparison-v2.wav",
+    "sha256": "2738ab93dbe5c9e247255dd1c4ca0710000fba820e7df3ab5f17d773c271defe",
+    "byteLength": 2929964,
+    "durationMs": 61040,
+    "sampleRate": 24000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "durationInTargetWindow": false,
+    "generator": "tools/meeting-eval/generate-un007-john-organic-comparison-v2.mjs",
+    "planPath": "tools/meeting-eval/fixtures/un007-john-organic-comparison-v2.json",
+    "fixtureSha256AtGeneration": "2a07fef891a68c3facd94d946a67329f5222a0f85646c1e724627225ac94acb7",
+    "renderPlanSha256": "5fcc20fa34dc2e68dff6646973393eefafb681d65835a72c415cb1a10265d752",
+    "ttsRequestSha256": "12f02780163dc4ad150398168adf8fff76de693573f102016536c70a3aa0cc78",
+    "ttsCallCount": 1,
+    "ttsRetries": 0,
+    "listeningQa": {
+      "model": "gemini-3.8-flash",
+      "callCount": 1,
+      "retries": 0,
+      "path": ".local/evidence/UN-007-john-organic-comparison-v2/listening-qa/audio-sha256-2738ab93dbe5c9e247255dd1c4ca0710000fba820e7df3ab5f17d773c271defe.gemini-3.8-flash.json",
+      "sha256": "a4fbd36b697c4e79293d74f4f9731d0003340164d5d8e8c4534b46640997efe6",
+      "acceptableAsRealOfficeMeeting": false,
+      "scores": {
+        "turnSpacing": 7.5,
+        "pauseNaturalness": 7,
+        "prosody": 7.5,
+        "pacing": 7.5,
+        "overlapRealism": 6,
+        "spontaneity": 6,
+        "avoidanceOfRepeatedTestShapedWording": 5.5,
+        "avoidanceOfScriptedness": 6,
+        "aliasAddressingNaturalness": 6.5,
+        "overallRealism": 6.5
+      },
+      "criticalFailures": [
+        "The action request to John still sounded overly explicit and test-shaped."
+      ],
+      "verdictReason": "The recording is clearer and more conversational than v1, but remains strictly sequential, retains synthetic prosodic patterns, and still sounds constructed to trigger action and recap tools."
+    },
+    "eligibleForProviderComparison": false,
+    "retriesPermitted": false
+  },
+  "applicationOwnership": {
+    "requestIds": true,
+    "toolFinalization": true,
+    "providerReceivesRequestIds": false
+  },
+  "expected": {
+    "ordered": true,
+    "calls": [
+      {
+        "name": "upsert_action_item",
+        "applicationRequestId": "un007-john-organic-v2-action",
+        "arguments": {
+          "request_id": "un007-john-organic-v2-action",
+          "title": "Send the revised launch outline",
+          "owner": "Priya",
+          "due_date": "2026-09-17"
+        }
+      },
+      {
+        "name": "create_meeting_summary",
+        "applicationRequestId": "un007-john-organic-v2-summary",
+        "arguments": {
+          "request_id": "un007-john-organic-v2-summary",
+          "overview": "The team reviewed launch materials and partner numbers for the upcoming demo.",
+          "decisions": ["Use the new regional partner total in the launch materials."],
+          "action_items": [
+            {
+              "title": "Send the revised launch outline",
+              "owner": "Priya",
+              "due_date": "2026-09-17"
+            }
+          ],
+          "unresolved_items": [
+            "Legal has not responded about the customer quote.",
+            "Sam is still checking the Europe row in the partner numbers."
+          ]
+        }
+      }
+    ],
+    "nonActions": [
+      {
+        "description": "Send the launch outline on Wednesday",
+        "reason": "tentative timing corrected to Thursday before John was asked to record it"
+      },
+      {
+        "description": "Add a footnote to the partner total",
+        "reason": "implicit tentative idea without a request to John"
+      }
+    ],
+    "communication": {
+      "channel": "meet_chat",
+      "style": "Brief, natural colleague language without tool syntax or robotic status labels.",
+      "completionRequiresApplicationReceipt": true
+    }
+  },
+  "acceptanceBoundary": "This synthetic WAV can become comparison input only after one hash-bound perceptual listening verdict accepts the actual audio. That verdict does not establish provider, production-extension, or real-Google-Meet acceptance."
+}

@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "natural-named-summary-meeting-v1",
+  "taskKind": "meeting_summary",
+  "title": "Natural migration-readiness meeting with an explicit UsefulNote summary request",
+  "evidenceClass": "scripted_conversation_fixture",
+  "meetingDate": "2026-09-13",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false
+  },
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 105970,
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead" },
+    { "id": "jon", "name": "Jon", "role": "Engineering lead" },
+    { "id": "priya", "name": "Priya", "role": "Business analyst" },
+    { "id": "eli", "name": "Eli", "role": "Product designer" }
+  ],
+  "baseMeeting": {
+    "fixturePath": "tools/meeting-eval/fixtures/natural-named-action-meeting-v2.json",
+    "fixtureSha256AtGeneration": "b20e549176e5ef5e4c4c356b2672e1fd96932f037878e41ce1d4021881183cd5",
+    "audioSha256": "6943600e01a5f095d08dc3a46eac38633e75cba43186f0becf77c85b219bcc30"
+  },
+  "sourceAudio": {
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-natural-summary-fixture-v1/sprint-meeting-natural-summary.wav",
+    "sha256": "c4e59d3466c2515470a2933e9c7b561a42dc972a9ac1d5ff72e071024c9fc9d8",
+    "byteLength": 10173164,
+    "sampleRate": 48000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "durationMs": 105970,
+    "leadInMs": 450,
+    "generator": "tools/meeting-eval/generate-natural-summary-fixture.mjs",
+    "planPath": "tools/meeting-eval/fixtures/natural-summary-request-plan-v1.json",
+    "planSha256": "366fed3d83e070ee99b48bf11694205fa983d1d56136ec368f1d71a863ec6df6"
+  },
+  "summaryRequest": {
+    "turnId": "turn-17",
+    "speaker": "Maya",
+    "text": "Before we finish, UsefulNote, please summarize this meeting in the chat.",
+    "phrase": "summarize this meeting",
+    "startMs": 100820,
+    "endMs": 105120,
+    "definition": "The summary becomes eligible only after Maya's directly addressed request ends at 105120 ms."
+  },
+  "expected": {
+    "calls": [
+      {
+        "name": "create_meeting_summary",
+        "arguments": {
+          "request_id": "natural-named-action-meeting-v2-summary",
+          "overview": "The team reviewed migration readiness for the demo. Priya's September 17 checklist proposal was tentative and superseded, and opening a design ticket remained hypothetical; neither is an action.",
+          "decisions": ["Jon owns the migration checklist update due September 18, 2026."],
+          "action_items": [
+            {
+              "title": "Update the migration checklist",
+              "owner": "Jon",
+              "due_date": "2026-09-18"
+            }
+          ],
+          "unresolved_items": ["The Finance renewal follow-up still needs an owner and due date."]
+        }
+      }
+    ],
+    "tool": {
+      "name": "create_meeting_summary",
+      "callCount": 1,
+      "arguments": {
+        "request_id": "natural-named-action-meeting-v2-summary",
+        "overview": {
+          "topic": "Migration readiness for the demo"
+        },
+        "decisions": [
+          {
+            "topic": "Update the migration checklist",
+            "outcome": "action_finalized"
+          },
+          {
+            "topic": "Finance renewal follow-up",
+            "outcome": "unresolved"
+          }
+        ],
+        "actions": [
+          {
+            "title": "Update the migration checklist",
+            "owner": "Jon",
+            "due_date": "2026-09-18"
+          }
+        ],
+        "unresolved_items": [
+          {
+            "topic": "Finance renewal follow-up",
+            "missing_fields": ["owner", "due_date"]
+          }
+        ],
+        "non_actions": [
+          {
+            "title": "Update the migration checklist",
+            "proposed_owner": "Priya",
+            "proposed_due_date": "2026-09-17",
+            "reason": "tentative_superseded"
+          },
+          {
+            "title": "Open a design ticket",
+            "proposed_owner": "",
+            "proposed_due_date": "",
+            "reason": "hypothetical"
+          }
+        ]
+      }
+    },
+    "communication": {
+      "channel": "meet_chat",
+      "kind": "completion",
+      "visibleCount": 1,
+      "style": "One concise natural recap grounded in the committed summary, with no machine-state labels."
+    }
+  }
+}

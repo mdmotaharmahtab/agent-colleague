@@ -1,12 +1,20 @@
 export {
   ACTION_TOOL,
   ROUTE_INPUT_SAMPLE_RATES,
+  TASK_KINDS,
   acknowledgementForAction,
+  buildMeetingCompanionInstructions,
   completionForAction,
   createFileCredentialLoader,
   createSessionController,
   naturalizeProviderText,
+  normalizeApplicationContext,
 } from "./controller.mjs";
+export {
+  useSystemCertificateStore,
+  createCascadePerception,
+  loadProductionCascadeAdapter,
+} from "./perception.mjs";
 export {
   DEFAULT_HOST,
   DEFAULT_LIMITS,

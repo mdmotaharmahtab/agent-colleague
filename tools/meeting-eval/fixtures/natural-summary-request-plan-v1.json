@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "natural-named-summary-meeting-v1",
+  "taskKind": "meeting_summary",
+  "title": "Natural migration-readiness meeting followed by an explicit UsefulNote summary request",
+  "synthetic": true,
+  "acceptanceClass": "diagnostic_input_preparation_only",
+  "baseFixture": {
+    "path": "tools/meeting-eval/fixtures/natural-named-action-meeting-v2.json",
+    "audioPath": ".local/evidence/UN-007-natural-named-fixture-v1/sprint-meeting-natural-named.wav",
+    "audioSha256": "6943600e01a5f095d08dc3a46eac38633e75cba43186f0becf77c85b219bcc30"
+  },
+  "summaryRequest": {
+    "id": "turn-17",
+    "speakerId": "maya",
+    "speakerLabel": "Maya",
+    "voice": "marin",
+    "gapAfterBaseMs": 300,
+    "tailMs": 850,
+    "text": "Before we finish, UsefulNote, please summarize this meeting in the chat.",
+    "instructions": "Sound like the same real product lead wrapping up an ordinary remote sprint call. The request should be natural, concise, and directly addressed to UsefulNote, with a brief pause after 'finish'. Do not sound like a narrator or announce punctuation. Add no music or effects."
+  },
+  "expected": {
+    "tool": "create_meeting_summary",
+    "requestId": "natural-named-action-meeting-v2-summary",
+    "callCount": 1,
+    "visibleCompletionCount": 1
+  },
+  "acceptanceNote": "This generated audio is diagnostic input only. Summary acceptance requires this exact audio to traverse an authenticated Google Meet and the production extension through visible Start and Stop controls."
+}

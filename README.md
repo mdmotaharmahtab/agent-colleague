@@ -5,7 +5,7 @@ in your own browser, with a small helper program on your computer.
 The product's working name is **UsefulNote**, so you will see that name in
 the code.
 
-This commit is a snapshot of the code on the day this became true: **First listening-to-action loop: a local helper turns what was said into tool calls**.
+This commit is a snapshot of the code on the day this became true: **Action engine chosen by testing candidates on realistic meeting audio**.
 The newest commit has the full README.
 
 ## Timeline so far
@@ -19,6 +19,7 @@ The newest commit has the full README.
 | 2026-09-12 | Tab-audio capture and in-extension transcription                                    |
 | 2026-09-13 | A real Google Meet call transcribed end to end                                      |
 | 2026-09-13 | First listening-to-action loop: a local helper turns what was said into tool calls  |
+| 2026-09-14 | Action engine chosen by testing candidates on realistic meeting audio               |
 
 ## Trying this snapshot
 

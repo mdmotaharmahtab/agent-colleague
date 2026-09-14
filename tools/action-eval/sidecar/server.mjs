@@ -100,6 +100,13 @@ export async function createActionSidecarServer(options = {}) {
       send(envelope) {
         if (websocket.readyState !== WebSocket.OPEN) return false;
         websocket.send(JSON.stringify(envelope));
+        if (typeof options.onEnvelope === "function") {
+          try {
+            options.onEnvelope(envelope);
+          } catch {
+            // Diagnostics must never affect the relay transport.
+          }
+        }
         return true;
       },
       projectRoot: options.projectRoot,
@@ -110,6 +117,7 @@ export async function createActionSidecarServer(options = {}) {
       fetchFactory: options.fetchFactory,
       now: options.now,
       limits: options.limits,
+      onPcmChunk: options.onPcmChunk,
     });
     controllers.set(websocket, controller);
     let inboundQueue = Promise.resolve();

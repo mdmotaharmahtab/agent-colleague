@@ -1,0 +1,265 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un007-john-organic-comparison-v3",
+  "title": "Overheard rollout check-in with a corrected request to silent John",
+  "evidenceClass": "scripted_conversation_fixture",
+  "meetingDate": "2026-09-13",
+  "synthetic": true,
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 82580,
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false,
+    "perceptualListeningAccepted": false
+  },
+  "assistantAlias": {
+    "name": "John",
+    "audibleSpeaker": false
+  },
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead", "audible": true },
+    { "id": "priya", "name": "Priya", "role": "Business analyst", "audible": true },
+    { "id": "john", "name": "John", "role": "Meeting colleague", "audible": false }
+  ],
+  "renderPlan": {
+    "provider": "openai",
+    "endpoint": "https://api.openai.com/v1/audio/speech",
+    "model": "gpt-4o-mini-tts-2025-12-15",
+    "responseFormat": "wav",
+    "speed": 1,
+    "audio": {
+      "sampleRate": 24000,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "targetDurationMs": { "minimum": 65000, "maximum": 80000 },
+      "leadInMs": 700,
+      "tailMs": 1200,
+      "roomToneSeed": 37007
+    },
+    "voices": [
+      {
+        "speaker": "Maya",
+        "voice": "marin",
+        "instructions": "Speak only the supplied line as Maya in a relaxed mid-meeting tone. Sound thoughtful and conversational, with small breaths and natural sentence rhythm. Never add an introduction, speaker label, or extra words."
+      },
+      {
+        "speaker": "Priya",
+        "voice": "coral",
+        "instructions": "Speak only the supplied line as Priya in a warm, informal office-call tone. Allow genuine hesitation where the wording suggests it, without sounding like a presenter. Never add an introduction, speaker label, or extra words."
+      }
+    ],
+    "turns": [
+      {
+        "id": "turn-01",
+        "speaker": "Maya",
+        "text": "...if the release note goes Monday, are we still showing the new onboarding flow Thursday?",
+        "gapBeforeMs": 0,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["meeting_already_in_progress", "question"]
+      },
+      {
+        "id": "turn-02",
+        "speaker": "Priya",
+        "text": "I think so. The build looked fine. I'm less sure about the pricing screenshot; Marketing changed the copy again.",
+        "gapBeforeMs": 900,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["uncertainty", "side_context"]
+      },
+      {
+        "id": "turn-03",
+        "speaker": "Maya",
+        "text": "Of course they did.",
+        "gapBeforeMs": 700,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["dry_reaction", "brief_turn"]
+      },
+      {
+        "id": "turn-04",
+        "speaker": "Priya",
+        "text": "Yeah. Not a blocker, just one more thing.",
+        "gapBeforeMs": 1200,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["backchannel", "ordinary_discussion"]
+      },
+      {
+        "id": "turn-05",
+        "speaker": "Maya",
+        "text": "Okay. John, can you put Priya down to send the rollout note by Thursday?",
+        "gapBeforeMs": 650,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["natural_alias_address", "action_request"]
+      },
+      {
+        "id": "turn-06",
+        "speaker": "Priya",
+        "text": "Sure. I can get a rough version over after lunch.",
+        "gapBeforeMs": 1000,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["confirmation"]
+      },
+      {
+        "id": "turn-07",
+        "speaker": "Maya",
+        "text": "Great. For the walkthrough, I mean, we could maybe—",
+        "gapBeforeMs": 700,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["false_start", "interrupted_turn", "implicit_tentative_idea"]
+      },
+      {
+        "id": "turn-08",
+        "speaker": "Priya",
+        "text": "Sorry, are you thinking live data?",
+        "gapBeforeMs": 0,
+        "overlapWithPreviousMs": 420,
+        "phenomena": ["soft_interruption", "acoustic_overlap"]
+      },
+      {
+        "id": "turn-09",
+        "speaker": "Maya",
+        "text": "No, staging. Live makes me nervous this week.",
+        "gapBeforeMs": 850,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["decision", "ordinary_discussion"]
+      },
+      {
+        "id": "turn-10",
+        "speaker": "Priya",
+        "text": "Same. Support also asked whether the old invite link still works.",
+        "gapBeforeMs": 650,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["side_context", "question"]
+      },
+      {
+        "id": "turn-11",
+        "speaker": "Maya",
+        "text": "It should redirect. Alex looked at that yesterday.",
+        "gapBeforeMs": 1150,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["side_context", "non_action"]
+      },
+      {
+        "id": "turn-12",
+        "speaker": "Priya",
+        "text": "Actually, on my note—can we make that Friday instead? Legal wants the final copy first.",
+        "gapBeforeMs": 700,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["later_natural_correction", "reason"]
+      },
+      {
+        "id": "turn-13",
+        "speaker": "Maya",
+        "text": "Yeah, Friday is fine. Better not squeeze it.",
+        "gapBeforeMs": 950,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["correction_confirmed", "brief_turn"]
+      },
+      {
+        "id": "turn-14",
+        "speaker": "Priya",
+        "text": "Thanks. The screenshot can wait until Marketing settles down.",
+        "gapBeforeMs": 750,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["implicit_tentative_idea", "side_context"]
+      },
+      {
+        "id": "turn-15",
+        "speaker": "Maya",
+        "text": "Mm-hm. Okay, that gets us there. I've got another call in two.",
+        "gapBeforeMs": 1200,
+        "overlapWithPreviousMs": 0,
+        "phenomena": ["backchannel", "natural_close"]
+      }
+    ]
+  },
+  "sourceAudio": {
+    "status": "rendered_rejected_by_perceptual_listening_qa",
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-john-organic-comparison-v3/john-organic-comparison-v3.wav",
+    "sha256": "b7d372fb5092f1c5b0d408ce4024e714067d855ee3c68197b0c481a912d1c8f6",
+    "byteLength": 3963884,
+    "durationMs": 82580,
+    "sampleRate": 24000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "durationInTargetWindow": false,
+    "generator": "tools/meeting-eval/generate-un007-john-organic-comparison-v3.mjs",
+    "planPath": "tools/meeting-eval/fixtures/un007-john-organic-comparison-v3.json",
+    "fixtureSha256AtGeneration": "03407c5cd7dc392331298996fc726fae87d0a0a65b30a5af599a17dbfd4bdd6a",
+    "renderPlanSha256": "63ed9b99115e652a46ae1edf9014a9449c3eb309938b2d6f8afc3a891ad07eed",
+    "turnsPath": ".local/evidence/UN-007-john-organic-comparison-v3/turns.json",
+    "turnsSha256": "28735cbdb3d0d9f91ae3271da762da06b2a90043cc9ebd829c9350aac8c27afc",
+    "physicalOverlap": {
+      "turnIds": ["turn-07", "turn-08"],
+      "startMs": 38330,
+      "endMs": 38750,
+      "durationMs": 420
+    },
+    "ttsCallCount": 15,
+    "ttsRetries": 0,
+    "listeningQa": {
+      "model": "gemini-3.8-flash",
+      "callCount": 1,
+      "retries": 0,
+      "path": ".local/evidence/UN-007-john-organic-comparison-v3/listening-qa/audio-sha256-b7d372fb5092f1c5b0d408ce4024e714067d855ee3c68197b0c481a912d1c8f6.gemini-3.8-flash.json",
+      "sha256": "e1fb92cf423daa37bb91b1dbaffec5b1836b0bb109c6adc1f9ed6933ba48f298",
+      "acceptableAsRealOfficeMeeting": false,
+      "scores": {
+        "turnSpacing": 4,
+        "pauseNaturalness": 4,
+        "prosody": 5.5,
+        "pacing": 5,
+        "overlapRealism": 4,
+        "spontaneity": 3.5,
+        "avoidanceOfRepeatedTestShapedWording": 6.5,
+        "avoidanceOfScriptedness": 4,
+        "aliasAddressingNaturalness": 5,
+        "overallRealism": 4
+      },
+      "criticalFailures": [
+        "Excessive and unnatural dead-air gaps between turns",
+        "Robotic intra-utterance pauses from independent speech clips",
+        "The physical overlap still sounded like a clean pseudo-interruption"
+      ],
+      "verdictReason": "The separate-clip mix fails realism because its synthetic cadence, segmented pauses, dead gaps, and neatly sequenced interruption remain readily audible."
+    },
+    "eligibleForProviderComparison": false,
+    "retriesPermitted": false
+  },
+  "applicationOwnership": {
+    "requestIds": true,
+    "toolFinalization": true,
+    "providerReceivesRequestIds": false
+  },
+  "expected": {
+    "ordered": true,
+    "calls": [
+      {
+        "name": "upsert_action_item",
+        "applicationRequestId": "un007-john-organic-v3-action",
+        "arguments": {
+          "request_id": "un007-john-organic-v3-action",
+          "title": "Send the rollout note",
+          "owner": "Priya",
+          "due_date": "2026-09-18"
+        }
+      }
+    ],
+    "superseded": {
+      "due_date": "2026-09-17",
+      "supersededByTurnId": "turn-12",
+      "confirmedByTurnId": "turn-13"
+    },
+    "nonActions": [
+      "Use live data for the walkthrough",
+      "Check the old invite-link redirect",
+      "Wait for the pricing screenshot"
+    ],
+    "communication": {
+      "channel": "meet_chat",
+      "style": "Natural colleague language without tool syntax or machine-state labels.",
+      "completionRequiresApplicationReceipt": true
+    }
+  },
+  "acceptanceBoundary": "The synthetic WAV becomes comparison input only if one audio-capable, hash-bound perceptual QA accepts its actual bytes. It cannot establish provider, extension, or real-Google-Meet acceptance."
+}

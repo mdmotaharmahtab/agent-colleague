@@ -4,7 +4,7 @@
  * state-mutation queue, so a correlated STOP can cancel START immediately.
  */
 
-// Autonomous reload proof generation 1: marker-only source change.
+// Autonomous reload proof generation 3: prove a second self-initiated reload.
 
 importScripts("meet.js", "stt/state.js");
 const Meet = self.UsefulNoteMeet;
@@ -15,6 +15,12 @@ const START_TIMEOUT_MS = 12000;
 const OPENAI_START_TIMEOUT_MS = 30000;
 const STOP_TIMEOUT_MS = 2500;
 const ACTION_STOP_TIMEOUT_MS = 18000;
+const BRIDGE_DRAIN_TIMEOUT_MS = 15000;
+const BRIDGE_SEQUENCE_PERSIST_INTERVAL = 32;
+// The offscreen sidecar may use the complete 120-second general-companion
+// finalization budget. Keep a small bounded envelope for its response and
+// pending Meet-chat delivery without changing the provider's own limit.
+const GENERAL_MEETING_STOP_TIMEOUT_MS = 125000;
 const ACTION_CHAT_TIMEOUT_MS = 5000;
 const ACTION_RECEIPT_TIMEOUT_MS = 2500;
 const AUDIO_CHECK_TIMEOUT_MS = 6000;
@@ -27,23 +33,32 @@ const ACTION_ROUTES = new Set([
   "assemblyai-cascade",
   "gemini-live-direct",
 ]);
-const ACTION_PERCEPTION = Object.freeze({
-  "openai-live-transcribe-cascade": Object.freeze({
-    engine: "openai",
-    model: "gpt-live-transcribe",
-  }),
-  "openai-whisper-cascade": Object.freeze({
-    engine: "openai",
-    model: "gpt-realtime-whisper",
-  }),
-  "assemblyai-cascade": Object.freeze({
-    engine: "assemblyai",
-    model: "universal-3-5-pro",
-  }),
-});
 const ACTION_RELAY_URL = "ws://127.0.0.1:43127/v1/action";
-const ACTION_FIXTURE_ID = "action-meeting-v1";
-const ACTION_DECISION_ANCHOR = Object.freeze({ endMs: 55080 });
+const DEV_RELOAD_BROKER_URL = "http://127.0.0.1:43128/v1/extension-reload-target";
+const DEV_ACTION_FIXTURE_URL = "http://127.0.0.1:43128/v1/approved-action-fixture.wav";
+const DEV_SUMMARY_FIXTURE_URL = "http://127.0.0.1:43128/v1/approved-summary-fixture.wav";
+const DEV_ACTIVATION_NAMED_RESOLVED_URL =
+  "http://127.0.0.1:43128/v1/approved-activation-named-resolved-fixture.wav";
+const DEV_ACTIVATION_AMBIENT_COMMITTED_URL =
+  "http://127.0.0.1:43128/v1/approved-activation-ambient-committed-fixture.wav";
+const DEV_ACTIVATION_NAMED_UNRESOLVED_URL =
+  "http://127.0.0.1:43128/v1/approved-activation-named-unresolved-fixture.wav";
+const DEV_ACTIVATION_NON_ACTION_URL =
+  "http://127.0.0.1:43128/v1/approved-activation-non-action-fixture.wav";
+const DEV_UN276_SPENDING_FIXTURE_URL =
+  "http://127.0.0.1:43128/v1/approved-un276-spending-fixture.wav";
+const DEV_GENERAL_MEETING_FIXTURE_URL =
+  "http://127.0.0.1:43128/v1/approved-general-meeting-fixture.wav";
+const DEV_RELOAD_BROKER_ALARM = "usefulnote-development-reload";
+const DEV_RELOAD_BROKER_PERIOD_MINUTES = 0.5;
+const DEV_RELOAD_BROKER_FETCH_TIMEOUT_MS = 2000;
+const DEV_RELOAD_BRIDGE_CLEANUP_TIMEOUT_MS = 2000;
+const DEV_RELOAD_BROKER_RECEIPT_KEY = "developmentReloadBrokerReceiptV1";
+const DEV_ACTION_FIXTURE_SHA256 =
+  "6943600e01a5f095d08dc3a46eac38633e75cba43186f0becf77c85b219bcc30";
+const DEV_ACTION_FIXTURE_MAX_BYTES = 12 * 1024 * 1024;
+const ACTION_FIXTURE_ID = "natural-named-action-meeting-v2";
+const ACTION_DECISION_ANCHOR = Object.freeze({ endMs: 77020 });
 const ACTION_ALLOWED_CALLS = Object.freeze([
   Object.freeze({
     request_id: "action-meeting-v1-checklist",
@@ -52,6 +67,241 @@ const ACTION_ALLOWED_CALLS = Object.freeze([
     due_date: "2026-09-18",
   }),
 ]);
+const ACTION_APPLICATION_CONTEXT = Object.freeze({
+  meetingDate: "2026-09-13",
+  participantNames: Object.freeze(["Maya", "Jon", "Priya", "Eli"]),
+});
+const SUMMARY_FIXTURE_ID = "natural-named-summary-meeting-v1";
+const SUMMARY_DECISION_ANCHOR = Object.freeze({ endMs: 104670 });
+const DEV_SUMMARY_FIXTURE_SHA256 =
+  "c4e59d3466c2515470a2933e9c7b561a42dc972a9ac1d5ff72e071024c9fc9d8";
+const SUMMARY_ALLOWED_CALLS = Object.freeze([
+  Object.freeze({
+    request_id: "natural-named-action-meeting-v2-summary",
+    overview: Object.freeze({ topic: "Migration readiness for the demo" }),
+    decisions: Object.freeze([
+      Object.freeze({
+        topic: "Update the migration checklist",
+        outcome: "action_finalized",
+      }),
+      Object.freeze({ topic: "Finance renewal follow-up", outcome: "unresolved" }),
+    ]),
+    actions: Object.freeze([
+      Object.freeze({
+        title: "Update the migration checklist",
+        owner: "Jon",
+        due_date: "2026-09-18",
+      }),
+    ]),
+    unresolved_items: Object.freeze([
+      Object.freeze({
+        topic: "Finance renewal follow-up",
+        missing_fields: Object.freeze(["owner", "due_date"]),
+      }),
+    ]),
+    non_actions: Object.freeze([
+      Object.freeze({
+        title: "Update the migration checklist",
+        proposed_owner: "Priya",
+        proposed_due_date: "2026-09-17",
+        reason: "tentative_superseded",
+      }),
+      Object.freeze({
+        title: "Open a design ticket",
+        proposed_owner: "",
+        proposed_due_date: "",
+        reason: "hypothetical",
+      }),
+    ]),
+  }),
+]);
+const SAFE_LOCAL_TASK_KIND = "safe_local_tools";
+const SAFE_LOCAL_WORKBOOK_TOOL = "upsert_spending_model_component";
+const SAFE_LOCAL_SEARCH_TOOL = "search_project_files";
+const SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE = /^un276:[a-f0-9]{12}:\d{4}$/;
+const UN276_SPENDING_FIXTURE_ID = "un276-spending-model-plan-v1";
+const UN276_SPENDING_FIXTURE_SHA256 =
+  "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0";
+const UN276_SPENDING_DECISION_ANCHOR = Object.freeze({ endMs: 106696.5 });
+const UN276_SPENDING_APPLICATION_CONTEXT = Object.freeze({
+  meetingDate: "2026-09-13",
+  participantNames: Object.freeze(["Maya", "Jon", "Priya"]),
+});
+const GENERAL_MEETING_TASK_KIND = "general_meeting_companion";
+const GENERAL_MEETING_FIXTURE_ID = "un007-elevenlabs-multiaction-clear-v3-selected";
+const GENERAL_MEETING_FIXTURE_SHA256 =
+  "fd1dc2d97f0da75cd48f9d22aea13e52960177d3bffb33f35fa284a8980fea20";
+const GENERAL_MEETING_DECISION_ANCHOR = Object.freeze({ endMs: 108575 });
+const GENERAL_MEETING_APPLICATION_CONTEXT = Object.freeze({
+  meetingDate: "2026-09-13",
+  participantNames: Object.freeze(["Maya", "Priya", "John"]),
+  assistantAlias: "John",
+});
+const GENERAL_MEETING_ALLOWED_CALLS = Object.freeze([
+  Object.freeze({
+    name: "create_spreadsheet_workbook",
+    applicationRequestId: "un007-elevenlabs-v3-provider-cost-workbook",
+    decisionAnchorEndMs: 35510,
+    arguments: Object.freeze({
+      request_id: "un007-elevenlabs-v3-provider-cost-workbook",
+      filename: "Provider cost plan.xlsx",
+      sheet_name: "Cost plan",
+      purpose:
+        "Track speech provider and model monthly cost estimates, owners, and trial end dates.",
+      columns: Object.freeze(["Provider", "Model", "Monthly estimate", "Owner", "Trial end"]),
+    }),
+  }),
+  Object.freeze({
+    name: "create_jira_ticket",
+    applicationRequestId: "un007-elevenlabs-v3-production-batch-bug",
+    decisionAnchorEndMs: 68085,
+    arguments: Object.freeze({
+      request_id: "un007-elevenlabs-v3-production-batch-bug",
+      project_key: "USE",
+      summary: "Keep production batch size at 25",
+      description: "Production imports must remain at a batch size of 25; staging can use 50.",
+      issue_type: "bug",
+      priority: "high",
+    }),
+  }),
+  Object.freeze({
+    name: "upsert_action_item",
+    applicationRequestId: "un007-elevenlabs-v3-retry-breakdown-action",
+    decisionAnchorEndMs: 80485,
+    correctionAnchorEndMs: 89260,
+    arguments: Object.freeze({
+      request_id: "un007-elevenlabs-v3-retry-breakdown-action",
+      title: "Send the retry breakdown to Maya",
+      owner: "Priya",
+      due_date: "2026-09-16",
+    }),
+  }),
+  Object.freeze({
+    name: "create_meeting_summary",
+    applicationRequestId: "un007-elevenlabs-v3-meeting-recap",
+    decisionAnchorEndMs: 108575,
+    arguments: Object.freeze({
+      request_id: "un007-elevenlabs-v3-meeting-recap",
+      overview: "The team reviewed speech costs, import batch sizing, and mobile retries.",
+      decisions: Object.freeze([
+        "Keep the production import batch size at 25.",
+        "Review the retry breakdown before Thursday's release call.",
+      ]),
+      action_items: Object.freeze([
+        Object.freeze({
+          title: "Send the retry breakdown to Maya",
+          owner: "Priya",
+          due_date: "2026-09-16",
+        }),
+      ]),
+      unresolved_items: Object.freeze([
+        "Finance still needs to check the monthly speech estimate.",
+        "Banner timing remains open pending Support feedback.",
+        "Sign-in copy remains pending Support feedback.",
+      ]),
+    }),
+  }),
+]);
+const ACTION_TASK_KINDS = new Set([
+  "action_item",
+  "meeting_summary",
+  GENERAL_MEETING_TASK_KIND,
+  SAFE_LOCAL_TASK_KIND,
+]);
+const DEFAULT_ACTION_FIXTURE_IDS = Object.freeze({
+  action_item: ACTION_FIXTURE_ID,
+  meeting_summary: SUMMARY_FIXTURE_ID,
+  [GENERAL_MEETING_TASK_KIND]: GENERAL_MEETING_FIXTURE_ID,
+  [SAFE_LOCAL_TASK_KIND]: UN276_SPENDING_FIXTURE_ID,
+});
+const ACTION_FIXTURE_CONTRACTS = Object.freeze({
+  [ACTION_FIXTURE_ID]: Object.freeze({
+    taskKind: "action_item",
+    fixtureUrl: DEV_ACTION_FIXTURE_URL,
+    fixtureSha256: DEV_ACTION_FIXTURE_SHA256,
+    fixtureId: ACTION_FIXTURE_ID,
+    decisionAnchor: ACTION_DECISION_ANCHOR,
+    allowedCalls: ACTION_ALLOWED_CALLS,
+    applicationContext: ACTION_APPLICATION_CONTEXT,
+  }),
+  "activation-named-resolved-v1": Object.freeze({
+    taskKind: "action_item",
+    fixtureUrl: DEV_ACTIVATION_NAMED_RESOLVED_URL,
+    fixtureSha256: "40340955e268e5de12d47883407412963f51f2a31aa257e11582cacb56dbd78a",
+    fixtureId: "activation-named-resolved-v1",
+    decisionAnchor: Object.freeze({ endMs: 34750 }),
+    allowedCalls: Object.freeze([
+      Object.freeze({
+        request_id: "activation-named-resolved-v1-checklist",
+        title: "Update the migration checklist",
+        owner: "Jon",
+        due_date: "2026-09-18",
+      }),
+    ]),
+    applicationContext: ACTION_APPLICATION_CONTEXT,
+  }),
+  "activation-ambient-committed-v1": Object.freeze({
+    taskKind: "action_item",
+    fixtureUrl: DEV_ACTIVATION_AMBIENT_COMMITTED_URL,
+    fixtureSha256: "8ea24ff1029eb724e40cbd7becf2a51b4ad10596ea1204a3d5cccda9029a6592",
+    fixtureId: "activation-ambient-committed-v1",
+    decisionAnchor: Object.freeze({ endMs: 31550 }),
+    allowedCalls: Object.freeze([
+      Object.freeze({
+        request_id: "activation-ambient-committed-v1-checklist",
+        title: "Update the migration checklist",
+        owner: "Jon",
+        due_date: "2026-09-18",
+      }),
+    ]),
+    applicationContext: ACTION_APPLICATION_CONTEXT,
+  }),
+  "activation-named-unresolved-v1": Object.freeze({
+    taskKind: "action_item",
+    fixtureUrl: DEV_ACTIVATION_NAMED_UNRESOLVED_URL,
+    fixtureSha256: "d4fb88f4e26041efede7688fc7c983875725c7929574c957a146e2d030917460",
+    fixtureId: "activation-named-unresolved-v1",
+    decisionAnchor: Object.freeze({ endMs: 23450 }),
+    allowedCalls: ACTION_ALLOWED_CALLS,
+    applicationContext: ACTION_APPLICATION_CONTEXT,
+  }),
+  "activation-non-action-bundle-v1": Object.freeze({
+    taskKind: "action_item",
+    fixtureUrl: DEV_ACTIVATION_NON_ACTION_URL,
+    fixtureSha256: "15e8ab5bfd258579c3cf475a9a7dbcdad9773c56f382dfa45d6b35b03fe6d123",
+    fixtureId: "activation-non-action-bundle-v1",
+    decisionAnchor: Object.freeze({ endMs: 36300 }),
+    allowedCalls: ACTION_ALLOWED_CALLS,
+    applicationContext: ACTION_APPLICATION_CONTEXT,
+  }),
+  [SUMMARY_FIXTURE_ID]: Object.freeze({
+    taskKind: "meeting_summary",
+    fixtureUrl: DEV_SUMMARY_FIXTURE_URL,
+    fixtureSha256: DEV_SUMMARY_FIXTURE_SHA256,
+    fixtureId: SUMMARY_FIXTURE_ID,
+    decisionAnchor: SUMMARY_DECISION_ANCHOR,
+    allowedCalls: SUMMARY_ALLOWED_CALLS,
+    applicationContext: ACTION_APPLICATION_CONTEXT,
+  }),
+  [UN276_SPENDING_FIXTURE_ID]: Object.freeze({
+    taskKind: SAFE_LOCAL_TASK_KIND,
+    fixtureUrl: DEV_UN276_SPENDING_FIXTURE_URL,
+    fixtureSha256: UN276_SPENDING_FIXTURE_SHA256,
+    fixtureId: UN276_SPENDING_FIXTURE_ID,
+    decisionAnchor: UN276_SPENDING_DECISION_ANCHOR,
+    allowedCalls: Object.freeze([]),
+    applicationContext: UN276_SPENDING_APPLICATION_CONTEXT,
+  }),
+  [GENERAL_MEETING_FIXTURE_ID]: Object.freeze({
+    taskKind: GENERAL_MEETING_TASK_KIND,
+    fixtureUrl: DEV_GENERAL_MEETING_FIXTURE_URL,
+    fixtureSha256: GENERAL_MEETING_FIXTURE_SHA256,
+    fixtureId: GENERAL_MEETING_FIXTURE_ID,
+    decisionAnchor: GENERAL_MEETING_DECISION_ANCHOR,
+    allowedCalls: GENERAL_MEETING_ALLOWED_CALLS,
+    applicationContext: GENERAL_MEETING_APPLICATION_CONTEXT,
+  }),
+});
 const ACTION_EVENT_ID_RE = /^[A-Za-z0-9._:-]{1,240}$/;
 const ACTION_COMMUNICATION_KINDS = new Set([
   "acknowledgement",
@@ -89,9 +339,10 @@ const BRIDGE_STATES = new Set([
   "error",
   "cleaned",
 ]);
+const TERMINAL_BRIDGE_STATES = new Set(["complete", "error", "cleaned"]);
 const ACTIVE_AUDIO_CHECK_STATUSES = new Set(["starting", "running", "stopping"]);
 const SOURCE_MARKER =
-  "sha256:" + "35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
+  "sha256:" + "ef1eaff94f470ce9c534e17d11580aee9ee1c4318d669395b4c859cfa177fc3f";
 const SOURCE_MARKER_RE = /^sha256:[a-f0-9]{64}$/;
 const DEV_RELOAD_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const DEV_RELOAD_ACTIVATION_TTL_MS = 8000;
@@ -122,9 +373,19 @@ let bridgeSaveQueue = Promise.resolve();
 let devReloadActivation = null;
 let acknowledgedDevReload = null;
 let devReloadScheduled = false;
+let devReloadBrokerCheckPromise = null;
+let retainedSessionReconciliationPromise = null;
+const devReloadBridgeCleanupTasks = new Map();
 
 function now() {
   return Date.now();
+}
+
+function sessionStopTimeoutMs(session) {
+  if (session?.mode !== "action") return STOP_TIMEOUT_MS;
+  return session.action?.taskKind === GENERAL_MEETING_TASK_KIND
+    ? GENERAL_MEETING_STOP_TIMEOUT_MS
+    : ACTION_STOP_TIMEOUT_MS;
 }
 
 function stoppedSession() {
@@ -146,24 +407,26 @@ function stoppedSession() {
   };
 }
 
-function boundedActionValue(value, depth = 0) {
+function boundedActionValue(value, depth = 0, maxDepth = 5) {
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value === "string") return value.slice(0, 4000);
-  if (depth >= 5 || typeof value !== "object") return null;
+  if (depth >= maxDepth || typeof value !== "object") return null;
   if (Array.isArray(value)) {
-    return value.slice(-64).map((item) => boundedActionValue(item, depth + 1));
+    return value.slice(-64).map((item) => boundedActionValue(item, depth + 1, maxDepth));
   }
   const output = {};
   for (const [key, item] of Object.entries(value).slice(0, 64)) {
-    if (/key|token|authorization|password|secret|credential/i.test(key)) continue;
-    output[key.slice(0, 100)] = boundedActionValue(item, depth + 1);
+    if (key !== "project_key" && /key|token|authorization|password|secret|credential/i.test(key)) {
+      continue;
+    }
+    output[key.slice(0, 100)] = boundedActionValue(item, depth + 1, maxDepth);
   }
   return output;
 }
 
-function boundedActionPayload(value, maxCharacters = 16000) {
-  const safe = boundedActionValue(value);
+function boundedActionPayload(value, maxCharacters = 16000, maxDepth = 5) {
+  const safe = boundedActionValue(value, 0, maxDepth);
   let serialized;
   try {
     serialized = JSON.stringify(safe);
@@ -178,11 +441,78 @@ function boundedActionPayload(value, maxCharacters = 16000) {
   };
 }
 
-function freshActionState(routeId, runId) {
+function actionPayloadDepth(taskKind) {
+  return [SAFE_LOCAL_TASK_KIND, GENERAL_MEETING_TASK_KIND].includes(taskKind) ? 8 : 5;
+}
+
+function actionTaskContract(taskKind, fixtureId = DEFAULT_ACTION_FIXTURE_IDS[taskKind]) {
+  const contract = ACTION_FIXTURE_CONTRACTS[fixtureId];
+  return contract?.taskKind === taskKind ? contract : null;
+}
+
+function cloneActionContractValue(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function canonicalActionContractValue(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map(canonicalActionContractValue)
+      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  }
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalActionContractValue(value[key])]),
+  );
+}
+
+function sameActionContractValue(left, right) {
+  return (
+    JSON.stringify(canonicalActionContractValue(left)) ===
+    JSON.stringify(canonicalActionContractValue(right))
+  );
+}
+
+function canonicalOrderedActionContractValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalOrderedActionContractValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalOrderedActionContractValue(value[key])]),
+  );
+}
+
+function sameOrderedActionContractValue(left, right) {
+  return (
+    JSON.stringify(canonicalOrderedActionContractValue(left)) ===
+    JSON.stringify(canonicalOrderedActionContractValue(right))
+  );
+}
+
+function sameAllowedCallContract(taskKind, left, right) {
+  return taskKind === GENERAL_MEETING_TASK_KIND
+    ? sameOrderedActionContractValue(left, right)
+    : sameActionContractValue(left, right);
+}
+
+function freshActionState(
+  routeId,
+  runId,
+  taskKind = "action_item",
+  fixtureId = DEFAULT_ACTION_FIXTURE_IDS[taskKind],
+) {
+  const contract =
+    actionTaskContract(taskKind, fixtureId) ||
+    actionTaskContract("action_item", DEFAULT_ACTION_FIXTURE_IDS.action_item);
   return {
     routeId,
     runId,
-    fixtureId: ACTION_FIXTURE_ID,
+    taskKind: contract.taskKind,
+    fixtureId: contract.fixtureId,
+    applicationContext: cloneActionContractValue(contract.applicationContext),
     status: "starting",
     inputSampleRate: null,
     model: null,
@@ -203,11 +533,11 @@ function normalizeActionState(raw) {
   if (!raw || !ACTION_ROUTES.has(raw.routeId) || !BRIDGE_ID_RE.test(raw.runId || "")) {
     return null;
   }
-  const action = freshActionState(raw.routeId, raw.runId);
-  action.fixtureId =
-    typeof raw.fixtureId === "string" && raw.fixtureId.length <= 128
-      ? raw.fixtureId
-      : ACTION_FIXTURE_ID;
+  const taskKind = raw.taskKind === undefined ? "action_item" : raw.taskKind;
+  if (!ACTION_TASK_KINDS.has(taskKind)) return null;
+  const contract = actionTaskContract(taskKind, raw.fixtureId);
+  if (!contract) return null;
+  const action = freshActionState(raw.routeId, raw.runId, taskKind, contract.fixtureId);
   action.status = [
     "starting",
     "ready",
@@ -228,7 +558,9 @@ function normalizeActionState(raw) {
     typeof raw.backendModel === "string" ? raw.backendModel.slice(0, 100) : null;
   action.perception = raw.perception ? boundedActionPayload(raw.perception, 4000) : null;
   action.events = Array.isArray(raw.events)
-    ? raw.events.slice(-ACTION_EVENT_LIMIT).map((event) => boundedActionPayload(event))
+    ? raw.events
+        .slice(-ACTION_EVENT_LIMIT)
+        .map((event) => boundedActionPayload(event, 16000, actionPayloadDepth(taskKind)))
     : [];
   action.communications = Array.isArray(raw.communications)
     ? raw.communications
@@ -253,6 +585,12 @@ function normalizeActionState(raw) {
           error: typeof entry.error === "string" ? entry.error.slice(0, 100) : null,
           receiptAtMs: Number.isFinite(entry.receiptAtMs) ? entry.receiptAtMs : null,
           visible: entry.visible === true,
+          ...(ACTION_EVENT_ID_RE.test(entry.relatedCallId || "")
+            ? { relatedCallId: entry.relatedCallId }
+            : {}),
+          ...(ACTION_EVENT_ID_RE.test(entry.applicationRequestId || "")
+            ? { applicationRequestId: entry.applicationRequestId }
+            : {}),
           ...(entry.intent ? { intent: boundedActionValue(entry.intent) } : {}),
           ...(Array.isArray(entry.requestedFields)
             ? {
@@ -272,8 +610,12 @@ function normalizeActionState(raw) {
         -ACTION_EVENT_ID_LIMIT,
       )
     : [];
-  action.snapshot = raw.snapshot ? boundedActionPayload(raw.snapshot, 128000) : null;
-  action.completion = raw.completion ? boundedActionPayload(raw.completion, 16000) : null;
+  action.snapshot = raw.snapshot
+    ? boundedActionPayload(raw.snapshot, 128000, actionPayloadDepth(taskKind))
+    : null;
+  action.completion = raw.completion
+    ? boundedActionPayload(raw.completion, 16000, actionPayloadDepth(taskKind))
+    : null;
   action.committedAtMs = Number.isFinite(raw.committedAtMs) ? raw.committedAtMs : null;
   action.error = typeof raw.error === "string" ? raw.error.slice(0, 500) : null;
   action.counters = {
@@ -538,6 +880,7 @@ function sanitizeSessionForPage(raw) {
       ? {
           routeId: session.action.routeId,
           runId: session.action.runId,
+          taskKind: session.action.taskKind,
           fixtureId: session.action.fixtureId,
           status: session.action.status,
           inputSampleRate: session.action.inputSampleRate,
@@ -579,9 +922,12 @@ function sanitizeOperationForPage(result) {
     "action_relay_ready_timeout",
     "action_relay_readiness_mismatch",
     "action_drain_failed",
+    "bridge_drain_incomplete",
     "action_transcript_incomplete",
     "action_transcript_submit_failed",
     "invalid_action_configuration",
+    "invalid_action_fixture",
+    "invalid_action_task_kind",
   ]);
   return {
     ok: result.ok === true,
@@ -654,10 +1000,15 @@ function randomHex(byteLength) {
   return [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
 }
 
-async function devReloadBusy() {
+async function devReloadBusy(bridgeCleanupAttempts = new Set()) {
   await Promise.all([ensureRecovered(), ensureBridgeRunsLoaded()]);
+  await reconcileRetainedSession("development_reload");
   const session = await sessionSnapshot();
-  return Boolean(
+  reconcileActionEventQueuesForReload(session);
+  // Never let reload housekeeping touch a speaker/listener bridge while an
+  // owned capture or action session is still active. A completed speaker is
+  // still part of the same evidence lifecycle until the listener stops.
+  if (
     SttState.isActiveStatus(session.status) ||
     currentAttempt ||
     currentConfiguredAttempt ||
@@ -666,10 +1017,278 @@ async function devReloadBusy() {
     ACTIVE_AUDIO_CHECK_STATUSES.has(audioCheckState.status) ||
     currentAudioCheckAttempt ||
     audioCleanupTasks.size > 0 ||
-    offscreenAudioCheckRequestId ||
-    bridgeRuns.size > 0 ||
-    bridgeQueues.size > 0,
+    offscreenAudioCheckRequestId
+  ) {
+    return true;
+  }
+  const releasableBridgeRunIds = await reconcileBridgeRunsForReload(bridgeCleanupAttempts);
+  const activeBridgeRuns = [...bridgeRuns.values()].filter(
+    (run) => !TERMINAL_BRIDGE_STATES.has(run.state) && !releasableBridgeRunIds.has(run.runId),
   );
+  return Boolean(activeBridgeRuns.length > 0 || bridgeQueues.size > 0);
+}
+
+function releaseBridgeRunForDevReload(run, reason, options) {
+  const existing = devReloadBridgeCleanupTasks.get(run.runId);
+  if (existing) return existing;
+  const pending = withTimeout(
+    releaseBridgeRun(run.runId, reason, options),
+    DEV_RELOAD_BRIDGE_CLEANUP_TIMEOUT_MS,
+    "dev_reload_bridge_cleanup_timeout",
+  )
+    .catch(() => null)
+    .finally(() => {
+      if (devReloadBridgeCleanupTasks.get(run.runId) === pending) {
+        devReloadBridgeCleanupTasks.delete(run.runId);
+      }
+    });
+  devReloadBridgeCleanupTasks.set(run.runId, pending);
+  return pending;
+}
+
+async function reconcileBridgeRunsForReload(bridgeCleanupAttempts) {
+  const releasableRunIds = new Set();
+  for (const run of [...bridgeRuns.values()]) {
+    const tab = await verifiedTab(run.tabId);
+    const currentCode = tab?.url ? Meet.getMeetingCode(tab.url) : null;
+    const terminal = TERMINAL_BRIDGE_STATES.has(run.state);
+    if (tab && currentCode === run.meetingCode && run.expiresAt > now() && !terminal) continue;
+    releasableRunIds.add(run.runId);
+    if (!bridgeCleanupAttempts.has(run.runId)) {
+      bridgeCleanupAttempts.add(run.runId);
+      await releaseBridgeRunForDevReload(
+        run,
+        terminal
+          ? `bridge_${run.state}`
+          : run.expiresAt <= now()
+            ? "bridge_expired"
+            : "bridge_tab_absent_or_navigated",
+        {
+          tabClosed: !tab,
+          sendControl: terminal && run.state !== "cleaned",
+        },
+      );
+    }
+  }
+  for (const runId of bridgeQueues.keys()) {
+    const run = bridgeRuns.get(runId);
+    if (!run || TERMINAL_BRIDGE_STATES.has(run.state) || releasableRunIds.has(runId)) {
+      bridgeQueues.delete(runId);
+    }
+  }
+  return releasableRunIds;
+}
+
+function reconcileActionEventQueuesForReload(session) {
+  const activeSessionId = SttState.isActiveStatus(session?.status) ? session.sessionId : null;
+  for (const sessionId of actionEventQueues.keys()) {
+    if (sessionId !== activeSessionId) actionEventQueues.delete(sessionId);
+  }
+}
+
+function devReloadReserved() {
+  return Boolean(
+    devReloadScheduled ||
+    acknowledgedDevReload ||
+    (devReloadActivation && devReloadActivation.expiresAt > now()),
+  );
+}
+
+async function fetchDevReloadBrokerTarget() {
+  if (typeof fetch !== "function") return null;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeout = controller
+    ? setTimeout(() => controller.abort(), DEV_RELOAD_BROKER_FETCH_TIMEOUT_MS)
+    : null;
+  try {
+    const response = await fetch(DEV_RELOAD_BROKER_URL, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      headers: { Accept: "application/json" },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!response?.ok) return null;
+    const payload = await response.json();
+    return payload?.schemaVersion === 1 &&
+      payload.ok === true &&
+      SOURCE_MARKER_RE.test(payload.targetSourceMarker || "")
+      ? payload.targetSourceMarker
+      : null;
+  } catch {
+    return null;
+  } finally {
+    if (timeout !== null) clearTimeout(timeout);
+  }
+}
+
+async function recordDevReloadBrokerReceipt(targetSourceMarker) {
+  if (!chrome.storage?.local?.set) return false;
+  try {
+    await chrome.storage.local.set({
+      [DEV_RELOAD_BROKER_RECEIPT_KEY]: {
+        schemaVersion: 1,
+        kind: "development_extension_reload",
+        currentSourceMarker: SOURCE_MARKER,
+        targetSourceMarker,
+        broker: "127.0.0.1:43128/v1/extension-reload-target",
+        observedAtMs: now(),
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function runDevReloadBrokerCheck(developmentConfirmed = false) {
+  const bridgeCleanupAttempts = new Set();
+  if (devReloadReserved()) return { status: "reload_reserved" };
+  if (!developmentConfirmed) {
+    const development = await requireDevelopmentInstall();
+    if (!development.ok) return { status: "not_development" };
+  }
+  if (await devReloadBusy(bridgeCleanupAttempts)) return { status: "busy" };
+
+  const targetSourceMarker = await fetchDevReloadBrokerTarget();
+  if (!targetSourceMarker) return { status: "target_unavailable" };
+  if (targetSourceMarker === SOURCE_MARKER) return { status: "current" };
+  if (devReloadReserved() || (await devReloadBusy(bridgeCleanupAttempts))) {
+    return { status: "busy" };
+  }
+  if (!(await recordDevReloadBrokerReceipt(targetSourceMarker))) {
+    return { status: "receipt_unavailable" };
+  }
+  if (devReloadReserved() || (await devReloadBusy(bridgeCleanupAttempts))) {
+    return { status: "busy" };
+  }
+
+  devReloadScheduled = true;
+  try {
+    chrome.runtime.reload();
+    return { status: "reload_requested" };
+  } catch {
+    devReloadScheduled = false;
+    return { status: "reload_failed" };
+  }
+}
+
+function checkDevReloadBroker(developmentConfirmed = false) {
+  if (devReloadBrokerCheckPromise) return devReloadBrokerCheckPromise;
+  const pending = runDevReloadBrokerCheck(developmentConfirmed).finally(() => {
+    if (devReloadBrokerCheckPromise === pending) devReloadBrokerCheckPromise = null;
+  });
+  devReloadBrokerCheckPromise = pending;
+  return pending;
+}
+
+async function ensureDevReloadBrokerAlarm() {
+  if (!chrome.alarms?.get || !chrome.alarms?.create) return;
+  try {
+    const existing = await chrome.alarms.get(DEV_RELOAD_BROKER_ALARM);
+    if (!existing) {
+      await chrome.alarms.create(DEV_RELOAD_BROKER_ALARM, {
+        periodInMinutes: DEV_RELOAD_BROKER_PERIOD_MINUTES,
+      });
+    }
+  } catch {
+    // A missing alarm must not affect normal extension behavior.
+  }
+}
+
+async function initializeDevReloadBroker() {
+  if (typeof fetch !== "function" || !chrome.alarms?.onAlarm) return;
+  const development = await requireDevelopmentInstall();
+  if (!development.ok) return;
+  await ensureDevReloadBrokerAlarm();
+  await checkDevReloadBroker(true);
+}
+
+function base64FromBytes(bytes) {
+  const parts = [];
+  for (let offset = 0; offset < bytes.length; offset += 32768) {
+    parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 32768)));
+  }
+  return btoa(parts.join(""));
+}
+
+async function fetchApprovedActionFixture(message, sender) {
+  const identity = devReloadSenderIdentity(sender);
+  const taskKind = message.taskKind || "action_item";
+  const fixtureId = message.fixtureId || DEFAULT_ACTION_FIXTURE_IDS[taskKind];
+  const contract = actionTaskContract(taskKind, fixtureId);
+  if (
+    !identity.ok ||
+    !contract ||
+    message.contentSourceMarker !== SOURCE_MARKER ||
+    message.expectedSha256 !== contract.fixtureSha256 ||
+    !BRIDGE_ID_RE.test(message.runId || "")
+  ) {
+    return { ok: false, error: "approved_fixture_invalid_request" };
+  }
+  const development = await requireDevelopmentInstall();
+  if (!development.ok) return development;
+  await ensureBridgeRunsLoaded();
+  const run = bridgeRuns.get(message.runId);
+  if (
+    !run ||
+    run.mode !== "speaker" ||
+    run.tabId !== identity.tabId ||
+    run.meetingCode !== identity.meetingCode ||
+    run.state !== "ready" ||
+    !run.muteVerified
+  ) {
+    return { ok: false, error: "approved_fixture_bridge_not_ready" };
+  }
+
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), 5000) : null;
+  try {
+    const response = await fetch(contract.fixtureUrl, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      headers: { Accept: "audio/wav" },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    const contentLength = Number(response?.headers?.get?.("content-length"));
+    if (
+      !response?.ok ||
+      response.headers.get("content-type") !== "audio/wav" ||
+      response.headers.get("x-usefulnote-sha256") !== contract.fixtureSha256 ||
+      !Number.isSafeInteger(contentLength) ||
+      contentLength < 44 ||
+      contentLength > DEV_ACTION_FIXTURE_MAX_BYTES
+    ) {
+      return { ok: false, error: "approved_fixture_not_ready" };
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length !== contentLength) {
+      return { ok: false, error: "approved_fixture_not_ready" };
+    }
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha256 = [...new Uint8Array(digest)]
+      .map((value) => value.toString(16).padStart(2, "0"))
+      .join("");
+    if (sha256 !== contract.fixtureSha256) {
+      return { ok: false, error: "approved_fixture_not_ready" };
+    }
+    return {
+      ok: true,
+      sourceMarker: SOURCE_MARKER,
+      taskKind,
+      fixtureId: contract.fixtureId,
+      sha256,
+      bytes: bytes.length,
+      wavBase64: base64FromBytes(bytes),
+    };
+  } catch {
+    return { ok: false, error: "approved_fixture_not_ready" };
+  } finally {
+    if (timeout !== null) clearTimeout(timeout);
+  }
 }
 
 async function devReloadStatus(message, sender) {
@@ -862,6 +1481,10 @@ function normalizePersistedBridgeRun(raw) {
     muteVerified: Boolean(raw.muteVerified),
     muteOwned: Boolean(raw.muteOwned),
     error: typeof raw.error === "string" ? raw.error.slice(0, 64) : null,
+    draining: false,
+    drainVerified: false,
+    drainFailed: false,
+    lastPersistedExpectedSequence: raw.expectedSequence,
     createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : now(),
     expiresAt: raw.expiresAt,
   };
@@ -955,6 +1578,7 @@ function sanitizeBridgeRun(run) {
     state: run.state,
     sessionId: run.sessionId || null,
     expectedSequence: run.expectedSequence,
+    drainVerified: run.mode === "listener" ? run.drainVerified === true : null,
     muteVerified: run.mode === "speaker" ? Boolean(run.muteVerified) : null,
     error: run.error || null,
   };
@@ -1104,6 +1728,10 @@ async function registerBridgePage(payload, sender) {
     muteVerified: false,
     muteOwned: false,
     error: null,
+    draining: false,
+    drainVerified: false,
+    drainFailed: false,
+    lastPersistedExpectedSequence: 1,
     createdAt: now(),
     expiresAt: now() + 15 * 60 * 1000,
   };
@@ -1151,8 +1779,8 @@ function withTimeout(promise, timeoutMs, message) {
   ]).finally(() => clearTimeout(timer));
 }
 
-function providerStartTimeoutMs(engines) {
-  return Array.isArray(engines) && engines.includes("openai")
+function providerStartTimeoutMs(engines, action = null) {
+  return action || (Array.isArray(engines) && engines.includes("openai"))
     ? OPENAI_START_TIMEOUT_MS
     : START_TIMEOUT_MS;
 }
@@ -1241,7 +1869,7 @@ async function teardownOffscreen(sessionId, reason) {
   const task = (async () => {
     if (offscreenAudioCheckRequestId) return false;
     let session = await sessionSnapshot();
-    let stopTimeoutMs = session.mode === "action" ? ACTION_STOP_TIMEOUT_MS : STOP_TIMEOUT_MS;
+    let stopTimeoutMs = sessionStopTimeoutMs(session);
     if (
       session.sessionId !== sessionId ||
       (offscreenOwnerSessionId && offscreenOwnerSessionId !== sessionId)
@@ -1256,7 +1884,7 @@ async function teardownOffscreen(sessionId, reason) {
       }
     }
     session = await sessionSnapshot();
-    stopTimeoutMs = session.mode === "action" ? ACTION_STOP_TIMEOUT_MS : STOP_TIMEOUT_MS;
+    stopTimeoutMs = sessionStopTimeoutMs(session);
     if (
       session.sessionId !== sessionId ||
       (offscreenOwnerSessionId && offscreenOwnerSessionId !== sessionId)
@@ -1441,36 +2069,64 @@ function providersAreReady(engines, providers) {
   return engines.every((engine) => providers && providers[engine]?.status === "ready");
 }
 
-async function reconcilePersistedSession() {
-  const initial = await sessionSnapshot();
-  if (!SttState.isActiveStatus(initial.status)) {
-    return true;
+function retainedSessionRuntimeMatches(localSession, remoteSession) {
+  if (
+    !remoteSession ||
+    remoteSession.sessionId !== localSession.sessionId ||
+    remoteSession.status !== "running" ||
+    !providersAreReady(localSession.engines, remoteSession.providers)
+  ) {
+    return false;
   }
-  const sessionId = initial.sessionId;
-  offscreenOwnerSessionId = sessionId;
+  if (localSession.mode !== "action") return true;
+  return Boolean(
+    remoteSession.mode === "action" &&
+    remoteSession.action?.runId === localSession.action?.runId &&
+    remoteSession.action?.routeId === localSession.action?.routeId &&
+    remoteSession.action?.taskKind === localSession.action?.taskKind &&
+    remoteSession.providers?.[localSession.action?.routeId]?.status === "ready",
+  );
+}
+
+async function assessRetainedSession(initial, trigger) {
+  if (!SttState.isActiveStatus(initial.status)) return { state: "inactive" };
+  if (cleanupTasks.has(initial.sessionId)) {
+    return { state: "live", reason: "cleanup_active" };
+  }
+  if (
+    trigger !== "worker_restart_reconciliation" &&
+    initial.status === "stopping" &&
+    offscreenOwnerSessionId === initial.sessionId
+  ) {
+    return { state: "live", reason: "late_cleanup_active" };
+  }
+  if (
+    (currentAttempt && currentAttempt.sessionId === initial.sessionId) ||
+    (currentConfiguredAttempt && currentConfiguredAttempt.sessionId === initial.sessionId)
+  ) {
+    return { state: "live", reason: "local_start_active" };
+  }
+
+  const ownerTab = Number.isInteger(initial.tabId) ? await verifiedTab(initial.tabId) : null;
+  if (!ownerTab) {
+    return { state: "stale", reason: "owner_tab_absent", terminalStatus: "stopped" };
+  }
+  if (Meet.getMeetingCode(ownerTab.url) !== initial.meetingCode) {
+    return { state: "stale", reason: "owner_tab_navigated", terminalStatus: "stopped" };
+  }
 
   let exists;
   try {
     exists = await hasOffscreen();
   } catch {
-    return false;
+    return { state: "unverified", reason: "offscreen_context_unavailable" };
   }
-
   if (!exists) {
-    const terminalStatus = initial.status === "stopping" && !initial.error ? "stopped" : "error";
-    await mutateSession((session) => {
-      if (session.sessionId !== sessionId || !SttState.isActiveStatus(session.status)) return;
-      if (terminalStatus === "error" && !session.error) {
-        session.error = "capture_context_missing_after_worker_restart";
-      }
-      session.status = "stopping";
-      for (const provider of Object.values(session.providers)) {
-        provider.status = terminalStatus === "error" ? "error" : "stopped";
-      }
-    });
-    offscreenOwnerSessionId = null;
-    await settleSessionAfterCleanup(sessionId, terminalStatus);
-    return true;
+    return {
+      state: "stale",
+      reason: "offscreen_missing",
+      terminalStatus: initial.status === "stopping" && !initial.error ? "stopped" : "error",
+    };
   }
 
   const remote = await withTimeout(
@@ -1478,58 +2134,127 @@ async function reconcilePersistedSession() {
     STOP_TIMEOUT_MS,
     "offscreen_status_timeout",
   ).catch(() => null);
-  const remoteSession = remote && remote.ok ? remote.session : null;
-  const sameSession = remoteSession && remoteSession.sessionId === sessionId;
-  const sameAction =
-    initial.mode !== "action" ||
-    (remoteSession?.mode === "action" &&
-      remoteSession.action?.runId === initial.action?.runId &&
-      remoteSession.action?.routeId === initial.action?.routeId);
-  if (
-    initial.status === "running" &&
-    sameSession &&
-    sameAction &&
-    remoteSession.status === "running" &&
-    providersAreReady(initial.engines, remoteSession.providers)
-  ) {
-    return true;
+  if (!remote || remote.ok !== true) {
+    return { state: "unverified", reason: "offscreen_status_unavailable" };
   }
-  if (
-    initial.status === "starting" &&
-    sameSession &&
-    sameAction &&
-    remoteSession.status === "running" &&
-    providersAreReady(initial.engines, remoteSession.providers)
-  ) {
+  if (retainedSessionRuntimeMatches(initial, remote.session)) {
+    return { state: "live", reason: "owner_and_runtime_live", remoteSession: remote.session };
+  }
+  if (!remote.session) {
+    return { state: "stale", reason: "offscreen_session_missing", terminalStatus: "error" };
+  }
+  if (remote.session.sessionId !== initial.sessionId) {
+    return { state: "stale", reason: "offscreen_session_mismatch", terminalStatus: "error" };
+  }
+  if (initial.mode === "action") {
+    return { state: "stale", reason: "action_relay_not_live", terminalStatus: "error" };
+  }
+  return { state: "stale", reason: "capture_runtime_not_live", terminalStatus: "error" };
+}
+
+async function cleanupRetainedSession(initial, assessment, trigger) {
+  const sessionId = initial.sessionId;
+  await ensureBridgeRunsLoaded();
+  let ownedBridgeRunId = null;
+  const admitted = await mutateSession((session) => {
+    if (session.sessionId !== sessionId || !SttState.isActiveStatus(session.status)) return false;
+    if (currentAttempt?.sessionId === sessionId) currentAttempt.cancelled = true;
+    if (currentConfiguredAttempt?.sessionId === sessionId) {
+      currentConfiguredAttempt.cancelled = true;
+    }
+    if (BRIDGE_ID_RE.test(session.bridgeRunId || "")) ownedBridgeRunId = session.bridgeRunId;
+    session.status = "stopping";
+    if (assessment.terminalStatus === "error" && !session.error) {
+      session.error =
+        trigger === "worker_restart_reconciliation"
+          ? assessment.reason === "offscreen_missing"
+            ? "capture_context_missing_after_worker_restart"
+            : assessment.reason === "offscreen_session_mismatch"
+              ? "capture_context_mismatch_after_worker_restart"
+              : "capture_state_interrupted_by_worker_restart"
+          : `retained_session_${assessment.reason}`;
+    }
+    return true;
+  });
+  if (!admitted) return { state: "changed", recovered: false };
+
+  const cleaned = await teardownOffscreen(
+    sessionId,
+    `${trigger || "retained_session_recovery"}:${assessment.reason}`,
+  );
+  if (cleaned) {
+    const afterCleanup = await sessionSnapshot();
+    await settleSessionAfterCleanup(
+      sessionId,
+      afterCleanup.error ? "error" : assessment.terminalStatus,
+    );
+  }
+  let bridgeReleased = true;
+  if (ownedBridgeRunId) {
+    const released = await releaseBridgeRun(ownedBridgeRunId, assessment.reason, {
+      tabClosed: assessment.reason === "owner_tab_absent",
+      sendControl: false,
+    });
+    bridgeReleased = released?.ok === true;
+  }
+  return {
+    state: cleaned && bridgeReleased ? "recovered" : "cleanup_pending",
+    recovered: cleaned && bridgeReleased,
+    reason: assessment.reason,
+  };
+}
+
+async function runRetainedSessionReconciliation(trigger) {
+  const initial = await sessionSnapshot();
+  const assessment = await assessRetainedSession(initial, trigger);
+  if (assessment.state === "live" && assessment.remoteSession && initial.status === "starting") {
     await mutateSession((session) => {
-      if (session.sessionId === sessionId && session.status === "starting") {
+      if (session.sessionId === initial.sessionId && session.status === "starting") {
         session.status = "running";
         session.providers = mergeProviderReadiness(
           initial.engines,
-          sessionId,
+          initial.sessionId,
           session.providers,
-          remoteSession.providers,
+          assessment.remoteSession?.providers,
         );
       }
     });
-    return true;
   }
+  if (assessment.state !== "stale") return assessment;
+  return cleanupRetainedSession(initial, assessment, trigger);
+}
 
-  const terminalStatus = initial.status === "stopping" && !initial.error ? "stopped" : "error";
-  await mutateSession((session) => {
-    if (session.sessionId !== sessionId || !SttState.isActiveStatus(session.status)) return;
-    session.status = "stopping";
-    if (terminalStatus === "error" && !session.error) {
-      session.error = sameSession
-        ? "capture_state_interrupted_by_worker_restart"
-        : "capture_context_mismatch_after_worker_restart";
+function reconcileRetainedSession(trigger = "retained_session_recovery") {
+  if (retainedSessionReconciliationPromise) return retainedSessionReconciliationPromise;
+  const pending = runRetainedSessionReconciliation(trigger).finally(() => {
+    if (retainedSessionReconciliationPromise === pending) {
+      retainedSessionReconciliationPromise = null;
     }
   });
-  const cleaned = await teardownOffscreen(sessionId, "worker_restart_reconciliation");
-  if (cleaned) {
-    await settleSessionAfterCleanup(sessionId, terminalStatus);
+  retainedSessionReconciliationPromise = pending;
+  return pending;
+}
+
+async function reconcilePersistedSession() {
+  const result = await reconcileRetainedSession("worker_restart_reconciliation");
+  return !["unverified", "cleanup_pending"].includes(result.state);
+}
+
+async function recoverRetainedPageSession(sender) {
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return identity;
+  const result = await reconcileRetainedSession("page_recovery");
+  if (!["unverified", "cleanup_pending"].includes(result.state)) recoveryComplete = true;
+  if (result.state === "inactive" || result.state === "changed") {
+    return { ok: true, recovered: false, inactive: true };
   }
-  return cleaned;
+  if (result.state === "recovered") {
+    return { ok: true, recovered: true, reason: result.reason };
+  }
+  if (result.state === "live") {
+    return { ok: false, error: "retained_session_live" };
+  }
+  return { ok: false, error: "retained_session_cleanup_pending" };
 }
 
 async function ensureRecovered() {
@@ -1564,20 +2289,22 @@ function validateStart(payload) {
   }
   if (payload.action) {
     const action = payload.action;
-    const perception = ACTION_PERCEPTION[action.routeId] || null;
-    const expectedEngines = perception ? [perception.engine] : [];
+    const taskKind = action.taskKind || "action_item";
+    const contract = actionTaskContract(taskKind, action.fixtureId);
+    const expectedEngines = [];
     const suppliedKeys = payload.keys && typeof payload.keys === "object" ? payload.keys : {};
     if (
+      !contract ||
       !ACTION_ROUTES.has(action.routeId) ||
       !BRIDGE_ID_RE.test(action.runId || "") ||
       action.relayUrl !== ACTION_RELAY_URL ||
-      action.fixtureId !== ACTION_FIXTURE_ID ||
-      action.decisionAnchor?.endMs !== ACTION_DECISION_ANCHOR.endMs ||
-      JSON.stringify(action.allowedCalls) !== JSON.stringify(ACTION_ALLOWED_CALLS) ||
-      (perception
-        ? action.perceptionEngine !== perception.engine ||
-          action.perceptionModel !== perception.model
-        : action.perceptionEngine !== undefined || action.perceptionModel !== undefined) ||
+      action.taskKind !== contract.taskKind ||
+      action.fixtureId !== contract.fixtureId ||
+      action.decisionAnchor?.endMs !== contract.decisionAnchor.endMs ||
+      !sameAllowedCallContract(action.taskKind, action.allowedCalls, contract.allowedCalls) ||
+      !sameActionContractValue(action.applicationContext, contract.applicationContext) ||
+      action.perceptionEngine !== undefined ||
+      action.perceptionModel !== undefined ||
       !Array.isArray(payload.engines) ||
       JSON.stringify(payload.engines) !== JSON.stringify(expectedEngines) ||
       Object.keys(suppliedKeys).sort().join(",") !== expectedEngines.slice().sort().join(",") ||
@@ -1612,12 +2339,14 @@ async function startConfiguredStt(request, sender) {
     return { ok: false, error: "missing_session_id" };
   }
   const actionRoute = ACTION_ROUTES.has(request.engineSetting) ? request.engineSetting : null;
-  const actionPerception = actionRoute ? ACTION_PERCEPTION[actionRoute] || null : null;
-  const engines = actionRoute
-    ? actionPerception
-      ? [actionPerception.engine]
-      : []
-    : configuredEngines(request.engineSetting);
+  const taskKind = actionRoute ? request.taskKind || "action_item" : null;
+  const fixtureId = taskKind ? request.fixtureId || DEFAULT_ACTION_FIXTURE_IDS[taskKind] : null;
+  const actionContract = taskKind ? actionTaskContract(taskKind, fixtureId) : null;
+  if (actionRoute && !ACTION_TASK_KINDS.has(taskKind)) {
+    return { ok: false, error: "invalid_action_task_kind" };
+  }
+  if (actionRoute && !actionContract) return { ok: false, error: "invalid_action_fixture" };
+  const engines = actionRoute ? [] : configuredEngines(request.engineSetting);
   if (!actionRoute && !engines) return { ok: false, error: "invalid_engines" };
   if (currentConfiguredAttempt) return { ok: false, error: "configured_start_busy" };
 
@@ -1630,6 +2359,7 @@ async function startConfiguredStt(request, sender) {
   currentConfiguredAttempt = attempt;
   try {
     await ensureRecovered();
+    await reconcileRetainedSession("configured_start");
     await ensureBridgeRunsLoaded();
     if (attempt.cancelled || currentConfiguredAttempt !== attempt) {
       return { ok: false, error: "start_cancelled" };
@@ -1693,17 +2423,13 @@ async function startConfiguredStt(request, sender) {
         ? {
             action: {
               routeId: actionRoute,
+              taskKind: actionContract.taskKind,
               runId: `action-${now()}-${randomHex(6)}`,
               relayUrl: ACTION_RELAY_URL,
-              fixtureId: ACTION_FIXTURE_ID,
-              decisionAnchor: { ...ACTION_DECISION_ANCHOR },
-              allowedCalls: ACTION_ALLOWED_CALLS.map((call) => ({ ...call })),
-              ...(actionPerception
-                ? {
-                    perceptionEngine: actionPerception.engine,
-                    perceptionModel: actionPerception.model,
-                  }
-                : {}),
+              fixtureId: actionContract.fixtureId,
+              decisionAnchor: { ...actionContract.decisionAnchor },
+              allowedCalls: cloneActionContractValue(actionContract.allowedCalls),
+              applicationContext: cloneActionContractValue(actionContract.applicationContext),
             },
           }
         : {}),
@@ -1745,6 +2471,7 @@ async function startStt(payload) {
   if (invalid) {
     return { ok: false, error: invalid };
   }
+  await reconcileRetainedSession("session_start");
   payload = {
     ...payload,
     engines: payload.engines.slice(),
@@ -1754,7 +2481,8 @@ async function startStt(payload) {
           action: {
             ...payload.action,
             decisionAnchor: { ...payload.action.decisionAnchor },
-            allowedCalls: payload.action.allowedCalls.map((call) => ({ ...call })),
+            allowedCalls: cloneActionContractValue(payload.action.allowedCalls),
+            applicationContext: cloneActionContractValue(payload.action.applicationContext),
           },
         }
       : {}),
@@ -1795,7 +2523,12 @@ async function startStt(payload) {
       transcripts: SttState.emptyTranscripts(payload.engines),
       providers: providerStates(payload.engines, "starting", payload.sessionId),
       action: payload.action
-        ? freshActionState(payload.action.routeId, payload.action.runId)
+        ? freshActionState(
+            payload.action.routeId,
+            payload.action.runId,
+            payload.action.taskKind,
+            payload.action.fixtureId,
+          )
         : null,
       error: null,
       startedAt,
@@ -1823,7 +2556,7 @@ async function startStt(payload) {
     }
     const ready = await withTimeout(
       chrome.runtime.sendMessage({ target: "offscreen", type: "START", ...payload }),
-      providerStartTimeoutMs(payload.engines),
+      providerStartTimeoutMs(payload.engines, payload.action),
       "offscreen_start_timeout",
     );
     if (!ready || !ready.ok || ready.sessionId !== payload.sessionId) {
@@ -1832,6 +2565,7 @@ async function startStt(payload) {
     const allReady = payload.action
       ? ready.action?.status === "ready" &&
         ready.action.routeId === payload.action.routeId &&
+        ready.action.taskKind === payload.action.taskKind &&
         ready.action.runId === payload.action.runId &&
         [16000, 24000].includes(ready.action.inputSampleRate) &&
         providersAreReady(payload.engines, ready.providers)
@@ -1862,16 +2596,6 @@ async function startStt(payload) {
           typeof ready.action.backendModel === "string"
             ? ready.action.backendModel.slice(0, 100)
             : null;
-        if (payload.engines.length) {
-          session.providers = mergeProviderReadiness(
-            payload.engines,
-            payload.sessionId,
-            session.providers,
-            ready.providers,
-          );
-          const perception = ready.providers?.[payload.engines[0]];
-          session.action.perception = sanitizeProviderForPage(perception);
-        }
       } else {
         session.providers = mergeProviderReadiness(
           payload.engines,
@@ -1953,7 +2677,9 @@ async function stopStt(request) {
     await settleSessionAfterCleanup(sessionId, actionDrainFailed ? "error" : "stopped");
   }
   if (ownedBridgeRunId) {
-    await releaseBridgeRun(ownedBridgeRunId, request.reason || "stt_stopped");
+    await releaseBridgeRun(ownedBridgeRunId, request.reason || "stt_stopped", {
+      sendControl: request.skipBridgeControl !== true,
+    });
   }
   return {
     ok: cleaned && !actionDrainFailed,
@@ -2107,7 +2833,8 @@ function validActionRelayEnvelope(session, envelope) {
     envelope.sessionId === session.sessionId &&
     ACTION_EVENT_ID_RE.test(envelope.eventId || "") &&
     Number.isFinite(envelope.atMs) &&
-    ["ready", "event", "complete", "error"].includes(envelope.type),
+    ["ready", "event", "complete", "error"].includes(envelope.type) &&
+    (envelope.type !== "ready" || envelope.taskKind === session.action.taskKind),
   );
 }
 
@@ -2129,6 +2856,14 @@ function normalizeActionCommunication(envelope) {
   }
   const text = event.text.replace(/\s+/g, " ").trim();
   const stateLabel = text.toLowerCase().replace(/[.!:]/g, "").trim();
+  const relatedCallId = ACTION_EVENT_ID_RE.test(event.relatedCallId || "")
+    ? event.relatedCallId
+    : null;
+  const applicationRequestId = [
+    event.verifiedResult?.request_id,
+    event.intent?.request_id,
+    event.applicationRequestId,
+  ].find((value) => ACTION_EVENT_ID_RE.test(value || ""));
   if (
     !text ||
     text.length > 2000 ||
@@ -2147,6 +2882,8 @@ function normalizeActionCommunication(envelope) {
     error: null,
     receiptAtMs: null,
     visible: false,
+    ...(relatedCallId ? { relatedCallId } : {}),
+    ...(applicationRequestId ? { applicationRequestId } : {}),
     ...(event.intent ? { intent: boundedActionValue(event.intent) } : {}),
     ...(Array.isArray(event.requestedFields)
       ? {
@@ -2160,8 +2897,177 @@ function normalizeActionCommunication(envelope) {
   };
 }
 
-function isAllowedAction(value) {
-  return ACTION_ALLOWED_CALLS.some((allowed) => JSON.stringify(value) === JSON.stringify(allowed));
+function isAllowedVerifiedResult(action, value, intent = null) {
+  const contract = actionTaskContract(action?.taskKind, action?.fixtureId);
+  if (contract?.taskKind === SAFE_LOCAL_TASK_KIND) {
+    if (intent === SAFE_LOCAL_SEARCH_TOOL) {
+      return isVerifiedSafeLocalSearchResult(action, value);
+    }
+    return (
+      intent === SAFE_LOCAL_WORKBOOK_TOOL &&
+      isVerifiedSafeLocalWorkbookResult(action, value) &&
+      Boolean(verifiedSafeLocalSearchExecution(action, { requireMatch: true }))
+    );
+  }
+  if (contract?.taskKind === GENERAL_MEETING_TASK_KIND) {
+    const expected = contract.allowedCalls.find(
+      (call) => call.name === intent && sameOrderedActionContractValue(value, call.arguments),
+    );
+    return Boolean(
+      expected &&
+      action.events.some(
+        (record) =>
+          record?.event?.type === "tool_execution" &&
+          record.event.name === expected.name &&
+          record.event.applicationRequestId === expected.applicationRequestId &&
+          record.event.mutationApplied === true &&
+          Number.isFinite(record.event.committedAtMs),
+      ),
+    );
+  }
+  return Boolean(
+    contract && contract.allowedCalls.some((allowed) => sameActionContractValue(value, allowed)),
+  );
+}
+
+function validSafeLocalSearchMatches(value, { requireMatch = false } = {}) {
+  if (!Array.isArray(value) || value.length > 20 || (requireMatch && value.length === 0)) {
+    return false;
+  }
+  return value.every(
+    (match) =>
+      match &&
+      typeof match === "object" &&
+      !Array.isArray(match) &&
+      Object.keys(match).sort().join(",") === "lineNumber,path" &&
+      typeof match.path === "string" &&
+      match.path.length > 0 &&
+      match.path.length <= 500 &&
+      !match.path.startsWith("/") &&
+      !match.path.startsWith("\\") &&
+      !match.path.split(/[\\/]/).includes("..") &&
+      Number.isSafeInteger(match.lineNumber) &&
+      match.lineNumber > 0,
+  );
+}
+
+function verifiedSafeLocalSearchExecution(action, { requireMatch = false } = {}) {
+  for (const record of [...action.events].reverse()) {
+    const data = record?.event?.type === "provider" ? record.event.data : null;
+    const execution = data?.execution;
+    const result = execution?.result;
+    const value = result?.value;
+    const verification = result?.verification;
+    if (
+      data?.type === "tool.result.sent" &&
+      data.name === SAFE_LOCAL_SEARCH_TOOL &&
+      execution?.ok === true &&
+      execution.mutationApplied === false &&
+      result?.code === "capability_verified" &&
+      result.capabilityId === "project.search" &&
+      SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE.test(result.applicationInvocationId || "") &&
+      validSafeLocalSearchMatches(value?.matches, { requireMatch }) &&
+      verification?.ok === true &&
+      verification.resultCount === value.matches.length &&
+      /^sha256:[a-f0-9]{64}$/.test(verification.digest || "")
+    ) {
+      return {
+        applicationInvocationId: result.applicationInvocationId,
+        matches: cloneActionContractValue(value.matches),
+        resultCount: verification.resultCount,
+        digest: verification.digest,
+      };
+    }
+  }
+  return null;
+}
+
+function isVerifiedSafeLocalSearchResult(action, value) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).sort().join(",") !== "digest,matches,resultCount" ||
+    !validSafeLocalSearchMatches(value.matches) ||
+    value.resultCount !== value.matches.length ||
+    !/^sha256:[a-f0-9]{64}$/.test(value.digest || "")
+  ) {
+    return false;
+  }
+  const verified = verifiedSafeLocalSearchExecution(action);
+  return Boolean(
+    verified &&
+    verified.resultCount === value.resultCount &&
+    verified.digest === value.digest &&
+    sameActionContractValue(verified.matches, value.matches),
+  );
+}
+
+function safeLocalCompletionRequiresMutation(action, intent) {
+  return action?.taskKind !== SAFE_LOCAL_TASK_KIND || intent !== SAFE_LOCAL_SEARCH_TOOL;
+}
+
+function groundSafeLocalWorkbookCompletion(action, communication) {
+  if (
+    action?.taskKind !== SAFE_LOCAL_TASK_KIND ||
+    communication?.kind !== "completion" ||
+    communication.intent !== SAFE_LOCAL_WORKBOOK_TOOL
+  ) {
+    return communication;
+  }
+  const search = verifiedSafeLocalSearchExecution(action, { requireMatch: true });
+  if (!search) return communication;
+  const first = search.matches[0];
+  communication.text = `${communication.text} I also checked the current project and found the latest assumptions at ${first.path}:${first.lineNumber}.`;
+  return communication;
+}
+
+function isVerifiedSafeLocalWorkbookResult(action, value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value).sort();
+  if (
+    JSON.stringify(keys) !==
+    JSON.stringify(["bytes", "path", "revision", "rowCount", "sha256", "verificationDigest"])
+  ) {
+    return false;
+  }
+  if (
+    typeof value.path !== "string" ||
+    !/^outputs\/un-276\/un276-[a-f0-9]{24}\/[A-Za-z0-9._ -]+\.revision-\d{4}\.xlsx$/.test(
+      value.path,
+    ) ||
+    !Number.isSafeInteger(value.bytes) ||
+    value.bytes <= 0 ||
+    value.bytes > 100 * 1024 * 1024 ||
+    !/^[a-f0-9]{64}$/.test(value.sha256 || "") ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision < 1 ||
+    !value.path.endsWith(`.revision-${String(value.revision).padStart(4, "0")}.xlsx`) ||
+    !Number.isSafeInteger(value.rowCount) ||
+    value.rowCount < 1 ||
+    !/^sha256:[a-f0-9]{64}$/.test(value.verificationDigest || "")
+  ) {
+    return false;
+  }
+  return action.events.some((record) => {
+    const event = record?.event;
+    const verification = event?.verification;
+    return Boolean(
+      event?.type === "tool_execution" &&
+      event.source === "application_finalization" &&
+      event.name === SAFE_LOCAL_WORKBOOK_TOOL &&
+      SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE.test(event.applicationInvocationId || "") &&
+      event.mutationApplied === true &&
+      Number.isFinite(event.committedAtMs) &&
+      event.resultCode === "capability_verified" &&
+      verification?.ok === true &&
+      verification.path === value.path &&
+      verification.bytes === value.bytes &&
+      verification.sha256 === value.sha256 &&
+      verification.rowCount === value.rowCount &&
+      verification.digest === value.verificationDigest,
+    );
+  });
 }
 
 function hasToolReceipt(action, callId) {
@@ -2214,11 +3120,18 @@ async function deliverActionCommunication(sessionId, eventId) {
       };
     }
     if (record.status !== "pending") return null;
+    const communicationEvent = session.action.events.find(
+      (entry) => entry.eventId === eventId,
+    )?.event;
+    const completionIntent = communicationEvent?.intent;
     if (
       record.kind === "completion" &&
-      (!Number.isFinite(session.action.committedAtMs) ||
-        !isAllowedAction(
-          session.action.events.find((entry) => entry.eventId === eventId)?.event?.verifiedResult,
+      ((safeLocalCompletionRequiresMutation(session.action, completionIntent) &&
+        !Number.isFinite(session.action.committedAtMs)) ||
+        !isAllowedVerifiedResult(
+          session.action,
+          communicationEvent?.verifiedResult,
+          completionIntent,
         ))
     ) {
       record.status = "failed";
@@ -2298,11 +3211,16 @@ async function processActionRelayEvent(message) {
       eventId: envelope.eventId,
       type: envelope.type,
       atMs: envelope.atMs,
-      ...(envelope.event ? { event: boundedActionPayload(envelope.event) } : {}),
+      ...(envelope.event
+        ? {
+            event: boundedActionPayload(envelope.event, 16000, actionPayloadDepth(action.taskKind)),
+          }
+        : {}),
       ...(typeof envelope.code === "string" ? { code: envelope.code.slice(0, 100) } : {}),
       ...(envelope.type === "ready"
         ? {
             routeId: typeof envelope.routeId === "string" ? envelope.routeId.slice(0, 100) : null,
+            taskKind: typeof envelope.taskKind === "string" ? envelope.taskKind.slice(0, 32) : null,
             inputSampleRate: Number.isSafeInteger(envelope.inputSampleRate)
               ? envelope.inputSampleRate
               : null,
@@ -2335,12 +3253,26 @@ async function processActionRelayEvent(message) {
       action.committedAtMs = envelope.event.committedAtMs;
     }
     if (envelope.type === "event" && envelope.event?.type === "evidence_snapshot") {
-      action.snapshot = boundedActionPayload(envelope.event.snapshot, 128000);
+      action.snapshot = boundedActionPayload(
+        envelope.event.snapshot,
+        128000,
+        actionPayloadDepth(action.taskKind),
+      );
     }
     if (envelope.type === "complete") {
       const { snapshot, ...completion } = envelope;
-      action.completion = boundedActionPayload(completion, 16000);
-      if (snapshot) action.snapshot = boundedActionPayload(snapshot, 128000);
+      action.completion = boundedActionPayload(
+        completion,
+        16000,
+        actionPayloadDepth(action.taskKind),
+      );
+      if (snapshot) {
+        action.snapshot = boundedActionPayload(
+          snapshot,
+          128000,
+          actionPayloadDepth(action.taskKind),
+        );
+      }
       action.status = "complete";
     }
     if (envelope.type === "error") {
@@ -2352,17 +3284,59 @@ async function processActionRelayEvent(message) {
     }
 
     communication = normalizeActionCommunication(envelope);
+    if (communication) communication = groundSafeLocalWorkbookCompletion(action, communication);
     if (communication) {
+      const priorDeliveredIdentity = action.communications.find(
+        (prior) =>
+          prior.status === "delivered" &&
+          prior.kind === communication.kind &&
+          ((communication.relatedCallId && prior.relatedCallId === communication.relatedCallId) ||
+            (communication.applicationRequestId &&
+              prior.applicationRequestId === communication.applicationRequestId)),
+      );
+      if (priorDeliveredIdentity) {
+        action.counters.duplicates += 1;
+        duplicateDelivery = {
+          eventId: communication.eventId,
+          deliveredAtMs: now(),
+        };
+        communication = null;
+      }
+    }
+    if (communication) {
+      if (communication.kind === "acknowledgement") {
+        const relatedCallId = envelope.event?.relatedCallId;
+        const validActionAcknowledgement =
+          action.taskKind === "action_item" &&
+          typeof relatedCallId === "string" &&
+          hasToolReceipt(action, relatedCallId) &&
+          isAllowedVerifiedResult(action, envelope.event?.intent);
+        const validSafeLocalAcknowledgement =
+          action.taskKind === SAFE_LOCAL_TASK_KIND &&
+          typeof relatedCallId === "string" &&
+          hasToolReceipt(action, relatedCallId) &&
+          envelope.event?.intent === SAFE_LOCAL_WORKBOOK_TOOL;
+        if (!validActionAcknowledgement && !validSafeLocalAcknowledgement) communication = null;
+      }
       if (
-        communication.kind === "acknowledgement" &&
-        (typeof envelope.event?.relatedCallId !== "string" ||
-          !hasToolReceipt(action, envelope.event.relatedCallId) ||
-          !isAllowedAction(envelope.event?.intent))
+        communication &&
+        action.taskKind === SAFE_LOCAL_TASK_KIND &&
+        !["acknowledgement", "clarification", "completion", "failure"].includes(communication.kind)
       ) {
         communication = null;
       } else if (
+        communication &&
+        action.taskKind === SAFE_LOCAL_TASK_KIND &&
+        communication.kind === "clarification" &&
+        (envelope.event?.intent !== "clarify_action" || !/\?\s*$/.test(communication.text))
+      ) {
+        communication = null;
+      } else if (
+        communication &&
         communication.kind === "completion" &&
-        (!Number.isFinite(action.committedAtMs) || !isAllowedAction(envelope.event?.verifiedResult))
+        ((safeLocalCompletionRequiresMutation(action, envelope.event?.intent) &&
+          !Number.isFinite(action.committedAtMs)) ||
+          !isAllowedVerifiedResult(action, envelope.event?.verifiedResult, envelope.event?.intent))
       ) {
         communication.status = "failed";
         communication.error = "completion_before_commit";
@@ -2649,11 +3623,12 @@ async function ownedPageState(sender) {
   return sanitizeSessionForPage(session);
 }
 
-async function stopOwnedPageSession(sender) {
+async function stopOwnedPageSession(sender, request = {}) {
   const identity = pageSenderIdentity(sender);
   if (!identity.ok) return identity;
   const cancelled = cancelConfiguredAttempt(identity.tabId, identity.meetingCode);
   await ensureRecovered();
+  await ensureBridgeRunsLoaded();
   const session = await sessionSnapshot();
   if (session.sessionId && !ownsPageSession(session, identity)) {
     if (cancelled) {
@@ -2663,7 +3638,43 @@ async function stopOwnedPageSession(sender) {
   }
   if (SttState.isActiveStatus(session.status)) {
     const expectedSessionId = session.sessionId;
-    const result = await stopStt({ sessionId: expectedSessionId, reason: "page_user_stopped" });
+    const requestedDrainFailure = request?.bridgeDrainFailure;
+    const ownedRun = BRIDGE_ID_RE.test(session.bridgeRunId || "")
+      ? bridgeRuns.get(session.bridgeRunId)
+      : null;
+    const exactDrainFailure = Boolean(
+      requestedDrainFailure &&
+      ownedRun &&
+      requestedDrainFailure.runId === ownedRun.runId &&
+      requestedDrainFailure.sessionId === ownedRun.sessionId &&
+      ownsPageSession(ownedRun, identity),
+    );
+    const listenerDrainRequired = Boolean(
+      ownedRun &&
+      ownedRun.mode === "listener" &&
+      ownedRun.sessionId === expectedSessionId &&
+      ownsPageSession(ownedRun, identity),
+    );
+    let result;
+    if (exactDrainFailure) {
+      result = await finishBridgeDrain(
+        ownedRun,
+        { ok: false, error: bridgeDrainFailureCode(requestedDrainFailure.error) },
+        "bridge_content_drain_failed",
+      );
+    } else if (listenerDrainRequired && ownedRun.drainVerified !== true) {
+      result = await finishBridgeDrain(
+        ownedRun,
+        { ok: false, error: "bridge_drain_incomplete" },
+        "bridge_drain_missing",
+      );
+    } else {
+      result = await stopStt({
+        sessionId: expectedSessionId,
+        reason: "page_user_stopped",
+        skipBridgeControl: listenerDrainRequired,
+      });
+    }
     const fallbackStatus = result.ok ? "stopped" : "stopping";
     const fallbackSession = {
       ...session,
@@ -2684,6 +3695,128 @@ async function stopOwnedPageSession(sender) {
     return { ok: true, session: pendingPageSession(null, "stopped") };
   }
   return { ok: true, session: sanitizeSessionForPage(session) };
+}
+
+function bridgeDrainFailureCode(value) {
+  return ["bridge_drain_timeout", "bridge_sequence_invalid", "bridge_drain_incomplete"].includes(
+    value,
+  )
+    ? value
+    : "bridge_drain_incomplete";
+}
+
+async function awaitBridgeRunDrain(run, finalSequence) {
+  run.draining = true;
+  run.drainVerified = false;
+  run.drainFailed = false;
+  const tail = bridgeQueues.get(run.runId) || Promise.resolve();
+  try {
+    await withTimeout(tail, BRIDGE_DRAIN_TIMEOUT_MS, "bridge_drain_timeout");
+  } catch {
+    run.drainFailed = true;
+    return { ok: false, error: "bridge_drain_timeout" };
+  }
+  if (bridgeRuns.get(run.runId) !== run || run.drainFailed) {
+    return { ok: false, error: "bridge_drain_incomplete" };
+  }
+  const deliveredSequence = run.expectedSequence - 1;
+  if (!Number.isSafeInteger(finalSequence) || finalSequence < 0) {
+    run.drainFailed = true;
+    return { ok: false, error: "bridge_sequence_invalid", deliveredSequence };
+  }
+  if (finalSequence !== deliveredSequence) {
+    run.drainFailed = true;
+    return {
+      ok: false,
+      error: "bridge_sequence_invalid",
+      finalSequence,
+      deliveredSequence,
+    };
+  }
+  run.drainVerified = true;
+  run.state = "cleaned";
+  run.error = null;
+  run.lastPersistedExpectedSequence = run.expectedSequence;
+  try {
+    await saveBridgeRuns();
+  } catch {
+    run.drainVerified = false;
+    run.drainFailed = true;
+    return { ok: false, error: "bridge_drain_incomplete", finalSequence, deliveredSequence };
+  }
+  return { ok: true, finalSequence, deliveredSequence };
+}
+
+async function recordBridgeDrainFailure(run, error) {
+  run.draining = true;
+  run.drainVerified = false;
+  run.drainFailed = true;
+  run.state = "error";
+  run.error = bridgeDrainFailureCode(error);
+  await saveBridgeRuns().catch(() => {});
+  await mutateSession((session) => {
+    if (
+      session.sessionId !== run.sessionId ||
+      session.tabId !== run.tabId ||
+      session.meetingCode !== run.meetingCode
+    ) {
+      return false;
+    }
+    session.error = "bridge_drain_incomplete";
+    if (session.action) {
+      session.action.status = "error";
+      session.action.error = "bridge_drain_incomplete";
+    }
+    return true;
+  });
+}
+
+async function finishBridgeDrain(run, drain, reason) {
+  if (!drain.ok) await recordBridgeDrainFailure(run, drain.error);
+  else {
+    run.state = "cleaned";
+    run.error = null;
+    await saveBridgeRuns().catch(() => {});
+  }
+
+  const session = await sessionSnapshot();
+  let stopped = { ok: true, stale: true, session };
+  if (
+    SttState.isActiveStatus(session.status) &&
+    session.sessionId === run.sessionId &&
+    session.tabId === run.tabId &&
+    session.meetingCode === run.meetingCode
+  ) {
+    stopped = await stopStt({
+      sessionId: run.sessionId,
+      reason: drain.ok ? reason || "bridge_page_cleaned" : "bridge_drain_incomplete",
+      skipBridgeControl: true,
+    });
+  }
+  await releaseBridgeRun(run.runId, reason || "bridge_page_cleaned", { sendControl: false });
+
+  if (!drain.ok) {
+    return {
+      ok: false,
+      error: "bridge_drain_incomplete",
+      drainError: bridgeDrainFailureCode(drain.error),
+      bridge: sanitizeBridgeRun(run),
+      session: stopped.session || (await sessionSnapshot()),
+    };
+  }
+  if (stopped.ok === false) {
+    return {
+      ok: false,
+      error: stopped.error || "resource_cleanup_pending",
+      bridge: sanitizeBridgeRun(run),
+      session: stopped.session || (await sessionSnapshot()),
+    };
+  }
+  return {
+    ok: true,
+    bridge: sanitizeBridgeRun(run),
+    session: stopped.session || (await sessionSnapshot()),
+  };
 }
 
 async function updateBridgeStatus(payload, sender) {
@@ -2707,6 +3840,19 @@ async function updateBridgeStatus(payload, sender) {
   }
   if (!run.sessionId && payload.sessionId) {
     return { ok: false, error: "bridge_session_mismatch" };
+  }
+  if (payload.state === "cleaned" && run.mode === "listener" && run.sessionId) {
+    const drain = await awaitBridgeRunDrain(run, payload.finalSequence);
+    if (!drain.ok) {
+      await recordBridgeDrainFailure(run, drain.error);
+      return {
+        ok: false,
+        error: "bridge_drain_incomplete",
+        drainError: bridgeDrainFailureCode(drain.error),
+        bridge: sanitizeBridgeRun(run),
+      };
+    }
+    return { ok: true, drain, bridge: sanitizeBridgeRun(run) };
   }
   run.state = payload.state;
   run.error = payload.state === "error" ? "bridge_page_failed" : null;
@@ -2749,37 +3895,49 @@ function validBridgePcm(payload) {
   );
 }
 
-function relayBridgePcm(payload, sender) {
+async function relayBridgePcm(payload, sender) {
   const identity = pageSenderIdentity(sender);
-  if (!identity.ok) return Promise.resolve(identity);
+  if (!identity.ok) return identity;
   if (!validBridgePcm(payload)) {
-    return ensureBridgeRunsLoaded().then(async () => {
-      const run = bridgeRuns.get(payload?.runId);
-      if (
-        run?.mode === "listener" &&
-        ownsPageSession(run, identity) &&
-        run.sessionId === payload?.sessionId
-      ) {
-        run.state = "error";
-        run.error = "invalid_bridge_pcm";
-        await saveBridgeRuns();
-        await stopStt({ sessionId: run.sessionId, reason: run.error });
-      }
-      return { ok: false, error: "invalid_bridge_pcm" };
-    });
+    await ensureBridgeRunsLoaded();
+    const run = bridgeRuns.get(payload?.runId);
+    if (
+      run?.mode === "listener" &&
+      ownsPageSession(run, identity) &&
+      run.sessionId === payload?.sessionId
+    ) {
+      run.state = "error";
+      run.error = "invalid_bridge_pcm";
+      await saveBridgeRuns();
+      await stopStt({ sessionId: run.sessionId, reason: run.error });
+    }
+    return { ok: false, error: "invalid_bridge_pcm" };
+  }
+  await ensureBridgeRunsLoaded();
+  const admittedRun = bridgeRuns.get(payload.runId);
+  if (
+    !admittedRun ||
+    admittedRun.mode !== "listener" ||
+    !ownsPageSession(admittedRun, identity) ||
+    admittedRun.sessionId !== payload.sessionId ||
+    !["providers_ready", "running"].includes(admittedRun.state)
+  ) {
+    return { ok: false, error: "bridge_owner_mismatch" };
+  }
+  if (admittedRun.draining === true || admittedRun.drainFailed === true) {
+    return { ok: false, error: "bridge_drain_started" };
   }
   const prior = bridgeQueues.get(payload.runId) || Promise.resolve();
   const operation = prior
     .catch(() => {})
     .then(async () => {
-      await ensureBridgeRunsLoaded();
       const run = bridgeRuns.get(payload.runId);
       if (
-        !run ||
-        run.mode !== "listener" ||
+        run !== admittedRun ||
         !ownsPageSession(run, identity) ||
         run.sessionId !== payload.sessionId ||
-        !["providers_ready", "running"].includes(run.state)
+        !["providers_ready", "running"].includes(run.state) ||
+        run.drainFailed === true
       ) {
         return { ok: false, error: "bridge_owner_mismatch" };
       }
@@ -2810,9 +3968,21 @@ function relayBridgePcm(payload, sender) {
         await stopStt({ sessionId: run.sessionId, reason: run.error });
         return { ok: false, error: run.error };
       }
+      if (run.drainFailed === true || bridgeRuns.get(run.runId) !== run) {
+        return { ok: false, error: "bridge_drain_incomplete" };
+      }
       run.expectedSequence += 1;
       run.state = "running";
-      await saveBridgeRuns();
+      const lastPersisted = Number.isSafeInteger(run.lastPersistedExpectedSequence)
+        ? run.lastPersistedExpectedSequence
+        : 1;
+      if (
+        run.expectedSequence === 2 ||
+        run.expectedSequence - lastPersisted >= BRIDGE_SEQUENCE_PERSIST_INTERVAL
+      ) {
+        run.lastPersistedExpectedSequence = run.expectedSequence;
+        await saveBridgeRuns();
+      }
       return { ok: true, sequence: payload.sequence };
     });
   bridgeQueues.set(
@@ -2831,6 +4001,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "DEV_RELOAD_STATUS") operation = devReloadStatus(message, sender);
   if (message.type === "DEV_RELOAD_ACTIVATE") operation = activateDevReload(message, sender);
   if (message.type === "DEV_RELOAD_CONFIRM") operation = confirmDevReload(message, sender);
+  if (message.type === "DEV_ACTION_FIXTURE_GET") {
+    operation = fetchApprovedActionFixture(message, sender);
+  }
   if (message.type === "BRIDGE_ENSURE_REGISTERED") operation = ensureBridgeRegistration();
   if (message.type === "BRIDGE_GET_STATE")
     operation = Promise.resolve(bridgeStateForSender(sender));
@@ -2843,9 +4016,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "STT_STOP_OWNED") {
     const identity = pageSenderIdentity(sender);
     if (identity.ok) cancelConfiguredAttempt(identity.tabId, identity.meetingCode);
-    operation = stopOwnedPageSession(sender);
+    operation = stopOwnedPageSession(sender, message);
   }
   if (message.type === "STT_GET_OWNED_STATE") operation = ownedPageState(sender);
+  if (message.type === "STT_RECOVER_RETAINED_SESSION") {
+    operation = recoverRetainedPageSession(sender);
+  }
   if (message.type === "STT_START")
     operation = ensureRecovered().then(() => startStt(message.payload));
   if (message.type === "STT_STOP")
@@ -2888,6 +4064,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     .catch((error) => sendResponse({ ok: false, error: errorText(error) }));
   return true;
 });
+
+if (chrome.alarms?.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm?.name === DEV_RELOAD_BROKER_ALARM) void checkDevReloadBroker();
+  });
+}
+
+if (chrome.runtime.onStartup) {
+  chrome.runtime.onStartup.addListener(() => void initializeDevReloadBroker());
+}
+
+void initializeDevReloadBroker();
 
 if (chrome.tabs?.onRemoved) {
   chrome.tabs.onRemoved.addListener((tabId) => {

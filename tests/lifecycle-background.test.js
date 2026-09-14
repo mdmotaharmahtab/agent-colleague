@@ -9,10 +9,21 @@ const backgroundSource = readFileSync(
   new URL("../extension/src/background.js", import.meta.url),
   "utf8",
 );
+const generalMeetingFixture = JSON.parse(
+  readFileSync(
+    new URL(
+      "../tools/meeting-eval/fixtures/un007-elevenlabs-multiaction-clear-v3-selected.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 const Meet = globalThis.UsefulNoteMeet;
 const SttState = globalThis.UsefulNoteSttState;
-const CURRENT_SOURCE_MARKER =
-  "sha256:35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
+const currentSourceMarkerMatch = backgroundSource.match(
+  /const SOURCE_MARKER\s*=\s*(?:"sha256:([a-f0-9]{64})"|"sha256:"\s*\+\s*"([a-f0-9]{64})");/,
+);
+const CURRENT_SOURCE_MARKER = `sha256:${currentSourceMarkerMatch?.[1] || currentSourceMarkerMatch?.[2]}`;
 const TARGET_SOURCE_MARKER = `sha256:${"1".repeat(64)}`;
 
 function clone(value) {
@@ -274,6 +285,22 @@ function pageSender(overrides = {}) {
       url: overrides.tabUrl || url,
     },
   };
+}
+
+function acknowledgeListenerBridgeDrain(harness, sender, { runId, sessionId, finalSequence = 0 }) {
+  return harness.dispatch(
+    {
+      type: "BRIDGE_STATUS",
+      payload: {
+        runId,
+        mode: "listener",
+        sessionId,
+        state: "cleaned",
+        finalSequence,
+      },
+    },
+    sender,
+  );
 }
 
 describe("background STT lifecycle", () => {
@@ -589,6 +616,210 @@ describe("background STT lifecycle", () => {
     });
   });
 
+  it("acknowledges the terminal listener sequence only after queued PCM and stops afterward", async () => {
+    const pcmAck = deferred();
+    const harness = createHarness({
+      localStore: { deepgramKey: "deepgram-unit-secret" },
+      handleOffscreen: async (message) => {
+        if (message.type === "BRIDGE_PCM") return pcmAck.promise;
+        return ready(message);
+      },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "drain-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "drain-session", engineSetting: "deepgram" },
+      },
+      owner,
+    );
+    const pcm = harness.dispatch(
+      {
+        type: "BRIDGE_PCM",
+        payload: {
+          runId: "drain-listener",
+          sessionId: "drain-session",
+          sequence: 1,
+          sampleRate: 48000,
+          pcmBase64: "AAAA",
+        },
+      },
+      owner,
+    );
+    await vi.waitFor(() =>
+      expect(harness.offscreenMessages.some((message) => message.type === "BRIDGE_PCM")).toBe(true),
+    );
+
+    let drainSettled = false;
+    const drain = acknowledgeListenerBridgeDrain(harness, owner, {
+      runId: "drain-listener",
+      sessionId: "drain-session",
+      finalSequence: 1,
+    }).then((result) => {
+      drainSettled = true;
+      return result;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(drainSettled).toBe(false);
+    expect(harness.offscreenMessages.some((message) => message.type === "STOP")).toBe(false);
+
+    pcmAck.resolve({ ok: true, sessionId: "drain-session", sequence: 1 });
+    await expect(pcm).resolves.toEqual({ ok: true, sequence: 1 });
+    await expect(drain).resolves.toMatchObject({
+      ok: true,
+      drain: { finalSequence: 1, deliveredSequence: 1 },
+      bridge: { state: "cleaned", drainVerified: true },
+    });
+    expect(harness.offscreenMessages.some((message) => message.type === "STOP")).toBe(false);
+
+    await expect(harness.dispatch({ type: "STT_STOP_OWNED" }, owner)).resolves.toMatchObject({
+      ok: true,
+      session: { status: "stopped", running: false },
+    });
+    expect(harness.offscreenMessages.some((message) => message.type === "STOP")).toBe(true);
+    await expect(harness.dispatch({ type: "BRIDGE_GET_STATE" }, owner)).resolves.toMatchObject({
+      runs: [],
+    });
+  });
+
+  it("fails a mismatched terminal sequence visibly and still releases the owned session", async () => {
+    const harness = createHarness({
+      localStore: { deepgramKey: "deepgram-unit-secret" },
+      handleOffscreen: async (message) => ready(message),
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "mismatch-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "mismatch-session", engineSetting: "deepgram" },
+      },
+      owner,
+    );
+
+    const drain = await acknowledgeListenerBridgeDrain(harness, owner, {
+      runId: "mismatch-listener",
+      sessionId: "mismatch-session",
+      finalSequence: 1,
+    });
+    expect(drain).toMatchObject({
+      ok: false,
+      error: "bridge_drain_incomplete",
+      drainError: "bridge_sequence_invalid",
+      bridge: { state: "error", drainVerified: false },
+    });
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_STOP_OWNED",
+          bridgeDrainFailure: {
+            runId: "mismatch-listener",
+            sessionId: "mismatch-session",
+            error: "bridge_sequence_invalid",
+          },
+        },
+        owner,
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: "bridge_drain_incomplete",
+      session: { status: "error", running: false },
+    });
+    expect(harness.offscreenMessages.some((message) => message.type === "STOP")).toBe(true);
+    await expect(harness.dispatch({ type: "BRIDGE_GET_STATE" }, owner)).resolves.toMatchObject({
+      runs: [],
+    });
+  });
+
+  it("bounds a stuck background PCM drain and cleans the owned session with an explicit error", async () => {
+    vi.useFakeTimers();
+    const pcmAck = deferred();
+    const harness = createHarness({
+      localStore: { deepgramKey: "deepgram-unit-secret" },
+      handleOffscreen: async (message) => {
+        if (message.type === "BRIDGE_PCM") return pcmAck.promise;
+        return ready(message);
+      },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "timeout-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "timeout-session", engineSetting: "deepgram" },
+      },
+      owner,
+    );
+    const pcm = harness.dispatch(
+      {
+        type: "BRIDGE_PCM",
+        payload: {
+          runId: "timeout-listener",
+          sessionId: "timeout-session",
+          sequence: 1,
+          sampleRate: 48000,
+          pcmBase64: "AAAA",
+        },
+      },
+      owner,
+    );
+    await vi.waitFor(() =>
+      expect(harness.offscreenMessages.some((message) => message.type === "BRIDGE_PCM")).toBe(true),
+    );
+
+    const drain = acknowledgeListenerBridgeDrain(harness, owner, {
+      runId: "timeout-listener",
+      sessionId: "timeout-session",
+      finalSequence: 1,
+    });
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(15001);
+    await expect(drain).resolves.toMatchObject({
+      ok: false,
+      error: "bridge_drain_incomplete",
+      drainError: "bridge_drain_timeout",
+      bridge: { state: "error", drainVerified: false },
+    });
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_STOP_OWNED",
+          bridgeDrainFailure: {
+            runId: "timeout-listener",
+            sessionId: "timeout-session",
+            error: "bridge_drain_timeout",
+          },
+        },
+        owner,
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: "bridge_drain_incomplete",
+      session: { status: "error", running: false },
+    });
+    pcmAck.resolve({ ok: true, sessionId: "timeout-session", sequence: 1 });
+    await expect(pcm).resolves.toEqual({ ok: false, error: "bridge_drain_incomplete" });
+  });
+
   it("runs a direct action route, serializes natural Meet chat, deduplicates it, and retains completion", async () => {
     const harness = createHarness({
       handleOffscreen: async (message) => {
@@ -600,6 +831,7 @@ describe("background STT lifecycle", () => {
             action: {
               status: "ready",
               routeId: message.action.routeId,
+              taskKind: message.action.taskKind,
               runId: message.action.runId,
               inputSampleRate: 24000,
             },
@@ -647,9 +879,10 @@ describe("background STT lifecycle", () => {
       keys: {},
       action: {
         routeId: "openai-live-delegated",
+        taskKind: "action_item",
         relayUrl: "ws://127.0.0.1:43127/v1/action",
-        fixtureId: "action-meeting-v1",
-        decisionAnchor: { endMs: 55080 },
+        fixtureId: "natural-named-action-meeting-v2",
+        decisionAnchor: { endMs: 77020 },
       },
     });
     expect(JSON.stringify(actionStart.action)).not.toMatch(/api.?key|authorization|secret/i);
@@ -667,32 +900,10 @@ describe("background STT lifecycle", () => {
           atMs: Date.now(),
           type: "ready",
           routeId: "openai-live-delegated",
+          taskKind: "action_item",
           inputSampleRate: 24000,
           model: "gpt-live-1",
           backendModel: "gpt-5.5",
-        },
-      },
-      {},
-    );
-    await harness.dispatch(
-      {
-        type: "ACTION_RELAY_EVENT",
-        sessionId: "action-session",
-        payload: {
-          version: 1,
-          runId,
-          sessionId: "action-session",
-          eventId: "communication-clarify-1",
-          atMs: Date.now(),
-          type: "event",
-          event: {
-            type: "communication",
-            kind: "clarification",
-            text: "Who should own the finance follow-up, and when is it due?",
-            intent: "clarify_action",
-            requestedFields: ["owner", "due_date"],
-            requiresDeliveryReceipt: true,
-          },
         },
       },
       {},
@@ -757,8 +968,29 @@ describe("background STT lifecycle", () => {
       { type: "ACTION_RELAY_EVENT", sessionId: "action-session", payload: acknowledgement },
       {},
     );
+    await harness.dispatch(
+      {
+        type: "ACTION_RELAY_EVENT",
+        sessionId: "action-session",
+        payload: { ...acknowledgement, eventId: "communication-ack-same-text-2" },
+      },
+      {},
+    );
+    expect(
+      harness.offscreenMessages.some(
+        (message) =>
+          message.type === "ACTION_COMMUNICATION_DELIVERED" &&
+          message.eventId === "communication-ack-same-text-2",
+      ),
+    ).toBe(true);
+    const duplicateReceipt = harness.offscreenMessages.find(
+      (message) =>
+        message.type === "ACTION_COMMUNICATION_DELIVERED" &&
+        message.eventId === "communication-ack-same-text-2",
+    );
+    expect(duplicateReceipt.deliveredAtMs).toEqual(expect.any(Number));
     expect(harness.tabMessages.filter((entry) => entry.message.type === "POST_CHAT")).toHaveLength(
-      2,
+      1,
     );
     expect(
       harness.tabMessages.find((entry) => entry.message.eventId === "communication-ack-1"),
@@ -827,6 +1059,12 @@ describe("background STT lifecycle", () => {
       },
       {},
     );
+    await expect(
+      acknowledgeListenerBridgeDrain(harness, owner, {
+        runId: "listener-run",
+        sessionId: "action-session",
+      }),
+    ).resolves.toMatchObject({ ok: true, bridge: { drainVerified: true } });
     await harness.dispatch({ type: "STT_STOP_OWNED" }, owner);
     const retained = await harness.dispatch({ type: "STT_GET_STATE" });
     expect(retained.action).toMatchObject({
@@ -834,19 +1072,14 @@ describe("background STT lifecycle", () => {
       model: "gpt-live-1",
       backendModel: "gpt-5.5",
       status: "complete",
-      counters: { delivered: 3 },
+      counters: { delivered: 2 },
       snapshot: { counters: { mutationsCommitted: 1 } },
     });
     expect(retained.action.communications.map((entry) => entry.status)).toEqual([
       "delivered",
       "delivered",
-      "delivered",
     ]);
     expect(retained.action.communications[0]).toMatchObject({
-      requestedFields: ["owner", "due_date"],
-      visible: true,
-    });
-    expect(retained.action.communications[1]).toMatchObject({
       visible: true,
       intent: {
         request_id: "action-meeting-v1-checklist",
@@ -856,7 +1089,7 @@ describe("background STT lifecycle", () => {
       },
       deliveredAtMs: expect.any(Number),
     });
-    expect(retained.action.communications[2].verifiedResult).toEqual({
+    expect(retained.action.communications[1].verifiedResult).toEqual({
       request_id: "action-meeting-v1-checklist",
       title: "Update the migration checklist",
       owner: "Jon",
@@ -864,7 +1097,889 @@ describe("background STT lifecycle", () => {
     });
   });
 
-  it("configures cascade action routes with only their required transient STT key and model", async () => {
+  it("uses the fixed summary contract and verifies summary results separately from actions", async () => {
+    const summary = {
+      request_id: "natural-named-action-meeting-v2-summary",
+      overview: { topic: "Migration readiness for the demo" },
+      decisions: [
+        { topic: "Update the migration checklist", outcome: "action_finalized" },
+        { topic: "Finance renewal follow-up", outcome: "unresolved" },
+      ],
+      actions: [
+        {
+          title: "Update the migration checklist",
+          owner: "Jon",
+          due_date: "2026-09-18",
+        },
+      ],
+      unresolved_items: [
+        { topic: "Finance renewal follow-up", missing_fields: ["owner", "due_date"] },
+      ],
+      non_actions: [
+        {
+          title: "Update the migration checklist",
+          proposed_owner: "Priya",
+          proposed_due_date: "2026-09-17",
+          reason: "tentative_superseded",
+        },
+        {
+          title: "Open a design ticket",
+          proposed_owner: "",
+          proposed_due_date: "",
+          reason: "hypothetical",
+        },
+      ],
+    };
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "POST_CHAT"
+          ? {
+              ok: true,
+              method: "button",
+              eventId: message.eventId,
+              postedAtMs: Date.now(),
+            }
+          : { ok: true },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "summary-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    const started = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "summary-session",
+          engineSetting: "openai-live-delegated",
+          taskKind: "meeting_summary",
+        },
+      },
+      owner,
+    );
+    expect(started).toMatchObject({
+      ok: true,
+      session: { action: { taskKind: "meeting_summary", status: "running" } },
+    });
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start.action).toMatchObject({
+      taskKind: "meeting_summary",
+      fixtureId: "natural-named-summary-meeting-v1",
+      decisionAnchor: { endMs: 104670 },
+      allowedCalls: [summary],
+    });
+    const runId = start.action.runId;
+    const relay = async (payload) =>
+      harness.dispatch({ type: "ACTION_RELAY_EVENT", sessionId: "summary-session", payload });
+    await relay({
+      version: 1,
+      runId,
+      sessionId: "summary-session",
+      eventId: "summary-ready",
+      atMs: Date.now(),
+      type: "ready",
+      routeId: "openai-live-delegated",
+      taskKind: "meeting_summary",
+      inputSampleRate: 24_000,
+      model: "gpt-live-1",
+      backendModel: "gpt-5.5",
+    });
+    await relay({
+      version: 1,
+      runId,
+      sessionId: "summary-session",
+      eventId: "summary-commit",
+      atMs: Date.now(),
+      type: "event",
+      event: {
+        type: "tool_execution",
+        name: "create_meeting_summary",
+        relatedCallId: "summary-call",
+        committedAtMs: Date.now(),
+        mutationApplied: true,
+        resultCode: "summary_committed",
+      },
+    });
+    await relay({
+      version: 1,
+      runId,
+      sessionId: "summary-session",
+      eventId: "summary-completion",
+      atMs: Date.now(),
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "completion",
+        text: "Here's the recap: Jon owns the checklist update, while Finance remains open.",
+        relatedCallId: "summary-call",
+        verifiedResult: summary,
+        requiresDeliveryReceipt: true,
+      },
+    });
+    await relay({
+      version: 1,
+      runId,
+      sessionId: "summary-session",
+      eventId: "wrong-action-completion",
+      atMs: Date.now(),
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "completion",
+        text: "I recorded the action.",
+        verifiedResult: summary.actions[0],
+        requiresDeliveryReceipt: true,
+      },
+    });
+
+    expect(harness.tabMessages.filter((entry) => entry.message.type === "POST_CHAT")).toHaveLength(
+      1,
+    );
+    const retained = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(retained.action.taskKind).toBe("meeting_summary");
+    expect(retained.action.communications.map((entry) => entry.status)).toEqual([
+      "delivered",
+      "failed",
+    ]);
+  });
+
+  it("runs the fixed UN-276 spending contract and reports only the app-verified artifact", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "POST_CHAT"
+          ? {
+              ok: true,
+              method: "button",
+              eventId: message.eventId,
+              postedAtMs: Date.now(),
+            }
+          : { ok: true },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "un276-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    const started = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "un276-session",
+          engineSetting: "openai-realtime-direct",
+          taskKind: "safe_local_tools",
+        },
+      },
+      owner,
+    );
+    expect(started).toMatchObject({
+      ok: true,
+      session: { action: { taskKind: "safe_local_tools", status: "running" } },
+    });
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start).toMatchObject({ engines: [], keys: {} });
+    expect(start.action).toMatchObject({
+      taskKind: "safe_local_tools",
+      fixtureId: "un276-spending-model-plan-v1",
+      decisionAnchor: { endMs: 106696.5 },
+      allowedCalls: [],
+      applicationContext: {
+        meetingDate: "2026-09-13",
+        participantNames: ["Maya", "Jon", "Priya"],
+      },
+    });
+    expect(JSON.stringify(start)).not.toMatch(/api.?key|authorization|secret/i);
+
+    const runId = start.action.runId;
+    const relay = (payload) =>
+      harness.dispatch({ type: "ACTION_RELAY_EVENT", sessionId: "un276-session", payload });
+    const base = {
+      version: 1,
+      runId,
+      sessionId: "un276-session",
+      atMs: Date.now(),
+    };
+    await relay({
+      ...base,
+      eventId: "un276-ready",
+      type: "ready",
+      routeId: "openai-realtime-direct",
+      taskKind: "safe_local_tools",
+      inputSampleRate: 24_000,
+      model: "gpt-realtime-2.1",
+    });
+    await relay({
+      ...base,
+      eventId: "un276-provider-call",
+      type: "event",
+      event: {
+        type: "provider",
+        data: { type: "tool.call.completed", correlation: { callId: "workbook-call-1" } },
+      },
+    });
+    const searchMatches = [
+      { path: "tools/meeting-eval/fixtures/un276-spending-model-plan-v1.json", lineNumber: 1 },
+    ];
+    const searchDigest = `sha256:${"d".repeat(64)}`;
+    await relay({
+      ...base,
+      eventId: "un276-search-result",
+      type: "event",
+      event: {
+        type: "provider",
+        data: {
+          type: "tool.result.sent",
+          name: "search_project_files",
+          execution: {
+            ok: true,
+            mutationApplied: false,
+            result: {
+              code: "capability_verified",
+              capabilityId: "project.search",
+              applicationInvocationId: "un276:0123456789ab:0001",
+              value: {
+                query: "latest spending model assumptions",
+                matches: searchMatches,
+              },
+              verification: { ok: true, resultCount: 1, digest: searchDigest },
+            },
+          },
+        },
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "un276-clarification",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "clarification",
+        text: "Should I keep the workbook in the approved project output folder?",
+        intent: "clarify_action",
+        requestedFields: ["output_location"],
+        requiresDeliveryReceipt: true,
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "un276-ack",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "acknowledgement",
+        text: "Yes, I’ll create the spending-model workbook and keep it updated as the details settle.",
+        intent: "upsert_spending_model_component",
+        relatedCallId: "workbook-call-1",
+        requiresDeliveryReceipt: true,
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "un276-robotic-update",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "update",
+        text: "Still working on row two.",
+        requiresDeliveryReceipt: true,
+      },
+    });
+
+    const path =
+      "outputs/un-276/un276-0123456789abcdef01234567/Spending Model Tracker.revision-0006.xlsx";
+    const sha256 = "a".repeat(64);
+    const verificationDigest = `sha256:${"b".repeat(64)}`;
+    const verifiedResult = {
+      path,
+      bytes: 5_123,
+      sha256,
+      revision: 6,
+      rowCount: 3,
+      verificationDigest,
+    };
+    await relay({
+      ...base,
+      eventId: "un276-finalization-without-app-id",
+      type: "event",
+      event: {
+        type: "tool_execution",
+        source: "application_finalization",
+        name: "upsert_spending_model_component",
+        committedAtMs: Date.now(),
+        mutationApplied: true,
+        resultCode: "capability_verified",
+        verification: {
+          ok: true,
+          path,
+          bytes: 5_123,
+          sha256,
+          rowCount: 3,
+          digest: verificationDigest,
+        },
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "un276-completion-without-app-id",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "completion",
+        text: "I created the spending-model workbook.",
+        intent: "upsert_spending_model_component",
+        verifiedResult,
+        requiresDeliveryReceipt: true,
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "un276-finalization",
+      type: "event",
+      event: {
+        type: "tool_execution",
+        source: "application_finalization",
+        name: "upsert_spending_model_component",
+        applicationInvocationId: "un276:0123456789ab:0006",
+        committedAtMs: Date.now(),
+        mutationApplied: true,
+        resultCode: "capability_verified",
+        verification: {
+          ok: true,
+          path,
+          bytes: 5_123,
+          sha256,
+          rowCount: 3,
+          digest: verificationDigest,
+        },
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "un276-completion",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "completion",
+        text: `I created the spending-model workbook here: ${path}. I applied the final corrections and verified the saved file.`,
+        intent: "upsert_spending_model_component",
+        verifiedResult,
+        requiresDeliveryReceipt: true,
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "un276-forged-completion",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "completion",
+        text: "I created another workbook.",
+        intent: "upsert_spending_model_component",
+        verifiedResult: { ...verifiedResult, sha256: "c".repeat(64) },
+        requiresDeliveryReceipt: true,
+      },
+    });
+
+    expect(
+      harness.tabMessages
+        .filter((entry) => entry.message.type === "POST_CHAT")
+        .map((entry) => entry.message.text),
+    ).toEqual([
+      "Should I keep the workbook in the approved project output folder?",
+      "Yes, I’ll create the spending-model workbook and keep it updated as the details settle.",
+      `I created the spending-model workbook here: ${path}. I applied the final corrections and verified the saved file. I also checked the current project and found the latest assumptions at ${searchMatches[0].path}:${searchMatches[0].lineNumber}.`,
+    ]);
+    const retained = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(retained.action.taskKind).toBe("safe_local_tools");
+    expect(retained.action.communications.map((entry) => entry.status)).toEqual([
+      "delivered",
+      "delivered",
+      "failed",
+      "delivered",
+      "failed",
+    ]);
+    expect(retained.action.communications[2].error).toBe("completion_before_commit");
+    expect(retained.action.communications[3].verifiedResult).toEqual(verifiedResult);
+    expect(retained.action.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: expect.objectContaining({
+            applicationInvocationId: "un276:0123456789ab:0006",
+          }),
+        }),
+      ]),
+    );
+    expect(
+      harness.offscreenMessages.some(
+        (message) =>
+          message.type === "ACTION_COMMUNICATION_DELIVERED" &&
+          message.eventId === "un276-clarification",
+      ),
+    ).toBe(true);
+    await expect(
+      acknowledgeListenerBridgeDrain(harness, owner, {
+        runId: "un276-listener",
+        sessionId: "un276-session",
+      }),
+    ).resolves.toMatchObject({ ok: true, bridge: { drainVerified: true } });
+    const stopped = await harness.dispatch({ type: "STT_STOP_OWNED" }, owner);
+    expect(stopped).toMatchObject({ ok: true, session: { status: "stopped", running: false } });
+    expect(
+      harness.offscreenMessages.some(
+        (message) => message.type === "STOP" && message.sessionId === "un276-session",
+      ),
+    ).toBe(true);
+  });
+
+  it("delivers a verified safe-local search result without requiring a mutation timestamp", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "POST_CHAT"
+          ? {
+              ok: true,
+              method: "button",
+              eventId: message.eventId,
+              postedAtMs: Date.now(),
+            }
+          : { ok: true },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "un276-search-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "un276-search-session",
+          engineSetting: "openai-realtime-direct",
+          taskKind: "safe_local_tools",
+        },
+      },
+      owner,
+    );
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    const base = {
+      version: 1,
+      runId: start.action.runId,
+      sessionId: "un276-search-session",
+      atMs: Date.now(),
+    };
+    const matches = [{ path: "notes/item-276.json", lineNumber: 2 }];
+    const digest = `sha256:${"e".repeat(64)}`;
+    await harness.dispatch({
+      type: "ACTION_RELAY_EVENT",
+      sessionId: "un276-search-session",
+      payload: {
+        ...base,
+        eventId: "search-result-provider",
+        type: "event",
+        event: {
+          type: "provider",
+          data: {
+            type: "tool.result.sent",
+            name: "search_project_files",
+            execution: {
+              ok: true,
+              mutationApplied: false,
+              result: {
+                code: "capability_verified",
+                capabilityId: "project.search",
+                applicationInvocationId: "un276:fedcba987654:0001",
+                value: { query: "UN-276", matches },
+                verification: { ok: true, resultCount: 1, digest },
+              },
+            },
+          },
+        },
+      },
+    });
+    await harness.dispatch({
+      type: "ACTION_RELAY_EVENT",
+      sessionId: "un276-search-session",
+      payload: {
+        ...base,
+        eventId: "search-only-completion",
+        type: "event",
+        event: {
+          type: "communication",
+          kind: "completion",
+          text: "I found the current project reference at notes/item-276.json:2.",
+          intent: "search_project_files",
+          verifiedResult: { matches, resultCount: 1, digest },
+          requiresDeliveryReceipt: true,
+        },
+      },
+    });
+
+    const retained = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(retained.action.committedAtMs).toBeNull();
+    expect(retained.action.communications).toMatchObject([
+      {
+        kind: "completion",
+        status: "delivered",
+        intent: "search_project_files",
+        verifiedResult: { matches, resultCount: 1, digest },
+      },
+    ]);
+    expect(harness.tabMessages.filter((entry) => entry.message.type === "POST_CHAT")).toHaveLength(
+      1,
+    );
+  });
+
+  it.each([
+    ["activation-named-resolved-v1", 34750],
+    ["activation-ambient-committed-v1", 31550],
+    ["activation-named-unresolved-v1", 23450],
+    ["activation-non-action-bundle-v1", 36300],
+  ])("selects the approved %s fixture and normalized anchor", async (fixtureId, anchorEndMs) => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: `listener-${fixtureId}`, mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    const started = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: `session-${fixtureId}`,
+          engineSetting: "openai-live-delegated",
+          taskKind: "action_item",
+          fixtureId,
+        },
+      },
+      owner,
+    );
+    expect(started.ok).toBe(true);
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start.action).toMatchObject({
+      taskKind: "action_item",
+      fixtureId,
+      decisionAnchor: { endMs: anchorEndMs },
+    });
+  });
+
+  it("starts the exact V3 general-companion contract with ordered calls and per-call anchors", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "listener-general-v3", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    const started = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "session-general-v3",
+          engineSetting: "openai-realtime-direct",
+          taskKind: "general_meeting_companion",
+          fixtureId: generalMeetingFixture.fixtureId,
+        },
+      },
+      owner,
+    );
+    expect(started.ok).toBe(true);
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start.engines).toEqual([]);
+    expect(start.keys).toEqual({});
+    expect(start.action).toMatchObject({
+      taskKind: "general_meeting_companion",
+      fixtureId: generalMeetingFixture.fixtureId,
+      decisionAnchor: { endMs: 108575 },
+      applicationContext: generalMeetingFixture.applicationContext,
+    });
+    expect(start.action.allowedCalls).toEqual(
+      generalMeetingFixture.expected.calls.map((call) => ({
+        name: call.name,
+        applicationRequestId: call.applicationRequestId,
+        decisionAnchorEndMs: call.decisionAnchorEndMs,
+        ...(Number.isFinite(call.correctionAnchorEndMs)
+          ? { correctionAnchorEndMs: call.correctionAnchorEndMs }
+          : {}),
+        arguments: call.arguments,
+      })),
+    );
+    expect(start.action.allowedCalls.map((call) => call.decisionAnchorEndMs)).toEqual([
+      35510, 68085, 80485, 108575,
+    ]);
+    expect(start.action.allowedCalls[2].correctionAnchorEndMs).toBe(89260);
+  });
+
+  it("preserves identical completion text for distinct general-companion request identities", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "POST_CHAT"
+          ? {
+              ok: true,
+              method: "button",
+              eventId: message.eventId,
+              postedAtMs: Date.now(),
+            }
+          : { ok: true },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "listener-general-identities", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    const started = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "session-general-identities",
+          engineSetting: "openai-realtime-direct",
+          taskKind: "general_meeting_companion",
+          fixtureId: generalMeetingFixture.fixtureId,
+        },
+      },
+      owner,
+    );
+    expect(started.ok).toBe(true);
+    const runId = harness.offscreenMessages.find((message) => message.type === "START").action
+      .runId;
+    const identicalText = "I completed that requested meeting task.";
+    const distinctCalls = [
+      generalMeetingFixture.expected.calls[0],
+      generalMeetingFixture.expected.calls[1],
+    ];
+    for (const [index, call] of distinctCalls.entries()) {
+      const callId = `distinct-call-${index + 1}`;
+      await harness.dispatch({
+        type: "ACTION_RELAY_EVENT",
+        sessionId: "session-general-identities",
+        payload: {
+          version: 1,
+          runId,
+          sessionId: "session-general-identities",
+          eventId: `tool-execution-distinct-${index + 1}`,
+          atMs: Date.now(),
+          type: "event",
+          event: {
+            type: "tool_execution",
+            name: call.name,
+            relatedCallId: callId,
+            applicationRequestId: call.applicationRequestId,
+            receivedAtMs: Date.now(),
+            committedAtMs: Date.now(),
+            mutationApplied: true,
+            resultCode: "tool_committed",
+          },
+        },
+      });
+      await harness.dispatch({
+        type: "ACTION_RELAY_EVENT",
+        sessionId: "session-general-identities",
+        payload: {
+          version: 1,
+          runId,
+          sessionId: "session-general-identities",
+          eventId: `communication-distinct-${index + 1}`,
+          atMs: Date.now(),
+          type: "event",
+          event: {
+            type: "communication",
+            kind: "completion",
+            text: identicalText,
+            intent: call.name,
+            relatedCallId: callId,
+            verifiedResult: call.arguments,
+            requiresDeliveryReceipt: true,
+          },
+        },
+      });
+    }
+    await harness.dispatch({
+      type: "ACTION_RELAY_EVENT",
+      sessionId: "session-general-identities",
+      payload: {
+        version: 1,
+        runId,
+        sessionId: "session-general-identities",
+        eventId: "provider-sanitizer-probe",
+        atMs: Date.now(),
+        type: "event",
+        event: {
+          type: "provider",
+          data: {
+            type: "sanitizer.probe",
+            project_key: "USE",
+            api_key: "api-secret",
+            authorization: "Bearer secret",
+            access_token: "token-secret",
+            routing_key: "unknown-key-secret",
+          },
+        },
+      },
+    });
+
+    expect(
+      harness.tabMessages
+        .filter((entry) => entry.message.type === "POST_CHAT")
+        .map((entry) => [entry.message.eventId, entry.message.text]),
+    ).toEqual([
+      ["communication-distinct-1", identicalText],
+      ["communication-distinct-2", identicalText],
+    ]);
+    const retained = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(retained.action.communications).toMatchObject([
+      {
+        eventId: "communication-distinct-1",
+        relatedCallId: "distinct-call-1",
+        applicationRequestId: generalMeetingFixture.expected.calls[0].applicationRequestId,
+        status: "delivered",
+      },
+      {
+        eventId: "communication-distinct-2",
+        relatedCallId: "distinct-call-2",
+        applicationRequestId: generalMeetingFixture.expected.calls[1].applicationRequestId,
+        status: "delivered",
+        verifiedResult: { project_key: "USE" },
+      },
+    ]);
+    expect(retained.action.counters.duplicates).toBe(0);
+    const sanitizerProbe = retained.action.events.find(
+      (entry) => entry.eventId === "provider-sanitizer-probe",
+    );
+    expect(sanitizerProbe.event.data).toEqual({
+      type: "sanitizer.probe",
+      project_key: "USE",
+    });
+    expect(JSON.stringify(sanitizerProbe)).not.toMatch(
+      /api-secret|Bearer secret|token-secret|unknown-key-secret|api_key|authorization|access_token|routing_key/,
+    );
+  });
+
+  it("rejects an unsupported fixture before capture or provider startup", async () => {
+    const harness = createHarness();
+    const response = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "unsupported-fixture-session",
+          engineSetting: "openai-live-delegated",
+          taskKind: "action_item",
+          fixtureId: "not-approved",
+        },
+      },
+      pageSender(),
+    );
+    expect(response).toEqual({ ok: false, error: "invalid_action_fixture" });
+    expect(harness.chrome.tabCapture.getMediaStreamId).not.toHaveBeenCalled();
+    expect(harness.offscreenMessages.some((message) => message.type === "START")).toBe(false);
+  });
+
+  it("keeps cascade credentials and perception entirely in the loopback sidecar", async () => {
     const harness = createHarness({
       localStore: { openaiKey: "openai-cascade-key" },
       handleOffscreen: async (message) => {
@@ -872,16 +1987,11 @@ describe("background STT lifecycle", () => {
           return {
             ok: true,
             sessionId: message.sessionId,
-            providers: {
-              openai: {
-                status: "ready",
-                model: "gpt-realtime-whisper",
-                pcmSampleRate: 24000,
-              },
-            },
+            providers: {},
             action: {
               status: "ready",
               routeId: message.action.routeId,
+              taskKind: message.action.taskKind,
               runId: message.action.runId,
               inputSampleRate: 24000,
             },
@@ -911,19 +2021,22 @@ describe("background STT lifecycle", () => {
       session: {
         mode: "action",
         action: {
-          perception: { model: "gpt-realtime-whisper", pcmSampleRate: 24000 },
+          inputSampleRate: 24000,
         },
       },
     });
     const start = harness.offscreenMessages.find((message) => message.type === "START");
-    expect(start.engines).toEqual(["openai"]);
-    expect(start.keys).toEqual({ openai: "openai-cascade-key" });
-    expect(start.action).toMatchObject({
-      routeId: "openai-whisper-cascade",
-      perceptionEngine: "openai",
-      perceptionModel: "gpt-realtime-whisper",
-    });
+    expect(start.engines).toEqual([]);
+    expect(start.keys).toEqual({});
+    expect(start.action).toMatchObject({ routeId: "openai-whisper-cascade" });
+    expect(start.action).not.toHaveProperty("perceptionEngine");
+    expect(start.action).not.toHaveProperty("perceptionModel");
     expect(start.action).not.toHaveProperty("openaiKey");
+    expect(
+      harness.chrome.storage.local.get.mock.calls.some(([fields]) =>
+        (Array.isArray(fields) ? fields : [fields]).includes("openaiKey"),
+      ),
+    ).toBe(false);
   });
 
   it("rejects cross-tab and late listener PCM and cleans the bridge on owned stop", async () => {
@@ -976,6 +2089,12 @@ describe("background STT lifecycle", () => {
       ok: false,
       error: "bridge_owner_mismatch",
     });
+    await expect(
+      acknowledgeListenerBridgeDrain(harness, owner, {
+        runId: "listener-run",
+        sessionId: "bridge-session",
+      }),
+    ).resolves.toMatchObject({ ok: true, bridge: { drainVerified: true } });
     await expect(harness.dispatch({ type: "STT_STOP_OWNED" }, owner)).resolves.toMatchObject({
       ok: true,
       session: { status: "stopped" },

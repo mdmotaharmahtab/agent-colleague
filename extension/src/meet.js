@@ -262,15 +262,23 @@
   }
 
   function findChatInput(doc) {
-    return _firstMatch(doc, CHAT_INPUT_SELECTORS);
+    return _firstVisibleMatch(doc, CHAT_INPUT_SELECTORS);
   }
 
   function findSendButton(doc) {
-    return _firstMatch(doc, SEND_BUTTON_SELECTORS);
+    return _firstVisibleMatch(doc, SEND_BUTTON_SELECTORS);
+  }
+
+  function _isEnabledControl(el) {
+    return Boolean(
+      el &&
+      el.disabled !== true &&
+      (el.getAttribute("aria-disabled") || "").trim().toLowerCase() !== "true",
+    );
   }
 
   function findChatToggle(doc) {
-    return _firstMatch(doc, CHAT_TOGGLE_SELECTORS);
+    return _firstVisibleMatch(doc, CHAT_TOGGLE_SELECTORS);
   }
 
   function isInMeeting(doc) {
@@ -323,17 +331,38 @@
     }
   }
 
+  function _normalizedText(value) {
+    return String(value || "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function _visibleExactMessageMatches(doc, text) {
+    const expected = _normalizedText(text);
+    if (!expected) {
+      return [];
+    }
+    return Array.from(doc.querySelectorAll('div, span, p, li, [role="listitem"]')).filter(
+      (element) =>
+        !element.closest?.("#usefulnote-stt-panel") &&
+        _isVisibleElement(element) &&
+        _normalizedText(element.textContent) === expected,
+    );
+  }
+
   /**
    * Post a message into the Meet chat. Opens the chat panel if needed (waiting
    * for it to mount, since Meet inserts it asynchronously), fills the input, and
-   * clicks send (falling back to pressing Enter).
+   * clicks send (falling back to pressing Enter). A click/key event is not
+   * delivery proof: success requires a newly visible exact message outside
+   * UsefulNote's own panel.
    * @param {Document} doc
    * @param {string} text
-   * @param {{openTimeoutMs?: number, pollMs?: number}} [options]
+   * @param {{openTimeoutMs?: number, confirmationTimeoutMs?: number, pollMs?: number}} [options]
    * @returns {Promise<{ok: boolean, method?: string, reason?: string}>}
    */
   async function postChatMessage(doc, text, options) {
-    const { openTimeoutMs = 2000, pollMs = 100 } = options || {};
+    const { openTimeoutMs = 2000, confirmationTimeoutMs = 5000, pollMs = 100 } = options || {};
     if (!text || !text.trim()) {
       return { ok: false, reason: "empty_text" };
     }
@@ -356,14 +385,39 @@
     }
     _setInputValue(input, text);
 
-    const sendButton = findSendButton(doc);
+    // Capture identities after filling the input so a contenteditable composer
+    // cannot be mistaken for a newly delivered chat message.
+    const matchesBeforeSend = new Set(_visibleExactMessageMatches(doc, text));
+
+    let sendButton = findSendButton(doc);
+    if (sendButton && !_isEnabledControl(sendButton)) {
+      sendButton = await _waitFor(
+        () => {
+          const candidate = findSendButton(doc);
+          return _isEnabledControl(candidate) ? candidate : null;
+        },
+        Math.min(openTimeoutMs, 1000),
+        pollMs,
+      );
+    }
+    let method;
     if (sendButton) {
       sendButton.click();
-      return { ok: true, method: "button" };
+      method = "button";
+    } else {
+      _pressEnter(input);
+      method = "enter";
     }
 
-    _pressEnter(input);
-    return { ok: true, method: "enter" };
+    const delivered = await _waitFor(
+      () =>
+        _visibleExactMessageMatches(doc, text).some((element) => !matchesBeforeSend.has(element)),
+      confirmationTimeoutMs,
+      pollMs,
+    );
+    return delivered
+      ? { ok: true, method }
+      : { ok: false, method, reason: "chat_message_not_observed" };
   }
 
   /**

@@ -13,6 +13,7 @@
     "operate": "node operate.mjs",
     "stop": "node stop.mjs",
     "prove": "node prove-extension.mjs",
+    "reload-broker": "node extension-reload-broker.mjs",
     "test": "node --test ../../tests/browser/*.test.mjs"
   },
   "dependencies": {

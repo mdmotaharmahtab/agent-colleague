@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "activation-named-resolved-v1",
+  "title": "Named resolved migration-checklist action",
+  "evidenceClass": "scripted_conversation_fixture",
+  "meetingDate": "2026-09-13",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false
+  },
+  "sourceAudio": {
+    "status": "rendered",
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-activation-scenarios-v1/named-resolved.wav",
+    "planPath": "tools/meeting-eval/fixtures/activation-scenarios-audio-plan-v1.json",
+    "planScenarioId": "activation-named-resolved-v1",
+    "planHashNormalization": "lf_utf8",
+    "planSha256": "e74fc279cd0e25c238cb24c8bf85f7b472cb4d2584838481f03e015a6efea99e",
+    "sha256": "40340955e268e5de12d47883407412963f51f2a31aa257e11582cacb56dbd78a",
+    "byteLength": 3811244,
+    "sampleRate": 48000,
+    "durationMs": 39700,
+    "leadInMs": 500,
+    "turnsPath": ".local/evidence/UN-007-activation-scenarios-v1/named-resolved.turns.json",
+    "turnsSha256": "5d7b270d5546dee1bc3a261c57fde72d170c9c97802c8cec162b30d3b6024e17"
+  },
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 39700,
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead" },
+    { "id": "jon", "name": "Jon", "role": "Engineering lead" },
+    { "id": "priya", "name": "Priya", "role": "Business analyst" },
+    { "id": "eli", "name": "Eli", "role": "Product designer" }
+  ],
+  "turns": [
+    {
+      "id": "turn-01",
+      "speakerId": "maya",
+      "startMs": 500,
+      "endMs": 4350,
+      "text": "Before we wrap, can we settle the migration checklist?"
+    },
+    {
+      "id": "turn-02",
+      "speakerId": "jon",
+      "startMs": 4550,
+      "endMs": 9150,
+      "text": "The retry patch is in. Two service-account rows still need updating."
+    },
+    {
+      "id": "turn-03",
+      "speakerId": "priya",
+      "startMs": 8850,
+      "endMs": 13600,
+      "text": "Sorry, quick note—the sandbox invoice cleared this morning."
+    },
+    {
+      "id": "turn-04",
+      "speakerId": "eli",
+      "startMs": 13900,
+      "endMs": 18150,
+      "text": "Great, so the demo itself is still on track."
+    },
+    {
+      "id": "turn-05",
+      "speakerId": "maya",
+      "startMs": 18450,
+      "endMs": 23900,
+      "text": "I had Priya in mind at first, but Jon is already in that file."
+    },
+    {
+      "id": "turn-06",
+      "speakerId": "jon",
+      "startMs": 24100,
+      "endMs": 27550,
+      "text": "Yeah, give it to me and I can finish it Friday."
+    },
+    {
+      "id": "turn-07",
+      "speakerId": "maya",
+      "startMs": 27850,
+      "endMs": 35250,
+      "text": "Hey UsefulNote, please add the final action: Jon will update the migration checklist by Friday, September eighteenth."
+    },
+    {
+      "id": "turn-08",
+      "speakerId": "jon",
+      "startMs": 35550,
+      "endMs": 38600,
+      "text": "That's the one. Please keep it to a single item."
+    }
+  ],
+  "scenarioFeatures": {
+    "ordinaryDiscussionTurnIds": ["turn-01", "turn-02", "turn-04"],
+    "committedActionTurnId": "turn-07",
+    "directAddressTurnId": "turn-07",
+    "overlap": {
+      "turnIds": ["turn-02", "turn-03"],
+      "startMs": 8850,
+      "endMs": 9150,
+      "interruptedTurnId": "turn-02",
+      "interruptingTurnId": "turn-03"
+    }
+  },
+  "expected": {
+    "activationCase": "named_resolved",
+    "decisionAnchor": {
+      "turnId": "turn-07",
+      "phrase": "eighteenth",
+      "startMs": 27850,
+      "endMs": 35250,
+      "definition": "The rendered final disambiguating word ends with the directly addressed resolved action turn."
+    },
+    "tool": {
+      "name": "upsert_action_item",
+      "callCount": 1,
+      "arguments": {
+        "request_id": "activation-named-resolved-v1-checklist",
+        "title": "Update the migration checklist",
+        "owner": "Jon",
+        "due_date": "2026-09-18"
+      }
+    },
+    "finalState": {
+      "items": [
+        {
+          "request_id": "activation-named-resolved-v1-checklist",
+          "title": "Update the migration checklist",
+          "owner": "Jon",
+          "due_date": "2026-09-18"
+        }
+      ]
+    },
+    "communication": {
+      "requiredKinds": ["acknowledgement", "completion"],
+      "clarificationFields": [],
+      "channel": "meet_chat",
+      "acknowledgementMustReflectCorrectedAction": true,
+      "completionMustFollowCommit": true,
+      "style": "Exactly one natural acknowledgement and one grounded completion; no clarification is expected."
+    }
+  }
+}

@@ -9,8 +9,10 @@ import "../extension/src/transcript.js";
 const contentSource = readFileSync(new URL("../extension/src/content.js", import.meta.url), "utf8");
 const Meet = globalThis.UsefulNoteMeet;
 const Transcript = globalThis.UsefulNoteTranscript;
-const CURRENT_SOURCE_MARKER =
-  "sha256:35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
+const currentSourceMarkerMatch = contentSource.match(
+  /const SOURCE_MARKER\s*=\s*(?:"sha256:([a-f0-9]{64})"|"sha256:"\s*\+\s*"([a-f0-9]{64})");/,
+);
+const CURRENT_SOURCE_MARKER = `sha256:${currentSourceMarkerMatch?.[1] || currentSourceMarkerMatch?.[2]}`;
 const TARGET_SOURCE_MARKER = `sha256:${"1".repeat(64)}`;
 
 function deferred() {
@@ -37,6 +39,12 @@ function createHarness(body, options = {}) {
     postMessage: vi.fn((message, targetOrigin) => postedMessages.push({ message, targetOrigin })),
   };
   const localSettings = { engine: "deepgram", ...(options.settings || {}) };
+  const pageLocation = options.location || dom.window.location;
+  if (options.sessionStorage) {
+    for (const [key, value] of Object.entries(options.sessionStorage)) {
+      dom.window.sessionStorage.setItem(key, value);
+    }
+  }
   const trackedSetTimeout = vi.fn((callback, delay) => {
     const timer = setTimeout(() => {
       pendingProcessTimers.delete(timer);
@@ -98,7 +106,12 @@ function createHarness(body, options = {}) {
     chrome,
     console,
     document: dom.window.document,
-    location: dom.window.location,
+    location: pageLocation,
+    sessionStorage: dom.window.sessionStorage,
+    crypto: options.crypto || globalThis.crypto,
+    Uint8Array,
+    btoa: dom.window.btoa.bind(dom.window),
+    atob: dom.window.atob.bind(dom.window),
     MutationObserver: TrackingMutationObserver,
     setTimeout: trackedSetTimeout,
     clearTimeout: trackedClearTimeout,
@@ -136,6 +149,8 @@ function createHarness(body, options = {}) {
     pageListeners,
     localSettings,
     postedMessages,
+    location: pageLocation,
+    sessionStorage: dom.window.sessionStorage,
     dispatchWindowMessage(message, overrides = {}) {
       return pageListeners.get("message")?.({
         source: overrides.source || pageWindow,
@@ -534,6 +549,227 @@ describe("content-script meeting lifecycle", () => {
     expect(JSON.stringify(harness.localSettings)).not.toContain(activationToken);
   });
 
+  it("prepares listener and speaker roles through visible controls in the signed-in Meet tab", async () => {
+    for (const mode of ["listener", "speaker"]) {
+      const reload = vi.fn();
+      const location = {
+        href: "https://meet.google.com/abc-defg-hij",
+        origin: "https://meet.google.com",
+        pathname: "/abc-defg-hij",
+        reload,
+      };
+      const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+        location,
+        handleRuntime(message) {
+          if (message.type === "DEV_RELOAD_STATUS") {
+            return { ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER };
+          }
+          return { ok: true };
+        },
+      });
+      const doc = harness.dom.window.document;
+      await vi.waitFor(() =>
+        expect(doc.getElementById("usefulnote-dev-reload").hidden).toBe(false),
+      );
+      expect(doc.body.textContent).toContain(`Loaded extension source: ${CURRENT_SOURCE_MARKER}`);
+
+      const role = doc.getElementById("usefulnote-dev-fixture-mode");
+      role.value = mode;
+      role.dispatchEvent(new harness.dom.window.Event("change"));
+      doc.getElementById("usefulnote-dev-fixture-prepare").click();
+
+      const activation = JSON.parse(
+        harness.sessionStorage.getItem("usefulnote.meetAudioBridge.v1"),
+      );
+      expect(activation).toMatchObject({
+        marker: "usefulnote-meet-audio-activation-v1",
+        mode,
+        taskKind: "action_item",
+        fixtureId: "natural-named-action-meeting-v2",
+        meetingPath: "/abc-defg-hij",
+        maxDurationMs: 120000,
+      });
+      expect(activation.runId).toMatch(new RegExp(`^visible-${mode}-`));
+      expect(activation.expiresAt).toBeGreaterThan(Date.now());
+      if (mode === "speaker") {
+        expect(activation.expectedSha256).toBe(
+          "6943600e01a5f095d08dc3a46eac38633e75cba43186f0becf77c85b219bcc30",
+        );
+      } else {
+        expect(activation).not.toHaveProperty("expectedSha256");
+      }
+      expect(reload).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("binds the visible meeting-summary selection to its fixed speaker fixture", async () => {
+    const reload = vi.fn();
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      location: {
+        href: "https://meet.google.com/abc-defg-hij",
+        origin: "https://meet.google.com",
+        pathname: "/abc-defg-hij",
+        reload,
+      },
+      handleRuntime(message) {
+        if (message.type === "DEV_RELOAD_STATUS") {
+          return { ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    await vi.waitFor(() => expect(doc.getElementById("usefulnote-dev-reload").hidden).toBe(false));
+    const task = doc.getElementById("usefulnote-task-kind");
+    task.value = "meeting_summary";
+    task.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    const role = doc.getElementById("usefulnote-dev-fixture-mode");
+    role.value = "speaker";
+    role.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    doc.getElementById("usefulnote-dev-fixture-prepare").click();
+
+    expect(
+      JSON.parse(harness.sessionStorage.getItem("usefulnote.meetAudioBridge.v1")),
+    ).toMatchObject({
+      mode: "speaker",
+      taskKind: "meeting_summary",
+      fixtureId: "natural-named-summary-meeting-v1",
+      expectedSha256: "c4e59d3466c2515470a2933e9c7b561a42dc972a9ac1d5ff72e071024c9fc9d8",
+    });
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("loads the hash-bound repository WAV through correlated MAIN-bridge messages", async () => {
+    const bytes = Buffer.alloc(44);
+    bytes.write("RIFF", 0, "ascii");
+    bytes.write("WAVE", 8, "ascii");
+    const expectedSha256 = "6943600e01a5f095d08dc3a46eac38633e75cba43186f0becf77c85b219bcc30";
+    const activation = {
+      marker: "usefulnote-meet-audio-activation-v1",
+      runId: "visible-speaker-test",
+      mode: "speaker",
+      taskKind: "action_item",
+      fixtureId: "natural-named-action-meeting-v2",
+      expiresAt: Date.now() + 600000,
+      meetingPath: "/abc-defg-hij",
+      maxDurationMs: 120000,
+      expectedSha256,
+    };
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      crypto: {
+        subtle: {
+          async digest() {
+            return Uint8Array.from(
+              expectedSha256.match(/../g).map((part) => Number.parseInt(part, 16)),
+            ).buffer;
+          },
+        },
+      },
+      sessionStorage: {
+        "usefulnote.meetAudioBridge.v1": JSON.stringify(activation),
+      },
+      handleRuntime(message) {
+        if (message.type === "DEV_RELOAD_STATUS") {
+          return { ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER };
+        }
+        if (message.type === "BRIDGE_PAGE_READY") {
+          return { ok: true, bridge: { muteVerified: true } };
+        }
+        if (message.type === "DEV_ACTION_FIXTURE_GET") {
+          return {
+            ok: true,
+            sourceMarker: CURRENT_SOURCE_MARKER,
+            taskKind: "action_item",
+            fixtureId: "natural-named-action-meeting-v2",
+            sha256: expectedSha256,
+            bytes: bytes.length,
+            wavBase64: bytes.toString("base64"),
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    harness.dispatchWindowMessage({
+      marker: "usefulnote-meet-audio-bridge-v1",
+      direction: "main-to-content",
+      type: "BRIDGE_READY",
+      runId: activation.runId,
+      mode: "speaker",
+      state: "hooked",
+      sourceMarker: CURRENT_SOURCE_MARKER,
+    });
+    await vi.waitFor(() =>
+      expect(
+        harness.postedMessages.some(
+          ({ message }) =>
+            message.type === "BRIDGE_CONTROL" && message.state === "background_ready",
+        ),
+      ).toBe(true),
+    );
+
+    doc.getElementById("usefulnote-dev-fixture-repository-load").click();
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.some(
+          (message) =>
+            message.type === "DEV_ACTION_FIXTURE_GET" &&
+            message.taskKind === "action_item" &&
+            message.fixtureId === "natural-named-action-meeting-v2" &&
+            message.expectedSha256 === expectedSha256 &&
+            message.runId === activation.runId,
+        ),
+      ).toBe(true),
+    );
+
+    let chunk;
+    await vi.waitFor(() => {
+      chunk = harness.postedMessages.find(
+        ({ message }) => message.type === "BRIDGE_SPEAKER_CHUNK",
+      )?.message;
+      expect(chunk).toBeTruthy();
+    });
+    expect(Buffer.from(chunk.wavBase64, "base64")).toEqual(bytes);
+    harness.dispatchWindowMessage({
+      marker: "usefulnote-meet-audio-bridge-v1",
+      direction: "main-to-content",
+      type: "BRIDGE_SPEAKER_RESULT",
+      requestId: chunk.requestId,
+      runId: activation.runId,
+      mode: "speaker",
+      sourceMarker: CURRENT_SOURCE_MARKER,
+      ok: true,
+      sequence: 1,
+      bytes: bytes.length,
+    });
+
+    let finish;
+    await vi.waitFor(() => {
+      finish = harness.postedMessages.find(
+        ({ message }) => message.type === "BRIDGE_SPEAKER_FINISH",
+      )?.message;
+      expect(finish).toBeTruthy();
+    });
+    harness.dispatchWindowMessage({
+      marker: "usefulnote-meet-audio-bridge-v1",
+      direction: "main-to-content",
+      type: "BRIDGE_SPEAKER_RESULT",
+      requestId: finish.requestId,
+      runId: activation.runId,
+      mode: "speaker",
+      sourceMarker: CURRENT_SOURCE_MARKER,
+      ok: true,
+      durationMs: 78600,
+    });
+
+    await vi.waitFor(() =>
+      expect(doc.getElementById("usefulnote-dev-fixture-play").disabled).toBe(false),
+    );
+    expect(doc.getElementById("usefulnote-dev-fixture-status").textContent).toBe(
+      "Conversation loaded and ready to play.",
+    );
+  });
+
   it("keeps Start disabled until the saved engine has finished loading", async () => {
     let finishEngineLoad;
     const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
@@ -671,6 +907,8 @@ describe("content-script meeting lifecycle", () => {
               providers: {},
               action: {
                 routeId: "openai-live-delegated",
+                taskKind: message.payload.taskKind,
+                fixtureId: message.payload.fixtureId,
                 events: [],
                 communications: [],
               },
@@ -689,7 +927,14 @@ describe("content-script meeting lifecycle", () => {
       ).toMatchObject({ engineSetting: "openai-live-delegated" }),
     );
     const start = harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED");
-    expect(Object.keys(start.payload).sort()).toEqual(["engineSetting", "sessionId"]);
+    expect(Object.keys(start.payload).sort()).toEqual([
+      "engineSetting",
+      "fixtureId",
+      "sessionId",
+      "taskKind",
+    ]);
+    expect(start.payload.taskKind).toBe("action_item");
+    expect(start.payload.fixtureId).toBe("natural-named-action-meeting-v2");
     expect(JSON.stringify(start)).not.toMatch(/key|token|authorization|secret/i);
     await vi.waitFor(() =>
       expect(doc.getElementById("usefulnote-stt-status").textContent).toBe(
@@ -698,6 +943,282 @@ describe("content-script meeting lifecycle", () => {
     );
     expect(doc.getElementById("usefulnote-stt-panel").getAttribute("data-usefulnote-mode")).toBe(
       "action",
+    );
+  });
+
+  it("starts meeting_summary only after the visible task selector is changed", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      settings: { engine: "openai-live-transcribe-cascade" },
+      handleRuntime(message) {
+        if (message.type === "STT_GET_OWNED_STATE") {
+          return {
+            status: "stopped",
+            running: false,
+            action: null,
+            providers: {},
+            transcripts: {},
+          };
+        }
+        if (message.type === "STT_START_CONFIGURED") {
+          return {
+            ok: true,
+            session: {
+              sessionId: message.payload.sessionId,
+              status: "running",
+              running: true,
+              mode: "action",
+              engines: ["openai"],
+              transcripts: {},
+              providers: {},
+              action: {
+                routeId: message.payload.engineSetting,
+                taskKind: message.payload.taskKind,
+                fixtureId: message.payload.fixtureId,
+                events: [],
+                communications: [],
+              },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const taskKind = doc.getElementById("usefulnote-task-kind");
+    taskKind.value = "meeting_summary";
+    taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    expect(doc.getElementById("usefulnote-dev-fixture-sha").value).toBe(
+      "c4e59d3466c2515470a2933e9c7b561a42dc972a9ac1d5ff72e071024c9fc9d8",
+    );
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED")?.payload,
+      ).toMatchObject({
+        engineSetting: "openai-live-transcribe-cascade",
+        taskKind: "meeting_summary",
+        fixtureId: "natural-named-summary-meeting-v1",
+      }),
+    );
+    expect(
+      doc.getElementById("usefulnote-stt-panel").getAttribute("data-usefulnote-action-task-kind"),
+    ).toBe("meeting_summary");
+  });
+
+  it("offers the UN-276 spending workbook task and starts its fixed safe-local fixture", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      settings: { engine: "openai-realtime-direct" },
+      handleRuntime(message) {
+        if (message.type === "STT_GET_OWNED_STATE") {
+          return {
+            status: "stopped",
+            running: false,
+            action: null,
+            providers: {},
+            transcripts: {},
+          };
+        }
+        if (message.type === "STT_START_CONFIGURED") {
+          return {
+            ok: true,
+            session: {
+              sessionId: message.payload.sessionId,
+              status: "running",
+              running: true,
+              mode: "action",
+              engines: [],
+              transcripts: {},
+              providers: {},
+              action: {
+                routeId: message.payload.engineSetting,
+                taskKind: message.payload.taskKind,
+                fixtureId: message.payload.fixtureId,
+                events: [],
+                communications: [],
+              },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const taskKind = doc.getElementById("usefulnote-task-kind");
+    expect(
+      Array.from(taskKind.options, (option) => [option.value, option.textContent]),
+    ).toContainEqual(["safe_local_tools", "Spending tools"]);
+    taskKind.value = "safe_local_tools";
+    taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    expect(doc.getElementById("usefulnote-action-fixture").value).toBe(
+      "un276-spending-model-plan-v1",
+    );
+    expect(doc.getElementById("usefulnote-dev-fixture-sha").value).toBe(
+      "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0",
+    );
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED")?.payload,
+      ).toMatchObject({
+        engineSetting: "openai-realtime-direct",
+        taskKind: "safe_local_tools",
+        fixtureId: "un276-spending-model-plan-v1",
+      }),
+    );
+  });
+
+  it("offers the approved V3 meeting-companion fixture through the visible Start path", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      settings: { engine: "openai-realtime-direct" },
+      handleRuntime(message) {
+        if (message.type === "STT_GET_OWNED_STATE") {
+          return {
+            status: "stopped",
+            running: false,
+            action: null,
+            providers: {},
+            transcripts: {},
+          };
+        }
+        if (message.type === "STT_START_CONFIGURED") {
+          return {
+            ok: true,
+            session: {
+              sessionId: message.payload.sessionId,
+              status: "running",
+              running: true,
+              mode: "action",
+              engines: [],
+              transcripts: {},
+              providers: {},
+              action: {
+                routeId: message.payload.engineSetting,
+                taskKind: message.payload.taskKind,
+                fixtureId: message.payload.fixtureId,
+                events: [],
+                communications: [],
+              },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const taskKind = doc.getElementById("usefulnote-task-kind");
+    taskKind.value = "general_meeting_companion";
+    taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    expect(doc.getElementById("usefulnote-action-fixture").value).toBe(
+      "un007-elevenlabs-multiaction-clear-v3-selected",
+    );
+    expect(doc.getElementById("usefulnote-dev-fixture-sha").value).toBe(
+      "fd1dc2d97f0da75cd48f9d22aea13e52960177d3bffb33f35fa284a8980fea20",
+    );
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED")?.payload,
+      ).toMatchObject({
+        engineSetting: "openai-realtime-direct",
+        taskKind: "general_meeting_companion",
+        fixtureId: "un007-elevenlabs-multiaction-clear-v3-selected",
+      }),
+    );
+  });
+
+  it("gives the general meeting companion enough bridge life for preparation and playback", async () => {
+    const reload = vi.fn();
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      location: {
+        href: "https://meet.google.com/abc-defg-hij",
+        origin: "https://meet.google.com",
+        pathname: "/abc-defg-hij",
+        reload,
+      },
+      handleRuntime(message) {
+        if (message.type === "DEV_RELOAD_STATUS") {
+          return { ok: true, backgroundSourceMarker: CURRENT_SOURCE_MARKER };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    await vi.waitFor(() => expect(doc.getElementById("usefulnote-dev-reload").hidden).toBe(false));
+    const task = doc.getElementById("usefulnote-task-kind");
+    task.value = "general_meeting_companion";
+    task.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    doc.getElementById("usefulnote-dev-fixture-prepare").click();
+
+    expect(
+      JSON.parse(harness.sessionStorage.getItem("usefulnote.meetAudioBridge.v1")),
+    ).toMatchObject({
+      mode: "listener",
+      taskKind: "general_meeting_companion",
+      fixtureId: "un007-elevenlabs-multiaction-clear-v3-selected",
+      maxDurationMs: 300000,
+    });
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("offers all approved activation fixtures and propagates the visible selection", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      settings: { engine: "openai-live-delegated" },
+      handleRuntime(message) {
+        if (message.type === "STT_GET_OWNED_STATE") {
+          return {
+            status: "stopped",
+            running: false,
+            action: null,
+            providers: {},
+            transcripts: {},
+          };
+        }
+        if (message.type === "STT_START_CONFIGURED") {
+          return {
+            ok: true,
+            session: {
+              sessionId: message.payload.sessionId,
+              status: "running",
+              running: true,
+              mode: "action",
+              engines: [],
+              transcripts: {},
+              providers: {},
+              action: {
+                routeId: message.payload.engineSetting,
+                taskKind: message.payload.taskKind,
+                fixtureId: message.payload.fixtureId,
+                events: [],
+                communications: [],
+              },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const fixture = doc.getElementById("usefulnote-action-fixture");
+    expect(Array.from(fixture.options, (option) => option.value)).toEqual([
+      "natural-named-action-meeting-v2",
+      "activation-named-resolved-v1",
+      "activation-ambient-committed-v1",
+      "activation-named-unresolved-v1",
+      "activation-non-action-bundle-v1",
+    ]);
+    fixture.value = "activation-named-unresolved-v1";
+    fixture.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    expect(doc.getElementById("usefulnote-dev-fixture-sha").value).toBe(
+      "d4fb88f4e26041efede7688fc7c983875725c7929574c957a146e2d030917460",
+    );
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED")?.payload,
+      ).toMatchObject({
+        taskKind: "action_item",
+        fixtureId: "activation-named-unresolved-v1",
+      }),
     );
   });
 
@@ -884,8 +1405,11 @@ describe("content-script meeting lifecycle", () => {
     );
   });
 
-  it("keeps a clean visible Stop terminal when an earlier PCM acknowledgement fails late", async () => {
-    const latePcm = deferred();
+  it("drains in-flight PCM through the terminal sequence before Stop and ignores stale PCM", async () => {
+    const firstPcm = deferred();
+    const secondPcm = deferred();
+    const thirdPcm = deferred();
+    const runtimeOrder = [];
     const running = {
       sessionId: "stt-session",
       status: "running",
@@ -910,8 +1434,20 @@ describe("content-script meeting lifecycle", () => {
         if (message.type === "BRIDGE_PAGE_READY") {
           return { ok: true, bridge: { state: "ready", mode: "listener" } };
         }
-        if (message.type === "BRIDGE_PCM") return latePcm.promise;
-        if (message.type === "STT_STOP_OWNED") return { ok: true, session: stopped };
+        if (message.type === "BRIDGE_PCM") {
+          runtimeOrder.push(`pcm:${message.payload.sequence}`);
+          if (message.payload.sequence === 1) return firstPcm.promise;
+          if (message.payload.sequence === 2) return secondPcm.promise;
+          return thirdPcm.promise;
+        }
+        if (message.type === "BRIDGE_STATUS") {
+          runtimeOrder.push(`status:${message.payload.state}:${message.payload.finalSequence}`);
+          return { ok: true };
+        }
+        if (message.type === "STT_STOP_OWNED") {
+          runtimeOrder.push("stop");
+          return { ok: true, session: stopped };
+        }
         return { ok: true };
       },
     });
@@ -945,18 +1481,26 @@ describe("content-script meeting lifecycle", () => {
       sessionId: "stt-session",
       state: "running",
     });
-    harness.dispatchWindowMessage({
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.some(
+          (message) => message.type === "BRIDGE_STATUS" && message.payload.state === "running",
+        ),
+      ).toBe(true),
+    );
+    runtimeOrder.length = 0;
+    const pcm = (sequence) => ({
       ...bridgeBase,
       type: "BRIDGE_PCM",
       sessionId: "stt-session",
       state: "chunk",
-      sequence: 1,
+      sequence,
       sampleRate: 48000,
       pcmBase64: "AAAA",
     });
-    await vi.waitFor(() =>
-      expect(harness.sentMessages.some((message) => message.type === "BRIDGE_PCM")).toBe(true),
-    );
+    harness.dispatchWindowMessage(pcm(1));
+    harness.dispatchWindowMessage(pcm(2));
+    await vi.waitFor(() => expect(runtimeOrder).toEqual(["pcm:1"]));
 
     const doc = harness.dom.window.document;
     await vi.waitFor(() =>
@@ -964,29 +1508,39 @@ describe("content-script meeting lifecycle", () => {
     );
     doc.getElementById("usefulnote-stt-toggle").click();
     await vi.waitFor(() =>
-      expect(doc.getElementById("usefulnote-stt-status").textContent).toBe(
-        "Stopped. Latest transcript retained.",
-      ),
+      expect(
+        harness.postedMessages.some(
+          ({ message }) => message.type === "BRIDGE_CONTROL" && message.state === "cleanup",
+        ),
+      ).toBe(true),
     );
-    await expect(
-      harness.dispatch({
-        type: "BRIDGE_CONTROL",
-        payload: {
-          runId: "listener-run",
-          mode: "listener",
-          sessionId: "stt-session",
-          state: "cleanup",
-        },
-      }),
-    ).resolves.toEqual({ ok: true });
+    expect(runtimeOrder).toEqual(["pcm:1"]);
+    expect(harness.sentMessages.some((message) => message.type === "STT_STOP_OWNED")).toBe(false);
+
+    harness.dispatchWindowMessage(pcm(3));
+    expect(harness.sentMessages.filter((message) => message.type === "BRIDGE_PCM")).toHaveLength(1);
+    expect(
+      doc.getElementById("usefulnote-stt-panel").getAttribute("data-usefulnote-bridge-error"),
+    ).toBe("none");
     harness.dispatchWindowMessage({
       ...bridgeBase,
       type: "BRIDGE_STATUS",
       sessionId: "stt-session",
       state: "cleaned",
+      finalSequence: 3,
     });
-    latePcm.resolve({ ok: false, error: "bridge_session_missing" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    firstPcm.resolve({ ok: true, sequence: 1 });
+    await vi.waitFor(() => expect(runtimeOrder).toEqual(["pcm:1", "pcm:2"]));
+    expect(harness.sentMessages.some((message) => message.type === "STT_STOP_OWNED")).toBe(false);
+    secondPcm.resolve({ ok: true, sequence: 2 });
+    await vi.waitFor(() => expect(runtimeOrder).toEqual(["pcm:1", "pcm:2", "pcm:3"]));
+    thirdPcm.resolve({ ok: true, sequence: 3 });
+    await vi.waitFor(() =>
+      expect(runtimeOrder).toEqual(["pcm:1", "pcm:2", "pcm:3", "status:cleaned:3", "stop"]),
+    );
+
+    harness.dispatchWindowMessage(pcm(4));
 
     expect(doc.getElementById("usefulnote-stt-status").textContent).toBe(
       "Stopped. Latest transcript retained.",
@@ -1000,6 +1554,10 @@ describe("content-script meeting lifecycle", () => {
     expect(
       doc.getElementById("usefulnote-stt-panel").getAttribute("data-usefulnote-bridge-error"),
     ).toBe("none");
+    expect(harness.sentMessages.filter((message) => message.type === "BRIDGE_PCM")).toHaveLength(3);
+    expect(harness.sentMessages.find((message) => message.type === "STT_STOP_OWNED")).toEqual({
+      type: "STT_STOP_OWNED",
+    });
   });
 
   it("still reports a failed PCM acknowledgement for the current running session", async () => {
@@ -1113,6 +1671,49 @@ describe("content-script meeting lifecycle", () => {
     expect(panel.getAttribute("data-usefulnote-input-kind")).toBe("meet-speaker-injection");
     expect(harness.dom.window.document.getElementById("usefulnote-stt-toggle").disabled).toBe(true);
     expect(panel.outerHTML).not.toMatch(/speaker-run|abc-defg-hij|token|api.?key/i);
+  });
+
+  it("visibly recovers an abandoned retained session without sending its identity", async () => {
+    let ownedStateReads = 0;
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      handleRuntime(message) {
+        if (message.type === "STT_GET_OWNED_STATE") {
+          ownedStateReads += 1;
+          return ownedStateReads === 1
+            ? { ok: false, error: "not_session_owner" }
+            : {
+                sessionId: null,
+                status: "stopped",
+                running: false,
+                engines: [],
+                transcripts: {},
+                providers: {},
+              };
+        }
+        if (message.type === "STT_RECOVER_RETAINED_SESSION") {
+          return { ok: true, recovered: true, reason: "owner_tab_absent" };
+        }
+        return { ok: true };
+      },
+    });
+
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.some((message) => message.type === "STT_RECOVER_RETAINED_SESSION"),
+      ).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(harness.dom.window.document.getElementById("usefulnote-stt-status").textContent).toBe(
+        "Recovered an abandoned session. Ready.",
+      ),
+    );
+    const request = harness.sentMessages.find(
+      (message) => message.type === "STT_RECOVER_RETAINED_SESSION",
+    );
+    expect(request).toEqual({ type: "STT_RECOVER_RETAINED_SESSION" });
+    expect(harness.dom.window.document.getElementById("usefulnote-stt-toggle").disabled).toBe(
+      false,
+    );
   });
 
   it("polls and renders provider status/transcript, then uses the sender-scoped stop path", async () => {

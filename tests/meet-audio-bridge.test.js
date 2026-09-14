@@ -10,8 +10,10 @@ const bridgeSource = readFileSync(
 const ACTIVATION_KEY = "usefulnote.meetAudioBridge.v1";
 const ACTIVATION_MARKER = "usefulnote-meet-audio-activation-v1";
 const MESSAGE_MARKER = "usefulnote-meet-audio-bridge-v1";
-const CURRENT_SOURCE_MARKER =
-  "sha256:35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
+const currentSourceMarkerMatch = bridgeSource.match(
+  /const SOURCE_MARKER\s*=\s*(?:"sha256:([a-f0-9]{64})"|"sha256:"\s*\+\s*"([a-f0-9]{64})");/,
+);
+const CURRENT_SOURCE_MARKER = `sha256:${currentSourceMarkerMatch?.[1] || currentSourceMarkerMatch?.[2]}`;
 
 class FakeTrack {
   constructor(id, kind = "audio") {
@@ -409,6 +411,7 @@ describe("MAIN-world Meet audio bridge", () => {
       { activation: { expiresAt: Date.now() - 1 } },
       { activation: { meetingPath: "/xyz-abcd-efg" } },
       { activation: { expiresAt: Date.now() + 60 * 60 * 1000 } },
+      { activation: { maxDurationMs: 300001 } },
     ]) {
       const harness = createHarness(options);
       expect(harness.window.__usefulNoteMeetAudioBridge).toBeUndefined();
@@ -416,6 +419,12 @@ describe("MAIN-world Meet audio bridge", () => {
       expect(harness.window.addEventListener).not.toHaveBeenCalled();
       expect(harness.posted).toEqual([]);
     }
+  });
+
+  it("accepts the bounded five-minute general-companion bridge lifetime", () => {
+    const harness = createHarness({ activation: { maxDurationMs: 300000 } });
+    expect(harness.window.__usefulNoteMeetAudioBridge).toBeDefined();
+    expect(harness.storage.has(ACTIVATION_KEY)).toBe(true);
   });
 
   it("automatically cleans hooks at expiry and uses native media if a call beats the timer", async () => {
@@ -532,7 +541,19 @@ describe("MAIN-world Meet audio bridge", () => {
     expect(energy.lastRms).toBeGreaterThanOrEqual(0);
     expect(energy.peakRms).toBeLessThanOrEqual(1);
 
-    await api.cleanup("bridge-run");
+    const processorCallback = harness.processors[0].onaudioprocess;
+    await expect(api.cleanup("bridge-run")).resolves.toMatchObject({
+      ok: true,
+      state: "cleaned",
+      finalSequence: 2,
+    });
+    expect(bridgeMessages(harness, "BRIDGE_STATUS").at(-1)).toMatchObject({
+      state: "cleaned",
+      finalSequence: 2,
+    });
+    expect(harness.processors[0].onaudioprocess).toBeNull();
+    processorCallback({ inputBuffer: { getChannelData: () => frame } });
+    expect(bridgeMessages(harness, "BRIDGE_PCM")).toHaveLength(2);
     expect(api.status("bridge-run")).toMatchObject({
       frameCount: 0,
       nonSilentFrameCount: 0,
@@ -993,7 +1014,11 @@ describe("MAIN-world Meet audio bridge", () => {
       value: installedWrapper,
     });
 
-    await expect(api.cleanup("bridge-run")).resolves.toEqual({ ok: true, state: "cleaned" });
+    await expect(api.cleanup("bridge-run")).resolves.toEqual({
+      ok: true,
+      state: "cleaned",
+      finalSequence: 0,
+    });
     expect(api.status("bridge-run")).toMatchObject({ ok: true, state: "cleaned" });
     expect(harness.window.RTCPeerConnection).toBe(installedWrapper);
     expect(
@@ -1065,6 +1090,56 @@ describe("MAIN-world Meet audio bridge", () => {
     expect(fresh.audioContext.close).toHaveBeenCalledOnce();
     expect(fresh.storage.has(ACTIVATION_KEY)).toBe(false);
     expect(fresh.mediaDevices.getUserMedia).toBe(fresh.getUserMedia);
+  });
+
+  it("accepts correlated visible speaker load and start messages from the content script", async () => {
+    const harness = createHarness({ mode: "speaker" });
+    const stream = await harness.mediaDevices.getUserMedia({ audio: true, video: false });
+    const peer = new harness.window.RTCPeerConnection();
+    peer.senders = [{ track: stream.getAudioTracks()[0] }];
+    const wav = minimalWavBase64();
+
+    harness.dispatchControl({
+      type: "BRIDGE_SPEAKER_CHUNK",
+      requestId: "visible-speaker-chunk-1",
+      sequence: 1,
+      wavBase64: wav,
+    });
+    expect(bridgeMessages(harness, "BRIDGE_SPEAKER_RESULT").at(-1)).toMatchObject({
+      requestId: "visible-speaker-chunk-1",
+      operation: "append",
+      ok: true,
+      sequence: 1,
+      bytes: 44,
+    });
+
+    harness.dispatchControl({
+      type: "BRIDGE_SPEAKER_FINISH",
+      requestId: "visible-speaker-finish-1",
+      finalSequence: 1,
+    });
+    await vi.waitFor(() =>
+      expect(bridgeMessages(harness, "BRIDGE_SPEAKER_RESULT").at(-1)).toMatchObject({
+        requestId: "visible-speaker-finish-1",
+        operation: "finish",
+        ok: true,
+        durationMs: 1000,
+      }),
+    );
+
+    harness.dispatchControl({ state: "background_ready" });
+    harness.dispatchControl({
+      type: "BRIDGE_SPEAKER_START",
+      requestId: "visible-speaker-start-1",
+    });
+    await vi.waitFor(() =>
+      expect(bridgeMessages(harness, "BRIDGE_SPEAKER_RESULT").at(-1)).toMatchObject({
+        requestId: "visible-speaker-start-1",
+        operation: "start",
+        ok: true,
+      }),
+    );
+    expect(harness.bufferSources[0].start).toHaveBeenCalledOnce();
   });
 
   it("replaces one native speaker sender with an owned bridge clone and stops it on cleanup", async () => {

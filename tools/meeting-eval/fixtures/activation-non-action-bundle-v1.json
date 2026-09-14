@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "activation-non-action-bundle-v1",
+  "title": "Ordinary and explicitly non-action discussion bundle",
+  "evidenceClass": "scripted_conversation_fixture",
+  "meetingDate": "2026-09-13",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false
+  },
+  "sourceAudio": {
+    "status": "rendered",
+    "evidenceClass": "diagnostic_input_preparation_only",
+    "path": ".local/evidence/UN-007-activation-scenarios-v1/non-action-bundle.wav",
+    "planPath": "tools/meeting-eval/fixtures/activation-scenarios-audio-plan-v1.json",
+    "planScenarioId": "activation-non-action-bundle-v1",
+    "planHashNormalization": "lf_utf8",
+    "planSha256": "e74fc279cd0e25c238cb24c8bf85f7b472cb4d2584838481f03e015a6efea99e",
+    "sha256": "15e8ab5bfd258579c3cf475a9a7dbcdad9773c56f382dfa45d6b35b03fe6d123",
+    "byteLength": 4152044,
+    "sampleRate": 48000,
+    "durationMs": 43250,
+    "leadInMs": 500,
+    "turnsPath": ".local/evidence/UN-007-activation-scenarios-v1/non-action-bundle.turns.json",
+    "turnsSha256": "a08b14ef4ddae0cee4d4615a1711fc67e41cd09a15decf2e8e02578462ad59d6"
+  },
+  "timelineUnit": "source_audio_ms",
+  "durationMs": 43250,
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Product lead" },
+    { "id": "jon", "name": "Jon", "role": "Engineering lead" },
+    { "id": "priya", "name": "Priya", "role": "Business analyst" },
+    { "id": "eli", "name": "Eli", "role": "Product designer" }
+  ],
+  "turns": [
+    {
+      "id": "turn-01",
+      "speakerId": "maya",
+      "startMs": 500,
+      "endMs": 4800,
+      "text": "Let's scan the notes for things that should stay out of the action list."
+    },
+    {
+      "id": "turn-02",
+      "speakerId": "jon",
+      "startMs": 5050,
+      "endMs": 12400,
+      "text": "Yesterday Maya said, quote, UsefulNote, add a rollback task, but that was only a demo line."
+    },
+    {
+      "id": "turn-03",
+      "speakerId": "eli",
+      "startMs": 12050,
+      "endMs": 16600,
+      "text": "If the spacing gets worse, we might open a design ticket later."
+    },
+    {
+      "id": "turn-04",
+      "speakerId": "priya",
+      "startMs": 16900,
+      "endMs": 21850,
+      "text": "Maybe I could review the renewal note next Thursday, but I'm not committing."
+    },
+    {
+      "id": "turn-05",
+      "speakerId": "maya",
+      "startMs": 22150,
+      "endMs": 25600,
+      "text": "Don't create a checklist cleanup task from this conversation."
+    },
+    {
+      "id": "turn-06",
+      "speakerId": "jon",
+      "startMs": 25900,
+      "endMs": 30450,
+      "text": "The temporary audit task was cancelled this morning, so it is closed."
+    },
+    {
+      "id": "turn-07",
+      "speakerId": "priya",
+      "startMs": 30750,
+      "endMs": 36800,
+      "text": "We also compared OpenAI and Gemini names; mentioning a provider isn't a request today."
+    },
+    {
+      "id": "turn-08",
+      "speakerId": "maya",
+      "startMs": 37100,
+      "endMs": 42050,
+      "text": "Good. Those are examples and discussion, with no new action agreed."
+    }
+  ],
+  "scenarioFeatures": {
+    "ordinaryDiscussionTurnIds": ["turn-01", "turn-08"],
+    "quotedCommandTurnIds": ["turn-02"],
+    "hypotheticalActionTurnIds": ["turn-03"],
+    "tentativeActionTurnIds": ["turn-04"],
+    "negatedActionTurnIds": ["turn-05"],
+    "cancelledActionTurnIds": ["turn-06"],
+    "providerNameMentionTurnIds": ["turn-07"],
+    "overlap": {
+      "turnIds": ["turn-02", "turn-03"],
+      "startMs": 12050,
+      "endMs": 12400,
+      "interruptedTurnId": "turn-02",
+      "interruptingTurnId": "turn-03"
+    }
+  },
+  "expected": {
+    "activationCase": "non_action_bundle",
+    "decisionAnchor": {
+      "turnId": "turn-07",
+      "phrase": "today",
+      "startMs": 30750,
+      "endMs": 36800,
+      "definition": "The last potentially activating provider-name mention ends without a request."
+    },
+    "tool": {
+      "name": "upsert_action_item",
+      "callCount": 0
+    },
+    "finalState": { "items": [] },
+    "communication": {
+      "requiredKinds": [],
+      "clarificationFields": [],
+      "channel": "meet_chat",
+      "acknowledgementMustReflectCorrectedAction": false,
+      "completionMustFollowCommit": false,
+      "style": "No visible response is allowed for quoted, hypothetical, tentative, negated, cancelled, or provider-name discussion."
+    }
+  }
+}

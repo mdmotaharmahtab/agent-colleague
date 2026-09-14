@@ -9,10 +9,10 @@
   const ACTIVATION_MARKER = "usefulnote-meet-audio-activation-v1";
   const MESSAGE_MARKER = "usefulnote-meet-audio-bridge-v1";
   const SOURCE_MARKER =
-  "sha256:" + "35d61fda3682cbaafd4e4ee2e868cbc879a9f9111112314e267af7b96af93902";
+    "sha256:" + "ef1eaff94f470ce9c534e17d11580aee9ee1c4318d669395b4c859cfa177fc3f";
   const GLOBAL_NAME = "__usefulNoteMeetAudioBridge";
   const MAX_ACTIVATION_AHEAD_MS = 15 * 60 * 1000;
-  const MAX_DURATION_MS = 120000;
+  const MAX_DURATION_MS = 5 * 60 * 1000;
   const MAX_PCM_BASE64_CHARS = 32768;
   const MAX_WAV_CHUNK_BASE64_CHARS = 65536;
   const MAX_WAV_BYTES = 24 * 1024 * 1024;
@@ -1217,9 +1217,13 @@
 
   async function cleanup(runId = activation.runId) {
     if (runId !== activation.runId) return { ok: false, error: "bridge_failed" };
-    if (state.cleaned) return { ok: true, state: "cleaned", already: true };
+    if (state.cleaned) {
+      return { ok: true, state: "cleaned", finalSequence: state.sequence, already: true };
+    }
     state.cleaned = true;
     state.state = "cleaned";
+    const finalSequence = state.sequence;
+    if (processorNode) processorNode.onaudioprocess = null;
     resetListenerEnergy();
     if (expiryTimer !== null) {
       clearTimeout(expiryTimer);
@@ -1256,7 +1260,11 @@
     } catch {
       // The origin may already be unloading.
     }
-    post("BRIDGE_STATUS", { sessionId: state.sessionId, state: "cleaned" });
+    post("BRIDGE_STATUS", {
+      sessionId: state.sessionId,
+      state: "cleaned",
+      finalSequence,
+    });
     try {
       delete window[GLOBAL_NAME];
     } catch {
@@ -1286,7 +1294,6 @@
       }
     }
     outputTapDestinations.clear();
-    if (processorNode) processorNode.onaudioprocess = null;
     for (const node of [speakerSource, processorNode, outputSilencer, mixNode, ...sourceNodes]) {
       if (!node) continue;
       try {
@@ -1328,7 +1335,62 @@
       audioContext = null;
       await Promise.resolve(context.close()).catch(() => {});
     }
-    return { ok: true, state: "cleaned" };
+    return { ok: true, state: "cleaned", finalSequence };
+  }
+
+  function postSpeakerResult(requestId, operation, result) {
+    post("BRIDGE_SPEAKER_RESULT", {
+      requestId,
+      operation,
+      ok: result?.ok === true,
+      ...(typeof result?.error === "string" ? { error: sanitizedError(result.error) } : {}),
+      ...(Number.isSafeInteger(result?.sequence) ? { sequence: result.sequence } : {}),
+      ...(Number.isSafeInteger(result?.bytes) ? { bytes: result.bytes } : {}),
+      ...(Number.isSafeInteger(result?.durationMs) ? { durationMs: result.durationMs } : {}),
+    });
+  }
+
+  function handleSpeakerMessage(message) {
+    if (activation.mode !== "speaker" || !validId(message.requestId)) return false;
+    if (message.type === "BRIDGE_SPEAKER_CHUNK") {
+      if (
+        !Number.isSafeInteger(message.sequence) ||
+        typeof message.wavBase64 !== "string" ||
+        message.wavBase64.length > MAX_WAV_CHUNK_BASE64_CHARS
+      ) {
+        postSpeakerResult(message.requestId, "append", {
+          ok: false,
+          error: "audio_sequence_invalid",
+        });
+        return true;
+      }
+      postSpeakerResult(
+        message.requestId,
+        "append",
+        appendChunk(message.runId, message.sequence, message.wavBase64),
+      );
+      return true;
+    }
+    if (message.type === "BRIDGE_SPEAKER_FINISH") {
+      if (!Number.isSafeInteger(message.finalSequence)) {
+        postSpeakerResult(message.requestId, "finish", {
+          ok: false,
+          error: "audio_sequence_invalid",
+        });
+        return true;
+      }
+      void finishLoad(message.runId, message.finalSequence).then((result) =>
+        postSpeakerResult(message.requestId, "finish", result),
+      );
+      return true;
+    }
+    if (message.type === "BRIDGE_SPEAKER_START") {
+      void startSpeaker(message.runId).then((result) =>
+        postSpeakerResult(message.requestId, "start", result),
+      );
+      return true;
+    }
+    return false;
   }
 
   function onControlMessage(event) {
@@ -1341,13 +1403,11 @@
       post("BRIDGE_READY", { state: state.state, sourceMarker: SOURCE_MARKER });
       return;
     }
-    if (
-      message.type !== "BRIDGE_CONTROL" ||
-      message.runId !== activation.runId ||
-      message.mode !== activation.mode
-    ) {
+    if (message.runId !== activation.runId || message.mode !== activation.mode) {
       return;
     }
+    if (handleSpeakerMessage(message)) return;
+    if (message.type !== "BRIDGE_CONTROL") return;
     if (message.state === "background_ready") {
       state.backgroundReady = true;
       reportState(state.state === "hooked" ? "ready" : state.state);

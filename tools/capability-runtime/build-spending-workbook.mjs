@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -42,6 +43,14 @@ function text(value, label, maximum) {
   return value;
 }
 
+function sheetName(value) {
+  const name = text(value, "sheetName", 31);
+  if (/[\\/?:*[\]]/.test(name) || name.includes("'")) {
+    fail("sheetName is invalid");
+  }
+  return name;
+}
+
 export function validateSpendingWorkbookInput(raw) {
   if (!isRecord(raw) || raw.schemaVersion !== 1 || !Array.isArray(raw.rows) || !raw.rows.length) {
     fail("Workbook input is invalid");
@@ -70,6 +79,7 @@ export function validateSpendingWorkbookInput(raw) {
     schemaVersion: 1,
     title: text(raw.title, "title", 120),
     context: text(raw.context, "context", 240),
+    sheetName: sheetName(raw.sheetName ?? "Spending model"),
     rows,
   });
 }
@@ -101,13 +111,9 @@ async function mustNotExist(path, label) {
   }
 }
 
-function workbookPaths(input, output, preview) {
-  const inputPath = resolve(projectRoot, input);
+function artifactPaths(output, preview) {
   const outputPath = resolve(projectRoot, output);
   const previewPath = preview ? resolve(projectRoot, preview) : null;
-  if (!contained(projectRoot, inputPath) || !inputPath.endsWith(".json")) {
-    fail("Input must be a project JSON file");
-  }
   if (
     !contained(outputRoot, outputPath) ||
     outputPath === outputRoot ||
@@ -123,7 +129,15 @@ function workbookPaths(input, output, preview) {
   ) {
     fail("Preview must be a PNG file below outputs/");
   }
-  return { inputPath, outputPath, previewPath };
+  return { outputPath, previewPath };
+}
+
+function workbookPaths(input, output, preview) {
+  const inputPath = resolve(projectRoot, input);
+  if (!contained(projectRoot, inputPath) || !inputPath.endsWith(".json")) {
+    fail("Input must be a project JSON file");
+  }
+  return { inputPath, ...artifactPaths(output, preview) };
 }
 
 async function loadSource(inputPath) {
@@ -135,7 +149,7 @@ async function loadSource(inputPath) {
 async function inspectWorkbook(workbook, source) {
   const inspection = await workbook.inspect({
     kind: "table",
-    range: `Spending model!A1:F${4 + source.rows.length}`,
+    range: `${source.sheetName}!A1:F${4 + source.rows.length}`,
     include: "values,formulas",
     tableMaxRows: 20,
     tableMaxCols: 8,
@@ -189,7 +203,7 @@ export function validatePersistedWorkbookContent(rawContent, rawSource) {
 }
 
 function verifyWorkbookContent(workbook, source) {
-  const sheet = workbook.worksheets.getItem("Spending model");
+  const sheet = workbook.worksheets.getItem(source.sheetName);
   const tables = sheet.tables.items.map((table) => ({
     name: table.name,
     headers: table.getHeaderRowRange().values,
@@ -216,7 +230,7 @@ export async function writeWorkbookExclusively(path, bytes, writer = writeFile) 
 async function savePreview(workbook, source, previewPath) {
   if (!previewPath) return;
   const rendered = await workbook.render({
-    sheetName: "Spending model",
+    sheetName: source.sheetName,
     range: `A1:F${4 + source.rows.length}`,
     scale: 2,
     format: "png",
@@ -224,16 +238,46 @@ async function savePreview(workbook, source, previewPath) {
   await writeFile(previewPath, new Uint8Array(await rendered.arrayBuffer()), { flag: "wx" });
 }
 
-export async function buildSpendingWorkbook({ input, output, preview = null }) {
-  const { inputPath, outputPath, previewPath } = workbookPaths(input, output, preview);
-  await mustNotExist(outputPath, "Output");
-  if (previewPath) await mustNotExist(previewPath, "Preview");
-
-  const source = await loadSource(inputPath);
+async function artifactRuntime() {
   const artifactEntry = runtimeRequire.resolve("@oai/artifact-tool");
-  const { FileBlob, SpreadsheetFile, Workbook } = await import(pathToFileURL(artifactEntry).href);
+  return import(pathToFileURL(artifactEntry).href);
+}
+
+function portableProjectPath(path) {
+  return relative(projectRoot, path).split(sep).join("/");
+}
+
+async function artifactMetadata(outputPath, source, verification) {
+  const bytes = await readFile(outputPath);
+  const output = portableProjectPath(outputPath);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const info = await stat(outputPath);
+  if (!info.isFile() || info.size !== bytes.byteLength) fail("Saved workbook bytes are invalid");
+  const verificationDigest = `sha256:${createHash("sha256")
+    .update(
+      JSON.stringify({
+        output,
+        bytes: bytes.byteLength,
+        sha256,
+        rowCount: verification.rowCount,
+        structureIds: verification.structureIds,
+        source,
+      }),
+    )
+    .digest("hex")}`;
+  return {
+    output,
+    bytes: bytes.byteLength,
+    sha256,
+    rowCount: verification.rowCount,
+    verificationDigest,
+  };
+}
+
+async function createWorkbook(source) {
+  const { Workbook } = await artifactRuntime();
   const workbook = Workbook.create();
-  const sheet = workbook.worksheets.add("Spending model");
+  const sheet = workbook.worksheets.add(source.sheetName);
   sheet.showGridLines = false;
   sheet.getRange("A1:F1").values = [[source.title, null, null, null, null, null]];
   sheet.getRange("A2:F2").values = [[source.context, null, null, null, null, null]];
@@ -248,8 +292,18 @@ export async function buildSpendingWorkbook({ input, output, preview = null }) {
   ]);
   const used = sheet.getRange(`A1:F${4 + source.rows.length}`);
   used.format.font = { name: "Arial", size: 10, color: "#1F2937" };
-  sheet.getRange("A1:F1").format.font = { name: "Arial", size: 14, bold: true, color: "#111827" };
-  sheet.getRange("A2:F2").format.font = { name: "Arial", size: 10, italic: true, color: "#4B5563" };
+  sheet.getRange("A1:F1").format.font = {
+    name: "Arial",
+    size: 14,
+    bold: true,
+    color: "#111827",
+  };
+  sheet.getRange("A2:F2").format.font = {
+    name: "Arial",
+    size: 10,
+    italic: true,
+    color: "#4B5563",
+  };
   sheet.getRange("A4:F4").format = {
     fill: "#1F4E78",
     font: { name: "Arial", size: 10, bold: true, color: "#FFFFFF" },
@@ -273,20 +327,70 @@ export async function buildSpendingWorkbook({ input, output, preview = null }) {
   sheet.freezePanes.freezeRows(4);
   const table = sheet.tables.add(`A4:F${4 + source.rows.length}`, true, "SpendingStructure");
   table.style = "TableStyleMedium2";
+  return workbook;
+}
 
+async function exportedWorkbookBytes(exported) {
+  if (exported?.data instanceof Uint8Array) return exported.data;
+  if (typeof exported?.arrayBuffer === "function") {
+    return new Uint8Array(await exported.arrayBuffer());
+  }
+  fail("Workbook export did not return writable XLSX bytes");
+}
+
+async function persistWorkbookRevision({ source, outputPath, previewPath }) {
+  const { SpreadsheetFile } = await artifactRuntime();
+  const workbook = await createWorkbook(source);
   await mkdir(dirname(outputPath), { recursive: true });
   const exported = await SpreadsheetFile.exportXlsx(workbook);
-  await writeWorkbookExclusively(outputPath, new Uint8Array(await exported.arrayBuffer()));
-  const persisted = await SpreadsheetFile.importXlsx(await FileBlob.load(outputPath));
-  verifyWorkbookContent(persisted, source);
-  const { inspection, errors } = await inspectWorkbook(persisted, source);
-  await savePreview(persisted, source, previewPath);
+  await writeWorkbookExclusively(outputPath, await exportedWorkbookBytes(exported));
+  const verified = await inspectPersistedWorkbook({ source, outputPath, previewPath });
+  return verified;
+}
+
+async function inspectPersistedWorkbook({ source, outputPath, previewPath = null }) {
+  const { FileBlob, SpreadsheetFile } = await artifactRuntime();
+  const workbook = await SpreadsheetFile.importXlsx(await FileBlob.load(outputPath));
+  const verification = verifyWorkbookContent(workbook, source);
+  const { inspection, errors } = await inspectWorkbook(workbook, source);
+  await savePreview(workbook, source, previewPath);
   return {
-    output: relative(projectRoot, outputPath).split(sep).join("/"),
-    preview: previewPath ? relative(projectRoot, previewPath).split(sep).join("/") : null,
-    rowCount: source.rows.length,
+    ...(await artifactMetadata(outputPath, source, verification)),
+    preview: previewPath ? portableProjectPath(previewPath) : null,
     inspection: inspection.ndjson,
     formulaErrors: errors.ndjson,
+  };
+}
+
+/** Build one immutable XLSX revision from an in-memory, validated source. */
+export async function buildSpendingWorkbookRevision({ source: rawSource, output, preview = null }) {
+  const source = validateSpendingWorkbookInput(rawSource);
+  const { outputPath, previewPath } = artifactPaths(output, preview);
+  await mustNotExist(outputPath, "Output");
+  if (previewPath) await mustNotExist(previewPath, "Preview");
+  return persistWorkbookRevision({ source, outputPath, previewPath });
+}
+
+/** Reopen and verify the exact saved XLSX revision against its expected source. */
+export async function verifySpendingWorkbookRevision({ source: rawSource, output }) {
+  const source = validateSpendingWorkbookInput(rawSource);
+  const { outputPath } = artifactPaths(output, null);
+  await access(outputPath);
+  return inspectPersistedWorkbook({ source, outputPath });
+}
+
+export async function buildSpendingWorkbook({ input, output, preview = null }) {
+  const { inputPath, outputPath, previewPath } = workbookPaths(input, output, preview);
+  const source = await loadSource(inputPath);
+  await mustNotExist(outputPath, "Output");
+  if (previewPath) await mustNotExist(previewPath, "Preview");
+  const result = await persistWorkbookRevision({ source, outputPath, previewPath });
+  return {
+    output: result.output,
+    preview: result.preview,
+    rowCount: result.rowCount,
+    inspection: result.inspection,
+    formulaErrors: result.formulaErrors,
   };
 }
 
@@ -295,18 +399,13 @@ export async function verifyExistingSpendingWorkbook({ input, output, preview })
   await access(outputPath);
   if (previewPath) await mustNotExist(previewPath, "Preview");
   const source = await loadSource(inputPath);
-  const artifactEntry = runtimeRequire.resolve("@oai/artifact-tool");
-  const { FileBlob, SpreadsheetFile } = await import(pathToFileURL(artifactEntry).href);
-  const workbook = await SpreadsheetFile.importXlsx(await FileBlob.load(outputPath));
-  verifyWorkbookContent(workbook, source);
-  const { inspection, errors } = await inspectWorkbook(workbook, source);
-  await savePreview(workbook, source, previewPath);
+  const result = await inspectPersistedWorkbook({ source, outputPath, previewPath });
   return {
-    output: relative(projectRoot, outputPath).split(sep).join("/"),
-    preview: previewPath ? relative(projectRoot, previewPath).split(sep).join("/") : null,
-    rowCount: source.rows.length,
-    inspection: inspection.ndjson,
-    formulaErrors: errors.ndjson,
+    output: result.output,
+    preview: result.preview,
+    rowCount: result.rowCount,
+    inspection: result.inspection,
+    formulaErrors: result.formulaErrors,
   };
 }
 

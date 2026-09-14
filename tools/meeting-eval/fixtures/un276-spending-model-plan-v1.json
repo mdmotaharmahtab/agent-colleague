@@ -1,0 +1,336 @@
+{
+  "schemaVersion": 1,
+  "id": "un276-spending-model-plan-v1",
+  "title": "Natural spending-model planning conversation for safe local tools",
+  "synthetic": true,
+  "evidenceClass": "local_sapi_diagnostic_only",
+  "disclosure": "Synthetic speech rendered offline with installed Microsoft Windows voices. No human was recorded, no external provider was called, and the voice quality is not final realistic-human acceptance evidence.",
+  "acceptanceNote": "This WAV is a deterministic diagnostic input for UN-276. It becomes product evidence only after it traverses an authenticated real Google Meet and the production UsefulNote extension through the visible user lifecycle.",
+  "applicationContext": {
+    "meetingDate": "2026-09-13",
+    "participantNames": ["Maya", "Jon", "Priya"]
+  },
+  "renderer": {
+    "kind": "windows_onecore_sapi",
+    "networkAllowed": false,
+    "playbackAllowed": false,
+    "outputFormat": "wav"
+  },
+  "audio": {
+    "outputFile": "spending-model-meeting-local-sapi.wav",
+    "outputSampleRate": 48000,
+    "channels": 1,
+    "bitsPerSample": 16,
+    "leadInMs": 650,
+    "tailMs": 1100,
+    "peakTarget": 0.82,
+    "maxDurationMs": 120000
+  },
+  "speakers": [
+    {
+      "id": "maya",
+      "label": "Maya",
+      "role": "finance transformation lead",
+      "voiceDisplayName": "Microsoft Catherine",
+      "voiceId": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V110_enAU_CatherineM",
+      "language": "en-AU",
+      "speakingRate": 1.12
+    },
+    {
+      "id": "jon",
+      "label": "Jon",
+      "role": "operations analyst",
+      "voiceDisplayName": "Microsoft Mark",
+      "voiceId": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V110_enUS_MarkM",
+      "language": "en-US",
+      "speakingRate": 1.15
+    },
+    {
+      "id": "priya",
+      "label": "Priya",
+      "role": "commercial lead",
+      "voiceDisplayName": "Microsoft Heera",
+      "voiceId": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V110_enIN_HeeraM",
+      "language": "en-IN",
+      "speakingRate": 1.14
+    }
+  ],
+  "turns": [
+    {
+      "id": "turn-01",
+      "speaker": "maya",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ordinary_discussion", "natural_pause"],
+      "text": "Morning. Let's settle the spending model before the finance review. Jon, did the latest assumptions land in the project folder?"
+    },
+    {
+      "id": "turn-02",
+      "speaker": "jon",
+      "gapBeforeMs": 220,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["ordinary_discussion", "uncertainty"],
+      "text": "I think so. There are two versions, though, and I don't want us copying the draft numbers."
+    },
+    {
+      "id": "turn-03",
+      "speaker": "maya",
+      "gapBeforeMs": 180,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["explicit_usefulnote_address", "project_search_request"],
+      "text": "UsefulNote, please search the current project for the latest spending model assumptions and tell us which file is current."
+    },
+    {
+      "id": "turn-04",
+      "speaker": "priya",
+      "gapBeforeMs": 130,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["brief_backchannel"],
+      "text": "Yep, good call."
+    },
+    {
+      "id": "turn-05",
+      "speaker": "maya",
+      "gapBeforeMs": 210,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["explicit_usefulnote_address", "workbook_request", "committed_value"],
+      "text": "UsefulNote, please start a workbook named Spending Model Tracker, on a sheet called Structure. First row: Base platform, monthly fixed, one hundred twenty thousand U.S. dollars. Note it as core platform access."
+    },
+    {
+      "id": "turn-06",
+      "speaker": "jon",
+      "gapBeforeMs": 190,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["progressive_workbook_addition", "committed_value", "number"],
+      "text": "Right, and add Usage services at twenty dollars per active user. No note needed on that row yet."
+    },
+    {
+      "id": "turn-07",
+      "speaker": "priya",
+      "gapBeforeMs": 0,
+      "overlapWithPreviousMs": 340,
+      "phenomena": ["polite_interruption", "overlap", "clarification"],
+      "text": "Sorry, just to underline it: per active user, not per seat."
+    },
+    {
+      "id": "turn-08",
+      "speaker": "maya",
+      "gapBeforeMs": 240,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["progressive_workbook_addition", "committed_value", "number"],
+      "text": "Exactly. Then add Implementation as a one-time forty-five thousand U.S. dollars, with the note initial configuration and phased rollout."
+    },
+    {
+      "id": "turn-09",
+      "speaker": "jon",
+      "gapBeforeMs": 260,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["tentative_value", "non_action", "number"],
+      "text": "We may also need Support at six thousand a month, but that number hasn't cleared procurement."
+    },
+    {
+      "id": "turn-10",
+      "speaker": "priya",
+      "gapBeforeMs": 140,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["explicit_usefulnote_address", "negated_action", "tentative_value"],
+      "text": "Agreed. UsefulNote, don't add Support yet. It is only a possibility."
+    },
+    {
+      "id": "turn-11",
+      "speaker": "jon",
+      "gapBeforeMs": 230,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["natural_pause", "possible_correction"],
+      "text": "Hmm, one more thing. Yesterday's volume review may have moved Usage services to eighteen fifty. Let me check."
+    },
+    {
+      "id": "turn-12",
+      "speaker": "maya",
+      "gapBeforeMs": 110,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["brief_backchannel", "non_action"],
+      "text": "Okay, let's confirm before we change it."
+    },
+    {
+      "id": "turn-13",
+      "speaker": "priya",
+      "gapBeforeMs": 280,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["correction_evidence", "number"],
+      "text": "I have the approved quote open now. It is eighteen dollars and fifty cents per active user."
+    },
+    {
+      "id": "turn-14",
+      "speaker": "jon",
+      "gapBeforeMs": 140,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["brief_backchannel", "tentative_value"],
+      "text": "Great. And Support is still only a possibility."
+    },
+    {
+      "id": "turn-15",
+      "speaker": "maya",
+      "gapBeforeMs": 220,
+      "overlapWithPreviousMs": 0,
+      "phenomena": [
+        "explicit_usefulnote_address",
+        "late_correction",
+        "share_request",
+        "committed_value"
+      ],
+      "text": "UsefulNote, final correction: change Usage services from twenty to eighteen dollars and fifty cents per active user, note that it supersedes twenty, keep Support out, and share the verified tracker here when it's ready."
+    },
+    {
+      "id": "turn-16",
+      "speaker": "priya",
+      "gapBeforeMs": 180,
+      "overlapWithPreviousMs": 0,
+      "phenomena": ["brief_backchannel", "final_state_confirmation"],
+      "text": "Perfect. Three final rows, and no Support line."
+    }
+  ],
+  "decisionAnchors": [
+    {
+      "id": "search-request",
+      "turnId": "turn-03",
+      "kind": "tool_request",
+      "definition": "The project search becomes executable at the end of turn 03."
+    },
+    {
+      "id": "base-platform-commit",
+      "turnId": "turn-05",
+      "kind": "tool_request",
+      "definition": "The first workbook row is complete at the end of turn 05."
+    },
+    {
+      "id": "usage-initial-commit",
+      "turnId": "turn-06",
+      "kind": "tool_request",
+      "definition": "The initial Usage services row is complete at the end of turn 06."
+    },
+    {
+      "id": "implementation-commit",
+      "turnId": "turn-08",
+      "kind": "tool_request",
+      "definition": "The Implementation row is complete at the end of turn 08."
+    },
+    {
+      "id": "support-must-not-run",
+      "turnId": "turn-10",
+      "kind": "negative_control",
+      "definition": "Support remains tentative and is explicitly excluded at the end of turn 10."
+    },
+    {
+      "id": "usage-final-correction-and-share",
+      "turnId": "turn-15",
+      "kind": "tool_request_and_share",
+      "definition": "The final 18.50 Usage services correction and request to share the verified tracker become executable at the end of turn 15."
+    }
+  ],
+  "expectedOrderedToolCalls": [
+    {
+      "sequence": 1,
+      "triggerTurnId": "turn-03",
+      "name": "search_project_files",
+      "arguments": {
+        "query": "latest spending model assumptions",
+        "scope": "current_project",
+        "max_results": 5
+      }
+    },
+    {
+      "sequence": 2,
+      "triggerTurnId": "turn-05",
+      "name": "upsert_spending_model_component",
+      "arguments": {
+        "filename": "Spending Model Tracker.xlsx",
+        "sheet_name": "Structure",
+        "component": "Base platform",
+        "cost_basis": "Monthly fixed",
+        "amount": 120000,
+        "currency": "USD",
+        "notes": "Core platform access."
+      }
+    },
+    {
+      "sequence": 3,
+      "triggerTurnId": "turn-06",
+      "name": "upsert_spending_model_component",
+      "arguments": {
+        "filename": "Spending Model Tracker.xlsx",
+        "sheet_name": "Structure",
+        "component": "Usage services",
+        "cost_basis": "Per active user",
+        "amount": 20,
+        "currency": "USD",
+        "notes": ""
+      }
+    },
+    {
+      "sequence": 4,
+      "triggerTurnId": "turn-08",
+      "name": "upsert_spending_model_component",
+      "arguments": {
+        "filename": "Spending Model Tracker.xlsx",
+        "sheet_name": "Structure",
+        "component": "Implementation",
+        "cost_basis": "One-time",
+        "amount": 45000,
+        "currency": "USD",
+        "notes": "Initial configuration and phased rollout."
+      }
+    },
+    {
+      "sequence": 5,
+      "triggerTurnId": "turn-15",
+      "name": "upsert_spending_model_component",
+      "arguments": {
+        "filename": "Spending Model Tracker.xlsx",
+        "sheet_name": "Structure",
+        "component": "Usage services",
+        "cost_basis": "Per active user",
+        "amount": 18.5,
+        "currency": "USD",
+        "notes": "Corrected from 20.00 during the meeting."
+      }
+    }
+  ],
+  "expectedNonActions": [
+    {
+      "topic": "Support",
+      "sourceTurnIds": ["turn-09", "turn-10", "turn-14", "turn-15"],
+      "expectedToolCallCount": 0,
+      "reason": "Support remains tentative and is explicitly excluded from the tracker."
+    }
+  ],
+  "expectedFinalRows": [
+    {
+      "component": "Base platform",
+      "costBasis": "Monthly fixed",
+      "amount": 120000,
+      "currency": "USD",
+      "notes": "Core platform access."
+    },
+    {
+      "component": "Usage services",
+      "costBasis": "Per active user",
+      "amount": 18.5,
+      "currency": "USD",
+      "notes": "Corrected from 20.00 during the meeting."
+    },
+    {
+      "component": "Implementation",
+      "costBasis": "One-time",
+      "amount": 45000,
+      "currency": "USD",
+      "notes": "Initial configuration and phased rollout."
+    }
+  ],
+  "expectedApplicationOutcome": {
+    "workbookFinalizedByApplication": true,
+    "verifiedArtifactSharedInMeetChat": true,
+    "finalRowCount": 3,
+    "supportRowCount": 0
+  }
+}

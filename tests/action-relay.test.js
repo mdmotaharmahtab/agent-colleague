@@ -90,6 +90,10 @@ function options(overrides = {}) {
         due_date: "2026-09-18",
       },
     ],
+    applicationContext: {
+      meetingDate: "2026-09-13",
+      participantNames: ["Maya", "Jon", "Priya", "Eli"],
+    },
     ...overrides,
   };
 }
@@ -113,6 +117,7 @@ async function readyClient(relay, overrides = {}) {
   socket.receive(
     envelope("ready", {
       routeId: overrides.routeId || "openai-live-delegated",
+      taskKind: overrides.taskKind || "action_item",
       inputSampleRate: relay.inputSampleRateFor(overrides.routeId || "openai-live-delegated"),
       model: overrides.routeId || "gpt-live-1",
       ...(overrides.routeId ? {} : { backendModel: "gpt-5.5" }),
@@ -133,6 +138,9 @@ describe("action loopback relay", () => {
     await expect(
       relay.createClient(options({ url: "ws://example.com:43127/v1/action" })),
     ).rejects.toThrow("loopback");
+    await expect(relay.createClient(options({ applicationContext: null }))).rejects.toThrow(
+      "application context",
+    );
   });
 
   it("sends correlated zero-based PCM, receipts, and a graceful drain without credentials", async () => {
@@ -144,8 +152,13 @@ describe("action loopback relay", () => {
       version: 1,
       type: "start",
       routeId: "openai-live-delegated",
+      taskKind: "action_item",
       runId: "action-run-1",
       sessionId: "page-session-1",
+      applicationContext: {
+        meetingDate: "2026-09-13",
+        participantNames: ["Maya", "Jon", "Priya", "Eli"],
+      },
     });
     expect(socket.sent[0]).not.toHaveProperty("sourceAudioStartedAtMs");
     expect(JSON.stringify(socket.sent[0])).not.toMatch(/api.?key|authorization|secret/i);
@@ -210,6 +223,104 @@ describe("action loopback relay", () => {
       startMs: 10,
       endMs: 20,
     });
+  });
+
+  it("propagates a separate meeting-summary task kind", async () => {
+    const relay = loadRelay();
+    const { socket } = await readyClient(relay, {
+      taskKind: "meeting_summary",
+      fixtureId: "natural-named-summary-meeting-v1",
+    });
+    expect(socket.sent[0]).toMatchObject({
+      type: "start",
+      taskKind: "meeting_summary",
+      fixtureId: "natural-named-summary-meeting-v1",
+    });
+    await expect(relay.createClient(options({ taskKind: "unknown" }))).rejects.toThrow("task kind");
+  });
+
+  it("keeps the safe-local capability allowlist application-owned", async () => {
+    const relay = loadRelay();
+    const { socket } = await readyClient(relay, {
+      taskKind: "safe_local_tools",
+      fixtureId: "un276-spending-model-plan-v1",
+      allowedCalls: [],
+    });
+    expect(socket.sent[0]).toMatchObject({
+      type: "start",
+      taskKind: "safe_local_tools",
+      fixtureId: "un276-spending-model-plan-v1",
+      allowedCalls: [],
+    });
+    await expect(
+      relay.createClient(
+        options({
+          taskKind: "safe_local_tools",
+          fixtureId: "un276-spending-model-plan-v1",
+          allowedCalls: [{ finalize: true }],
+        }),
+      ),
+    ).rejects.toThrow("application-owned");
+  });
+
+  it("preserves an ordered general-companion contract without interpreting it", async () => {
+    const relay = loadRelay();
+    const allowedCalls = [
+      {
+        name: "create_document",
+        applicationRequestId: "general-document",
+        decisionAnchorEndMs: 200,
+        arguments: {
+          request_id: "general-document",
+          filename: "Decision log.docx",
+          title: "Decision log",
+          purpose: "Record final decisions.",
+          sections: ["Decisions"],
+        },
+      },
+      {
+        name: "create_presentation",
+        applicationRequestId: "general-slides",
+        decisionAnchorEndMs: 500,
+        arguments: {
+          request_id: "general-slides",
+          filename: "Readout.pptx",
+          title: "Sprint readout",
+          audience: "Product",
+          slide_outline: ["Decisions"],
+        },
+      },
+    ];
+    const { socket } = await readyClient(relay, {
+      taskKind: "general_meeting_companion",
+      fixtureId: "generic-general-meeting",
+      decisionAnchor: { endMs: 500 },
+      allowedCalls,
+    });
+    expect(socket.sent[0]).toMatchObject({
+      type: "start",
+      taskKind: "general_meeting_companion",
+      fixtureId: "generic-general-meeting",
+      decisionAnchor: { endMs: 500 },
+      allowedCalls,
+    });
+  });
+
+  it("propagates every approved activation fixture id without changing action_item", async () => {
+    const relay = loadRelay();
+    for (const fixtureId of [
+      "activation-named-resolved-v1",
+      "activation-ambient-committed-v1",
+      "activation-named-unresolved-v1",
+      "activation-non-action-bundle-v1",
+    ]) {
+      const { socket } = await readyClient(relay, { fixtureId });
+      expect(socket.sent[0]).toMatchObject({
+        type: "start",
+        taskKind: "action_item",
+        fixtureId,
+      });
+    }
   });
 
   it("fails readiness on a miscorrelated or sample-rate-mismatched response", async () => {
