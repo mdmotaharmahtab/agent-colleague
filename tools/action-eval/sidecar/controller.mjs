@@ -10,6 +10,7 @@ import { ACTION_ROUTE_SPECS, createActionClient } from "../direct-clients.mjs";
 import {
   GENERAL_MEETING_COMPANION_BINDING,
   GENERAL_MEETING_COMPANION_PROMPT,
+  MEETING_COLLEAGUE_PROMPT,
   GENERAL_MEETING_TOOL_CATALOG,
   createGeneralMeetingCompanionExecutor,
   composeMeetingCompanionInstructions,
@@ -22,6 +23,11 @@ import {
   renderMeetingSummaryChat,
   validateMeetingSummaryArguments,
 } from "../meeting-summary.mjs";
+import {
+  EXCEL_WORKBOOK_TOOL_IDS,
+  EXCEL_WORKBOOK_TOOL_NAMES,
+  EXCEL_WORKBOOK_WRITE_TOOL_IDS,
+} from "../../capability-runtime/excel-workbook-capability.mjs";
 import { createSafeLocalSession as createSafeLocalCapabilitySession } from "../../capability-runtime/safe-local-session.mjs";
 import "../../../extension/src/action-state.js";
 
@@ -55,15 +61,18 @@ export const TASK_KINDS = Object.freeze({
 });
 
 const SAFE_LOCAL_PARTICIPANT_ID = "meeting-participants";
-const SAFE_LOCAL_WORKBOOK_TOOL = "upsert_spending_model_component";
+const SAFE_LOCAL_WRITE_ROWS_TOOL = EXCEL_WORKBOOK_TOOL_IDS.writeRows;
 const SAFE_LOCAL_SEARCH_TOOL = "search_project_files";
+const SAFE_LOCAL_SEARCH_BUDGET = 2;
+const SAFE_LOCAL_SEARCH_TOOL_NOTE =
+  " Returns matching file paths and line numbers only; it cannot open files or decide which file is newest. Use at most two bounded queries in a meeting, then report what you found and continue with the other work.";
 const SAFE_LOCAL_APPROVED_PROVIDER_TOOL_NAMES = Object.freeze([
   SAFE_LOCAL_SEARCH_TOOL,
-  SAFE_LOCAL_WORKBOOK_TOOL,
+  ...EXCEL_WORKBOOK_TOOL_NAMES,
 ]);
-const SAFE_LOCAL_TOOL_APPENDIX = `This meeting uses the application's approved safe-local capability subset. These tools are real application capabilities, not inert evaluation receipts. The application—not the model—owns invocation identity, authorization, execution order, and result verification.
-
-Use upsert_spending_model_component once for each committed spending-model component or later correction. Never add a component that remains tentative, hypothetical, negated, superseded, or cancelled. Do not decide when the workbook is final; the application finalizes it only after the ordered tool-call batch drains. Use search_project_files only for bounded read-only current-project lookup. Work quietly between calls. The application will acknowledge once before the first write and will report completion only after verifying the terminal result.`;
+// Tool-neutral note about the application layer. It says how results should be
+// trusted, never when to act or which tool to pick.
+const SAFE_LOCAL_TOOL_APPENDIX = `About your tools: they are real and act on real files. Every tool result you get back is the application's verified receipt; an error means the change did not happen. Your short chat replies are posted for you as you make them; the application adds its own one-line confirmation after each verified save, so you do not need to repeat it.`;
 
 export const ACTION_TOOL = Object.freeze({
   name: TOOL_NAME,
@@ -99,6 +108,9 @@ const APPLICATION_CONTEXT_KEYS = new Set([
 ]);
 const CASCADE_PERCEPTION_FINALIZE_TIMEOUT_MS = 5_000;
 export const GENERAL_MEETING_STOP_TIMEOUT_MS = 120_000;
+// Safe-local sessions add end-of-input reconciliation and reopened-file
+// finalization before the completion message, so their Stop budget is longer.
+export const SAFE_LOCAL_STOP_TIMEOUT_MS = 240_000;
 const GPT_LIVE_TRANSCRIPT_QUIESCENCE_TIMEOUT_MS = 8_000;
 
 function realIsoDate(value) {
@@ -211,13 +223,7 @@ export function buildMeetingCompanionInstructions(value) {
 }
 
 function buildSafeLocalCompanionInstructions(value) {
-  const basePrompt = `${GENERAL_MEETING_COMPANION_PROMPT.replace(
-    "a workbook uses the spreadsheet tool",
-    "a spending-model workbook uses the spending-model component tool",
-  ).replace(
-    "All supplied tools in this prototype are inert and create only in-memory evaluation receipts.",
-    "Supplied tools may be real local capabilities. Treat only a verified application receipt as success.",
-  )}\n\n${SAFE_LOCAL_TOOL_APPENDIX}`;
+  const basePrompt = `${MEETING_COLLEAGUE_PROMPT}\n\n${SAFE_LOCAL_TOOL_APPENDIX}`;
   const context = normalizeApplicationContext(value);
   if (!context) return basePrompt;
   return composeMeetingCompanionInstructions(basePrompt, context);
@@ -236,15 +242,125 @@ function capabilityIdForProviderTool(name) {
   return name === SAFE_LOCAL_SEARCH_TOOL ? "project.search" : name;
 }
 
-function safeLocalAcknowledgement(name) {
-  if (name === SAFE_LOCAL_WORKBOOK_TOOL) {
-    return "Yes, I’ll create the spending-model workbook and keep it updated as the details settle.";
-  }
-  return "Yes, I’ll take care of that and keep the meeting record updated.";
+const SAFE_LOCAL_WRITE_TOOLS = new Set(EXCEL_WORKBOOK_WRITE_TOOL_IDS);
+// Gating and evaluation rejections are the application's business, not the
+// room's; only a real failed save is worth a chat line.
+const SILENT_FAILURE_CODES = new Set([
+  "source_audio_not_started",
+  "premature_call",
+  "malformed_arguments",
+  "provider_tool_not_allowed",
+  "search_budget_exhausted",
+]);
+const REMARK_FLUSH_QUIET_MS = 1500;
+const REMARK_DEDUPE_WINDOW_MS = 60_000;
+const MAX_REMARKS_PER_SESSION = 60;
+
+function formatSpokenNumber(value) {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
 }
 
-function safeLocalWorkbookCompletion(value) {
-  return `I created the spending-model workbook here: ${value.path}. I applied the final corrections and verified the saved file.`;
+function spokenCellValue(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return "";
+  const numeric = text.replace(/,/g, "");
+  return /^-?\d+(\.\d+)?$/.test(numeric) ? formatSpokenNumber(Number(numeric)) : text.slice(0, 60);
+}
+
+/**
+ * Describe what a write call recorded, in the words the meeting used. Works for
+ * the spreadsheet row shape (`rows[0].cells`) and for a flat arguments object.
+ */
+export function describeWriteArguments(args) {
+  const firstRow = isPlainObject(args) && Array.isArray(args.rows) ? args.rows[0] : null;
+  if (isPlainObject(firstRow) && Array.isArray(firstRow.cells)) {
+    return firstRow.cells
+      .filter((cell) => isPlainObject(cell) && typeof cell.column === "string")
+      .slice(0, 4)
+      .map((cell) => `${cell.column.trim()}: ${spokenCellValue(cell.value)}`)
+      .filter((part) => !part.endsWith(": "))
+      .join(", ");
+  }
+  const source = isPlainObject(firstRow) ? firstRow : isPlainObject(args) ? args : {};
+  const skip = new Set(["filename", "sheet_name", "sheet", "notes", "finalize", "key_column"]);
+  const parts = [];
+  for (const [key, value] of Object.entries(source)) {
+    if (skip.has(key) || parts.length >= 4) continue;
+    if (typeof value === "number" && Number.isFinite(value)) parts.push(formatSpokenNumber(value));
+    else if (typeof value === "string" && value.trim()) parts.push(value.trim().slice(0, 60));
+  }
+  return parts.join(", ");
+}
+
+function spokenWorkbookName(args) {
+  const filename = isPlainObject(args) ? args.filename : null;
+  return typeof filename === "string" && filename.trim()
+    ? filename.trim().replace(/\.xlsx$/i, "")
+    : "the workbook";
+}
+
+function describeWriteRows(args) {
+  const rows = isPlainObject(args) && Array.isArray(args.rows) ? args.rows : [];
+  if (rows.length < 2) return null;
+  const lines = rows.slice(0, 6).map((row) => {
+    const cells = Array.isArray(row?.cells)
+      ? row.cells.filter((cell) => isPlainObject(cell) && typeof cell.column === "string")
+      : [];
+    const [first, ...rest] = cells;
+    const head = first ? spokenCellValue(first.value) : "line";
+    const detail = rest
+      .slice(0, 3)
+      .map((cell) => spokenCellValue(cell.value))
+      .filter(Boolean)
+      .join(", ");
+    return detail ? `${head} (${detail})` : head;
+  });
+  const more = rows.length > 6 ? ` and ${rows.length - 6} more` : "";
+  return `${rows.length} lines: ${lines.join("; ")}${more}`;
+}
+
+export function safeLocalWriteConfirmation(
+  args,
+  { rowCount = null, updated = false, mergedFromKey = null, mergedIntoKey = null } = {},
+) {
+  if (isPlainObject(args) && Array.isArray(args.headers)) {
+    const columns = args.headers
+      .filter((header) => typeof header === "string" && header.trim())
+      .map((header) => header.trim())
+      .join(", ");
+    return `Created ${spokenWorkbookName(args)}${columns ? ` with ${columns}` : ""}.`;
+  }
+  const summary = describeWriteRows(args) || describeWriteArguments(args);
+  const rows =
+    Number.isSafeInteger(rowCount) && rowCount > 0
+      ? ` ${spokenWorkbookName(args)} now has ${rowCount} row${rowCount === 1 ? "" : "s"}.`
+      : "";
+  // When a shortened spoken name updated an existing row, say which row.
+  const merged =
+    updated && mergedIntoKey && mergedFromKey && mergedIntoKey !== mergedFromKey
+      ? ` (matched "${mergedFromKey}" to the existing "${mergedIntoKey}" line)`
+      : "";
+  return `${updated ? "Updated" : "Saved"}: ${summary || "that line"}${merged}.${rows}`;
+}
+
+export function safeLocalWriteFailure(args, code) {
+  const summary = describeWriteArguments(args);
+  const reason = String(code || "save_failed")
+    .replace(/_/g, " ")
+    .trim();
+  return `I couldn’t save ${summary || "that line"} (${reason}). Say it again and I’ll retry.`;
+}
+
+function safeLocalWorkbookCompletion(value, { rowCount = null, corrections = 0 } = {}) {
+  const rows =
+    Number.isSafeInteger(rowCount) && rowCount > 0
+      ? ` with ${rowCount} component${rowCount === 1 ? "" : "s"}`
+      : "";
+  const corrected =
+    corrections > 0
+      ? ` I applied the ${corrections === 1 ? "correction" : "corrections"} you gave and verified the saved file.`
+      : " I verified the saved file.";
+  return `I created the spending-model workbook${rows} here: ${value.path}.${corrected}`;
 }
 
 function safeLocalSearchCompletion(outcome) {
@@ -263,13 +379,8 @@ function safeLocalProviderTools(session) {
     const tool = discovered.find((candidate) => candidate?.name === name);
     if (!tool) return null;
     const value = clone(tool);
-    if (name === SAFE_LOCAL_WORKBOOK_TOOL) {
-      delete value.parameters?.properties?.finalize;
-      if (Array.isArray(value.parameters?.required)) {
-        value.parameters.required = value.parameters.required.filter(
-          (field) => field !== "finalize",
-        );
-      }
+    if (name === SAFE_LOCAL_SEARCH_TOOL && typeof value.description === "string") {
+      value.description = `${value.description}${SAFE_LOCAL_SEARCH_TOOL_NOTE}`;
     }
     return value;
   });
@@ -286,8 +397,14 @@ function redactText(value, secrets = [], maximum = 4096) {
     .slice(0, maximum);
 }
 
+// Relayed envelopes are sanitized twice (once as a provider event, once as the
+// envelope), and a search receipt nests envelope → event → data → execution →
+// result → value → matches → match → path. Six levels turned every match into
+// "[TRUNCATED]" and the extension could never verify the search (Meet run 9).
+const SANITIZE_MAX_DEPTH = 10;
+
 function sanitize(value, secrets, depth = 0) {
-  if (depth > 6) return "[TRUNCATED]";
+  if (depth > SANITIZE_MAX_DEPTH) return "[TRUNCATED]";
   if (typeof value === "string") return redactText(value, secrets);
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
     return { binaryOmitted: true, byteLength: value.byteLength };
@@ -556,10 +673,17 @@ export function createSessionController(options = {}) {
   let safeCapabilityDescriptors = new Map();
   let safeLocalAcknowledged = false;
   let safeLocalCompletionRequested = false;
+  const safeLocalRowCounts = new Map();
+  let remarkBuffer = "";
+  let remarkTimer = null;
+  let remarksForwarded = 0;
+  const recentRemarks = [];
   let safeLocalTerminalVerified = false;
   let safeLocalWriteAttempted = false;
   let safeLocalWorkbookFailure = false;
-  let lastSafeLocalWorkbookArguments = null;
+  let lastSafeLocalWorkbookFilename = null;
+  let safeLocalSearchCalls = 0;
+  let safeLocalWorkbookCorrections = 0;
   let lastSafeLocalSearchOutcome = null;
   let perceptionFailure = null;
   let perceptionFinalizePromise = null;
@@ -571,6 +695,8 @@ export function createSessionController(options = {}) {
   let applicationContext = null;
   let providerInstructions = GENERAL_MEETING_COMPANION_PROMPT;
   let decisionAnchorEndMs = null;
+  let safeLocalProgressiveAnchors = [];
+  const safeLocalAdmittedCallCounts = new Map();
   let sourceAudioStartedAtMs = null;
   let decisionReadyAtMs = null;
   let startedAtMs = null;
@@ -692,7 +818,10 @@ export function createSessionController(options = {}) {
     }
     const safe = sanitize(value, secrets);
     const serialized = JSON.stringify(safe);
-    if (serialized.length <= 4096) return safe;
+    // Tool receipts carry the verified matches the extension checks; give them
+    // room. The extension bounds relayed events at 16,000 characters.
+    const limit = /^tool\./.test(String(value?.type || "")) ? 12_288 : 4096;
+    if (serialized.length <= limit) return safe;
     return {
       type: typeof value?.type === "string" ? value.type.slice(0, 120) : "provider_event",
       truncated: true,
@@ -727,6 +856,7 @@ export function createSessionController(options = {}) {
     intent,
     verifiedResult,
     relatedCallId,
+    optional = false,
   }) {
     const naturalText = naturalizeProviderText(text);
     if (!naturalText) return null;
@@ -753,6 +883,7 @@ export function createSessionController(options = {}) {
       ...(intent ? { intent } : {}),
       ...(verifiedResult ? { verifiedResult: clone(verifiedResult) } : {}),
       ...(relatedCallId ? { relatedCallId } : {}),
+      ...(optional ? { optional: true } : {}),
     };
     appendBounded(communications, record, limits.maxCommunications, () => {
       droppedCommunications++;
@@ -823,6 +954,11 @@ export function createSessionController(options = {}) {
     clearTimeout(waiter.timer);
     communicationWaiters.delete(targetEventId);
     const visible = message.visible === true;
+    const reportedReason =
+      !visible && typeof message.reason === "string" && message.reason.trim()
+        ? message.reason.trim().slice(0, 100)
+        : null;
+    if (reportedReason) waiter.record.reason = reportedReason;
     waiter.record.status = visible ? "delivered" : "delivery_failed";
     waiter.record.deliveredAtMs = message.deliveredAtMs;
     waiter.record.resolvedAtMs = observedAtMs;
@@ -830,13 +966,14 @@ export function createSessionController(options = {}) {
       visible,
       deliveredAtMs: message.deliveredAtMs,
       observedAtMs,
-      reason: visible ? null : "communication_not_visible",
+      reason: visible ? null : reportedReason || "communication_not_visible",
     });
     emitEnvelope("event", {
       event: {
         type: "communication_receipt",
         targetEventId,
         visible,
+        ...(reportedReason ? { reason: reportedReason } : {}),
         deliveredAtMs: message.deliveredAtMs,
         observedAtMs,
       },
@@ -848,21 +985,10 @@ export function createSessionController(options = {}) {
   function expectedOutcomeReady() {
     if (taskKind === TASK_KINDS.safeLocalTools) {
       if (!safeLocalTerminalVerified || !safeLocalCompletionRequested) return false;
-      const safeCommunications = communications.filter((communication) =>
-        ["acknowledgement", "completion"].includes(communication.kind),
-      );
-      if (
-        !safeCommunications.length ||
-        safeCommunications.some((entry) => entry.status !== "delivered")
-      ) {
-        return false;
-      }
-      const expectedAcknowledgements = safeLocalWriteAttempted ? 1 : 0;
-      return (
-        safeCommunications.filter((entry) => entry.kind === "acknowledgement").length ===
-          expectedAcknowledgements &&
-        safeCommunications.filter((entry) => entry.kind === "completion").length === 1
-      );
+      // John's own remarks and the per-write confirmations are best effort;
+      // only the verified closing message is required for a ready outcome.
+      const completions = communications.filter((entry) => entry.kind === "completion");
+      return completions.length === 1 && completions.every((entry) => entry.status === "delivered");
     }
     if (taskKind === TASK_KINDS.generalMeetingCompanion) {
       const state = generalMeetingExecutor?.snapshot();
@@ -952,6 +1078,9 @@ export function createSessionController(options = {}) {
   }
 
   function cancelPendingCommunications(reason) {
+    clearTimeout(remarkTimer);
+    remarkTimer = null;
+    remarkBuffer = "";
     const observedAtMs = readNow();
     for (const [id, waiter] of communicationWaiters) {
       clearTimeout(waiter.timer);
@@ -1072,8 +1201,98 @@ export function createSessionController(options = {}) {
     return executionResult(stateResult);
   }
 
-  function safeLocalFailure({ call, receivedAt, applicationInvocationId = null, code }) {
-    if (call.name === SAFE_LOCAL_WORKBOOK_TOOL) safeLocalWorkbookFailure = true;
+  function normalizeProgressiveDecisionAnchors(value, aggregateEndMs) {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value) || !value.length || value.length > 64) {
+      throw new ProtocolError(
+        "invalid_decision_anchor",
+        "decisionAnchor.progressive must be a bounded non-empty array when present",
+      );
+    }
+    const ids = new Set();
+    const latestByTool = new Map();
+    return value.map((entry) => {
+      if (!isPlainObject(entry)) {
+        throw new ProtocolError("invalid_decision_anchor", "Progressive anchor must be an object");
+      }
+      const id = requireId(entry.id, "decisionAnchor.progressive[].id");
+      if (ids.has(id)) {
+        throw new ProtocolError("invalid_decision_anchor", `Duplicate progressive anchor ${id}`);
+      }
+      ids.add(id);
+      if (typeof entry.tool !== "string" || !entry.tool) {
+        throw new ProtocolError("invalid_decision_anchor", `Progressive anchor ${id} needs a tool`);
+      }
+      const endMs = requireFiniteTimestamp(entry.endMs, `decisionAnchor.progressive ${id} endMs`);
+      if (endMs > aggregateEndMs) {
+        throw new ProtocolError(
+          "invalid_decision_anchor",
+          `Progressive anchor ${id} ends after the aggregate decision anchor`,
+        );
+      }
+      const previous = latestByTool.get(entry.tool);
+      if (previous !== undefined && endMs < previous) {
+        throw new ProtocolError(
+          "invalid_decision_anchor",
+          `Progressive anchors for ${entry.tool} must not move earlier`,
+        );
+      }
+      latestByTool.set(entry.tool, endMs);
+      return Object.freeze({ id, tool: entry.tool, endMs });
+    });
+  }
+
+  // Each safe-local tool call is gated by the anchor for its own ordinal: the
+  // k-th admitted call of a tool waits for that tool's k-th anchor instead of
+  // the single aggregate anchor that marks the end of the whole scenario.
+  // Without progressive anchors the legacy aggregate gate still applies.
+  function safeLocalCallTiming(toolName) {
+    const anchors = safeLocalProgressiveAnchors.filter((anchor) => anchor.tool === toolName);
+    if (!anchors.length || sourceAudioStartedAtMs === null) {
+      return {
+        basis: "aggregate",
+        anchorId: null,
+        ordinal: null,
+        anchorEndMs: decisionAnchorEndMs,
+        readyAtMs: decisionReadyAtMs,
+      };
+    }
+    const admitted = safeLocalAdmittedCallCounts.get(toolName) || 0;
+    const anchor = anchors[Math.min(admitted, anchors.length - 1)];
+    return {
+      basis: "progressive",
+      anchorId: anchor.id,
+      ordinal: admitted + 1,
+      anchorEndMs: anchor.endMs,
+      readyAtMs: sourceAudioStartedAtMs + anchor.endMs,
+    };
+  }
+
+  function safeLocalFailure({
+    call,
+    receivedAt,
+    applicationInvocationId = null,
+    code,
+    timing = null,
+  }) {
+    if (SAFE_LOCAL_WRITE_TOOLS.has(call.name)) safeLocalWorkbookFailure = true;
+    if (
+      SAFE_LOCAL_WRITE_TOOLS.has(call.name) &&
+      !SILENT_FAILURE_CODES.has(code) &&
+      !terminalCompleteEmitted
+    ) {
+      try {
+        requestCommunication({
+          kind: "failure",
+          text: safeLocalWriteFailure(call.arguments, code),
+          intent: call.name,
+          relatedCallId: call.callId,
+          optional: true,
+        });
+      } catch (error) {
+        emitError(error);
+      }
+    }
     const record = {
       providerCallId: call.callId,
       applicationInvocationId,
@@ -1083,6 +1302,7 @@ export function createSessionController(options = {}) {
       ok: false,
       code,
       mutationApplied: false,
+      ...(timing ? { anchor: { ...timing } } : {}),
     };
     if (!terminalCompleteEmitted) {
       capabilityExecutions.push(record);
@@ -1095,6 +1315,7 @@ export function createSessionController(options = {}) {
           receivedAtMs: receivedAt,
           mutationApplied: false,
           resultCode: code,
+          ...(timing ? { anchor: { ...timing } } : {}),
         },
       });
     }
@@ -1112,8 +1333,9 @@ export function createSessionController(options = {}) {
     if (!capabilitySession || decisionReadyAtMs === null) {
       return safeLocalFailure({ call, receivedAt, code: "source_audio_not_started" });
     }
-    if (receivedAt < decisionReadyAtMs) {
-      return safeLocalFailure({ call, receivedAt, code: "premature_call" });
+    const timing = safeLocalCallTiming(call.name);
+    if (receivedAt < timing.readyAtMs) {
+      return safeLocalFailure({ call, receivedAt, code: "premature_call", timing });
     }
 
     let args;
@@ -1125,6 +1347,12 @@ export function createSessionController(options = {}) {
 
     if (!safeProviderToolNames.has(call.name)) {
       return safeLocalFailure({ call, receivedAt, code: "provider_tool_not_allowed" });
+    }
+    if (call.name === SAFE_LOCAL_SEARCH_TOOL) {
+      if (safeLocalSearchCalls >= SAFE_LOCAL_SEARCH_BUDGET) {
+        return safeLocalFailure({ call, receivedAt, code: "search_budget_exhausted", timing });
+      }
+      safeLocalSearchCalls += 1;
     }
 
     const applicationInvocationId = capabilitySession.allocateApplicationInvocationId();
@@ -1140,40 +1368,15 @@ export function createSessionController(options = {}) {
         relatedCallId: call.callId,
         applicationInvocationId,
         receivedAtMs: receivedAt,
+        anchor: { ...timing },
+        receivedAfterAnchorMs: receivedAt - timing.readyAtMs,
         arguments: args,
       },
     });
 
-    if (isWrite && !safeLocalAcknowledged) {
-      const acknowledgement = requestCommunication({
-        kind: "acknowledgement",
-        text: safeLocalAcknowledgement(call.name),
-        intent: call.name,
-        relatedCallId: call.callId,
-      });
-      if (!acknowledgement) {
-        return safeLocalFailure({
-          call,
-          receivedAt,
-          applicationInvocationId,
-          code: "acknowledgement_unavailable",
-        });
-      }
-      const delivery = await acknowledgement.delivery;
-      if (!delivery.visible || status === "aborted" || status === "closed") {
-        return safeLocalFailure({
-          call,
-          receivedAt,
-          applicationInvocationId,
-          code: delivery.reason || "acknowledgement_not_visible",
-        });
-      }
-      safeLocalAcknowledged = true;
-    }
-
     try {
       const invocationArguments =
-        call.name === SAFE_LOCAL_WORKBOOK_TOOL && isPlainObject(args)
+        call.name === SAFE_LOCAL_WRITE_ROWS_TOOL && isPlainObject(args)
           ? { ...args, finalize: false }
           : args;
       const outcome = await capabilitySession.invokeProviderTool({
@@ -1186,6 +1389,12 @@ export function createSessionController(options = {}) {
         ? outcome.completedAtMs
         : readNow();
       const mutationApplied = isWrite && outcome?.ok === true;
+      if (outcome?.ok === true) {
+        safeLocalAdmittedCallCounts.set(
+          call.name,
+          (safeLocalAdmittedCallCounts.get(call.name) || 0) + 1,
+        );
+      }
       const result = {
         code: "capability_verified",
         capabilityId: outcome.capabilityId,
@@ -1202,6 +1411,8 @@ export function createSessionController(options = {}) {
         completedAtMs,
         ok: true,
         mutationApplied,
+        anchor: { ...timing },
+        completedAfterAnchorMs: completedAtMs - timing.readyAtMs,
         verification: clone(outcome.verification),
         value: clone(outcome.value),
       });
@@ -1219,9 +1430,51 @@ export function createSessionController(options = {}) {
         },
       });
 
-      if (call.name === SAFE_LOCAL_WORKBOOK_TOOL) {
-        lastSafeLocalWorkbookArguments = { ...invocationArguments, finalize: true };
+      if (mutationApplied && SAFE_LOCAL_WRITE_TOOLS.has(call.name)) {
+        const workbookKey = String(invocationArguments?.filename || "")
+          .trim()
+          .toLowerCase();
+        const rowCount = Number.isSafeInteger(outcome?.verification?.rowCount)
+          ? outcome.verification.rowCount
+          : null;
+        const previousRowCount = safeLocalRowCounts.get(workbookKey);
+        if (rowCount !== null) safeLocalRowCounts.set(workbookKey, rowCount);
+        safeLocalAcknowledged = true;
+        const rowsUpdated = Number.isSafeInteger(outcome?.value?.rowsUpdated)
+          ? outcome.value.rowsUpdated
+          : null;
+        try {
+          requestCommunication({
+            kind: "progress",
+            text: safeLocalWriteConfirmation(invocationArguments, {
+              rowCount,
+              updated:
+                rowsUpdated !== null
+                  ? rowsUpdated > 0
+                  : rowCount !== null && previousRowCount === rowCount,
+              mergedFromKey:
+                typeof outcome?.value?.mergedFromKey === "string" ? outcome.value.mergedFromKey : null,
+              mergedIntoKey:
+                typeof outcome?.value?.mergedIntoKey === "string" ? outcome.value.mergedIntoKey : null,
+            }),
+            intent: call.name,
+            relatedCallId: call.callId,
+            optional: true,
+          });
+        } catch (error) {
+          emitError(error);
+        }
+      }
+      if (mutationApplied && SAFE_LOCAL_WRITE_TOOLS.has(call.name)) {
+        lastSafeLocalWorkbookFilename =
+          typeof outcome?.value?.filename === "string" && outcome.value.filename
+            ? outcome.value.filename
+            : (invocationArguments?.filename ?? lastSafeLocalWorkbookFilename);
         safeLocalWorkbookFailure = false;
+        // A row the model updated instead of adding is a correction the room made.
+        if (Number.isSafeInteger(outcome?.value?.rowsUpdated) && outcome.value.rowsUpdated > 0) {
+          safeLocalWorkbookCorrections += outcome.value.rowsUpdated;
+        }
       } else if (call.name === SAFE_LOCAL_SEARCH_TOOL) {
         lastSafeLocalSearchOutcome = clone(outcome);
       }
@@ -1568,10 +1821,28 @@ export function createSessionController(options = {}) {
       { event: { type: "provider", data: providerEvent } },
       { record: providerType !== "output.audio.dropped" },
     );
+    if (
+      taskKind === TASK_KINDS.safeLocalTools &&
+      rawEvent?.type === "model.output_transcript" &&
+      rawEvent?.isFinal !== true &&
+      typeof rawEvent.text === "string"
+    ) {
+      // The live front end streams John's spoken reply as transcript deltas
+      // without a turn-end marker; a quiet gap closes the remark.
+      remarkBuffer = `${remarkBuffer}${rawEvent.text}`.slice(0, 1200);
+      clearTimeout(remarkTimer);
+      remarkTimer = setTimeout(flushRemark, REMARK_FLUSH_QUIET_MS);
+      return;
+    }
     const isCompletedText =
       rawEvent?.type === "model.text.completed" ||
       (rawEvent?.type === "model.output_transcript" && rawEvent?.isFinal === true);
     if (!isCompletedText || !["ready", "stopping"].includes(status)) return;
+    if (taskKind === TASK_KINDS.safeLocalTools) {
+      if (remarkBuffer.trim()) flushRemark();
+      forwardModelRemark(rawEvent.text);
+      return;
+    }
     const text = naturalizeProviderText(rawEvent.text);
     if (!text) return;
     const question = isQuestion(text);
@@ -1593,6 +1864,59 @@ export function createSessionController(options = {}) {
         requestedFields: inferRequestedFields(text),
         intent: "clarify_action",
       });
+    } catch (error) {
+      emitError(error);
+    }
+  }
+
+  function flushRemark() {
+    clearTimeout(remarkTimer);
+    remarkTimer = null;
+    const text = remarkBuffer;
+    remarkBuffer = "";
+    forwardModelRemark(text);
+  }
+
+  // Forward one of John's own replies to the meeting chat. Questions keep the
+  // clarification contract; everything else is a best-effort remark. Repeats
+  // within a minute and runaway chatter are dropped.
+  function forwardModelRemark(rawText) {
+    if (!["ready", "stopping"].includes(status)) return;
+    const text = naturalizeProviderText(
+      String(rawText ?? "")
+        .replace(/\[[^\]]{0,40}\]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    );
+    if (!text) return;
+    const normalized = text
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+    if (!normalized) return;
+    // Spoken backchannel ("Yep.", "Mm-hmm.", "On it.") belongs in the room, not
+    // in the chat log; only a question or a real sentence is worth posting.
+    if (!isQuestion(text) && normalized.split(" ").length < 3) return;
+    const nowMs = readNow();
+    while (recentRemarks.length && nowMs - recentRemarks[0].atMs > REMARK_DEDUPE_WINDOW_MS) {
+      recentRemarks.shift();
+    }
+    if (recentRemarks.some((entry) => entry.normalized === normalized)) return;
+    if (remarksForwarded >= MAX_REMARKS_PER_SESSION) return;
+    recentRemarks.push({ normalized, atMs: nowMs });
+    remarksForwarded += 1;
+    try {
+      if (isQuestion(text)) {
+        requestCommunication({
+          kind: "clarification",
+          text,
+          requestedFields: inferRequestedFields(text),
+          intent: "clarify_action",
+          optional: true,
+        });
+      } else {
+        requestCommunication({ kind: "remark", text, intent: "model_remark", optional: true });
+      }
     } catch (error) {
       emitError(error);
     }
@@ -1653,6 +1977,10 @@ export function createSessionController(options = {}) {
       message.decisionAnchor.endMs,
       "decisionAnchor.endMs",
     );
+    const progressiveAnchors =
+      taskKind === TASK_KINDS.safeLocalTools
+        ? normalizeProgressiveDecisionAnchors(message.decisionAnchor.progressive, anchorEndMs)
+        : [];
     if (
       taskKind !== TASK_KINDS.safeLocalTools &&
       (!Array.isArray(message.allowedCalls) || !message.allowedCalls.length)
@@ -1671,6 +1999,7 @@ export function createSessionController(options = {}) {
     }
     inputSampleRate = ROUTE_INPUT_SAMPLE_RATES[route.id];
     decisionAnchorEndMs = anchorEndMs;
+    safeLocalProgressiveAnchors = progressiveAnchors;
     startedAtMs = readNow();
     status = "starting";
 
@@ -1689,6 +2018,7 @@ export function createSessionController(options = {}) {
         runId: capabilityRunId,
         defaultParticipantId: SAFE_LOCAL_PARTICIPANT_ID,
         projectRoot: options.projectRoot || DEFAULT_PROJECT_ROOT,
+        spreadsheetToolset: "excel",
         clock: readNow,
         signal: capabilityAbortController.signal,
       });
@@ -2160,12 +2490,18 @@ export function createSessionController(options = {}) {
         reason: "latest_workbook_update_failed",
       };
     }
-    if (lastSafeLocalWorkbookArguments) {
+    // The application-only final save: one more revision of the workbook the
+    // meeting wrote, reopened and verified, with no new data of its own.
+    const finalizeArguments =
+      typeof capabilitySession?.spreadsheetFinalizeArguments === "function"
+        ? capabilitySession.spreadsheetFinalizeArguments(lastSafeLocalWorkbookFilename)
+        : null;
+    if (finalizeArguments) {
       const applicationInvocationId = capabilitySession.allocateApplicationInvocationId();
       const finalized = await settleWithTimeout(
         capabilitySession.invokeProviderTool({
-          name: SAFE_LOCAL_WORKBOOK_TOOL,
-          arguments: lastSafeLocalWorkbookArguments,
+          name: SAFE_LOCAL_WRITE_ROWS_TOOL,
+          arguments: finalizeArguments,
           applicationInvocationId,
           signal: capabilityAbortController.signal,
         }),
@@ -2185,7 +2521,7 @@ export function createSessionController(options = {}) {
           phase: "application_finalization",
           providerCallId: null,
           applicationInvocationId,
-          name: SAFE_LOCAL_WORKBOOK_TOOL,
+          name: SAFE_LOCAL_WRITE_ROWS_TOOL,
           completedAtMs: readNow(),
           ok: false,
           code,
@@ -2195,7 +2531,7 @@ export function createSessionController(options = {}) {
           event: {
             type: "tool_execution",
             source: "application_finalization",
-            name: SAFE_LOCAL_WORKBOOK_TOOL,
+            name: SAFE_LOCAL_WRITE_ROWS_TOOL,
             applicationInvocationId,
             mutationApplied: false,
             resultCode: code,
@@ -2205,7 +2541,7 @@ export function createSessionController(options = {}) {
           requestCommunication({
             kind: "failure",
             text: "I couldn’t verify the saved workbook, so I’m not reporting it as complete.",
-            intent: SAFE_LOCAL_WORKBOOK_TOOL,
+            intent: SAFE_LOCAL_WRITE_ROWS_TOOL,
           });
         } catch (communicationError) {
           emitError(communicationError);
@@ -2216,7 +2552,7 @@ export function createSessionController(options = {}) {
       const outcome = finalized.value;
       const verified =
         outcome?.ok === true &&
-        outcome.capabilityId === SAFE_LOCAL_WORKBOOK_TOOL &&
+        outcome.capabilityId === SAFE_LOCAL_WRITE_ROWS_TOOL &&
         outcome.verification?.ok === true &&
         typeof outcome.value?.path === "string" &&
         outcome.value.finalized === true &&
@@ -2236,7 +2572,7 @@ export function createSessionController(options = {}) {
         phase: "application_finalization",
         providerCallId: null,
         applicationInvocationId,
-        name: SAFE_LOCAL_WORKBOOK_TOOL,
+        name: SAFE_LOCAL_WRITE_ROWS_TOOL,
         capabilityId: outcome.capabilityId,
         completedAtMs: outcome.completedAtMs,
         ok: true,
@@ -2248,7 +2584,7 @@ export function createSessionController(options = {}) {
         event: {
           type: "tool_execution",
           source: "application_finalization",
-          name: SAFE_LOCAL_WORKBOOK_TOOL,
+          name: SAFE_LOCAL_WRITE_ROWS_TOOL,
           applicationInvocationId,
           committedAtMs: outcome.completedAtMs,
           mutationApplied: true,
@@ -2258,8 +2594,11 @@ export function createSessionController(options = {}) {
       });
       safeLocalTerminalVerified = true;
       requestSafeLocalCompletion({
-        text: safeLocalWorkbookCompletion(outcome.value),
-        intent: SAFE_LOCAL_WORKBOOK_TOOL,
+        text: safeLocalWorkbookCompletion(outcome.value, {
+          rowCount: outcome.verification.rowCount,
+          corrections: safeLocalWorkbookCorrections,
+        }),
+        intent: SAFE_LOCAL_WRITE_ROWS_TOOL,
         verifiedResult: {
           path: outcome.value.path,
           bytes: outcome.value.bytes,
@@ -2319,6 +2658,140 @@ export function createSessionController(options = {}) {
       name: entry.name,
       receipt: clone(entry.receipt),
     }));
+  }
+
+  function safeLocalCommittedReceipts() {
+    const receipts = capabilityExecutions
+      .filter((entry) => entry?.ok === true && entry.providerCallId)
+      .map((entry) => ({
+        name: entry.name,
+        receipt: {
+          applicationInvocationId: entry.applicationInvocationId,
+          ...(SAFE_LOCAL_WRITE_TOOLS.has(entry.name)
+            ? {
+                revision: entry.value?.revision ?? null,
+                rowCount: entry.verification?.rowCount ?? null,
+              }
+            : { resultCount: entry.verification?.resultCount ?? null }),
+        },
+      }));
+    const sheet = capabilitySession?.snapshot?.()?.spreadsheet?.workbooks?.[0];
+    if (sheet && Array.isArray(sheet.rows)) {
+      receipts.push({
+        name: "current_workbook_rows",
+        receipt: {
+          filename: sheet.filename,
+          sheet: sheet.sheetName,
+          headers: clone(sheet.headers),
+          rows: clone(sheet.rows),
+        },
+      });
+    }
+    return receipts;
+  }
+
+  // Safe-local GPT-Live sessions: the live front end may never delegate a line
+  // that was spoken late or subtly, so after input ends the application runs
+  // one fresh reasoning pass over the complete transcript with the same two
+  // safe tools and the committed receipts. Missing lines are written through
+  // the normal tool path; nothing already committed is repeated. Failure here
+  // is recorded and never turns a verified partial workbook into a false
+  // success, because finalization still requires reopened-file verification.
+  async function reconcileSafeLocalEndOfInput(timeoutMs) {
+    const startedAt = performance.now();
+    const remaining = (reserveMs = 0) =>
+      Math.max(1, timeoutMs - Math.round(performance.now() - startedAt) - reserveMs);
+    const base = {
+      required: true,
+      attempted: false,
+      ready: false,
+      timedOut: false,
+      model: route.reconciliationModel ?? null,
+      reasoningEffort: route.reconciliationReasoningEffort ?? null,
+      responseSteps: 0,
+      toolResults: 0,
+      nonFatal: true,
+    };
+    const failure = (code, extra = {}) => {
+      emitError(new ProtocolError(code, "Safe-local end-of-input reconciliation did not complete"));
+      return { ...base, ...extra, error: code };
+    };
+    if (
+      typeof client?.waitForInputTranscriptQuiescence !== "function" ||
+      typeof client?.waitForNativeDelegatedResponses !== "function" ||
+      typeof client?.reconcileConcreteEndOfInput !== "function"
+    ) {
+      return failure("safe_local_reconciliation_unavailable");
+    }
+    const quiescenceTimeoutMs = Math.min(GPT_LIVE_TRANSCRIPT_QUIESCENCE_TIMEOUT_MS, remaining());
+    const quiescence = await settleWithTimeout(
+      client.waitForInputTranscriptQuiescence({ timeoutMs: quiescenceTimeoutMs }),
+      quiescenceTimeoutMs,
+    );
+    if (
+      quiescence.timedOut ||
+      quiescence.error ||
+      quiescence.value?.drained === false ||
+      quiescence.value?.quiet !== true
+    ) {
+      return failure("transcript_quiescence_incomplete", {
+        timedOut: quiescence.timedOut === true,
+        quiescence: quiescence.value ?? null,
+      });
+    }
+    const nativeWait = await settleWithTimeout(
+      client.waitForNativeDelegatedResponses({ timeoutMs: remaining() }),
+      remaining(),
+    );
+    if (nativeWait.timedOut || nativeWait.error || nativeWait.value?.drained !== true) {
+      return failure("native_delegated_response_incomplete", {
+        timedOut: nativeWait.timedOut === true,
+        quiescence: quiescence.value,
+        nativeResponses: nativeWait.value ?? null,
+      });
+    }
+    const concrete = await settleWithTimeout(
+      client.reconcileConcreteEndOfInput({
+        committedReceipts: safeLocalCommittedReceipts(),
+        nativeResponseTimeoutMs: remaining(),
+      }),
+      remaining(Math.min(500, Math.floor(timeoutMs / 4))),
+    );
+    if (concrete.timedOut || concrete.error) {
+      if (concrete.timedOut) providerAbortController.abort();
+      const progress = concrete.timedOut
+        ? { responseSteps: 0, toolResults: 0 }
+        : reconciliationErrorProgress(concrete.error);
+      const detail = concrete.timedOut
+        ? { code: "safe_local_reconciliation_timeout" }
+        : errorDetail(concrete.error, secrets, "safe_local_reconciliation_failed");
+      return failure(detail.code, {
+        attempted: true,
+        timedOut: concrete.timedOut === true,
+        quiescence: quiescence.value,
+        nativeResponses: nativeWait.value,
+        responseSteps: progress.responseSteps,
+        toolResults: progress.toolResults,
+      });
+    }
+    const toolDrain = await drainToolCallChain(remaining());
+    return {
+      ...base,
+      attempted: true,
+      ready: toolDrain.drained === true,
+      timedOut: toolDrain.timedOut === true,
+      quiescence: quiescence.value,
+      nativeResponses: nativeWait.value,
+      toolDrain,
+      model: concrete.value?.model ?? route.reconciliationModel ?? null,
+      reasoningEffort:
+        concrete.value?.reasoningEffort ?? route.reconciliationReasoningEffort ?? null,
+      responseSteps: concrete.value?.responseSteps ?? null,
+      toolResults: Array.isArray(concrete.value?.toolResults)
+        ? concrete.value.toolResults.length
+        : 0,
+      committedReceipts: safeLocalCommittedReceipts().length,
+    };
   }
 
   async function reconcileGptLiveEndOfInput(timeoutMs) {
@@ -2660,6 +3133,11 @@ export function createSessionController(options = {}) {
               latestWorkbookUpdateFailed: safeLocalWorkbookFailure,
               abortRequested: capabilityAbortController.signal.aborted,
               providerTools: [...safeProviderToolNames],
+              decisionAnchors: {
+                aggregateEndMs: decisionAnchorEndMs,
+                progressive: safeLocalProgressiveAnchors.map((anchor) => ({ ...anchor })),
+                admittedCallCounts: Object.fromEntries(safeLocalAdmittedCallCounts),
+              },
               executions: capabilityExecutions.map((execution) => clone(execution)),
               session: capabilitySession?.snapshot?.() || null,
             },
@@ -2686,9 +3164,11 @@ export function createSessionController(options = {}) {
       status = "stopping";
       const stopStartedAt = performance.now();
       const stopTimeoutLimitMs =
-        taskKind === TASK_KINDS.generalMeetingCompanion
-          ? GENERAL_MEETING_STOP_TIMEOUT_MS
-          : limits.stopTimeoutMs;
+        taskKind === TASK_KINDS.safeLocalTools
+          ? SAFE_LOCAL_STOP_TIMEOUT_MS
+          : taskKind === TASK_KINDS.generalMeetingCompanion
+            ? GENERAL_MEETING_STOP_TIMEOUT_MS
+            : limits.stopTimeoutMs;
       const timeoutMs = Math.min(
         Number.isSafeInteger(message?.timeoutMs) && message.timeoutMs > 0
           ? message.timeoutMs
@@ -2774,9 +3254,22 @@ export function createSessionController(options = {}) {
         reconciliation = await reconcileGptLiveEndOfInput(
           Math.max(1, timeoutMs - Math.round(performance.now() - stopStartedAt)),
         );
+      } else if (
+        taskKind === TASK_KINDS.safeLocalTools &&
+        route?.id === "openai-live-delegated" &&
+        audioFinished &&
+        sourceAudioStartedAtMs !== null
+      ) {
+        reconciliation = await reconcileSafeLocalEndOfInput(
+          Math.max(1, timeoutMs - Math.round(performance.now() - stopStartedAt)),
+        );
       }
       let outcome = { ready: true, timedOut: false, required: false };
-      if (reconciliation.required === true && reconciliation.ready !== true) {
+      if (
+        reconciliation.required === true &&
+        reconciliation.ready !== true &&
+        reconciliation.nonFatal !== true
+      ) {
         outcome = {
           ready: false,
           timedOut: reconciliation.timedOut === true,
@@ -2859,13 +3352,19 @@ export function createSessionController(options = {}) {
           };
         }
       }
-      const pendingDeliveries = [...communicationWaiters.values()].map((waiter) => waiter.delivery);
+      if (remarkBuffer.trim()) flushRemark();
+      clearTimeout(remarkTimer);
+      remarkTimer = null;
+      const pendingDeliveries = [...communicationWaiters.values()]
+        .filter((waiter) => waiter.record.optional !== true)
+        .map((waiter) => waiter.delivery);
       const communicationTimeoutMs = Math.max(
         1,
         timeoutMs - Math.round(performance.now() - stopStartedAt),
       );
       const communicationsDrained = await waitForAll(pendingDeliveries, communicationTimeoutMs);
       if (!communicationsDrained.drained) cancelPendingCommunications("session_stop_timeout");
+      cancelPendingCommunications("session_stopped_before_delivery");
       if (provider.timedOut && typeof client?.abort === "function") client.abort();
       if (provider.timedOut) providerAbortController.abort();
       if (taskKind === TASK_KINDS.safeLocalTools && !capabilityAbortController.signal.aborted) {

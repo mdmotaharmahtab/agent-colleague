@@ -23,6 +23,15 @@ export const APPROVED_UN276_SPENDING_FIXTURE_RELATIVE_PATH =
   ".local/evidence/UN-276-spending-fixture-v1/spending-model-meeting-local-sapi.wav";
 export const APPROVED_UN276_SPENDING_FIXTURE_SHA256 =
   "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0";
+// Candidate natural John-alias fixture (attempt 2). Perceptual listening QA has
+// not accepted these bytes, so the route only makes the candidate reachable; it
+// is not milestone acceptance evidence.
+export const APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH =
+  "/v1/approved-un276-natural-spending-fixture.wav";
+export const APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH =
+  ".local/evidence/UN-276-natural-spending-v1/attempt-2/un276-natural-spending.wav";
+export const APPROVED_UN276_NATURAL_SPENDING_FIXTURE_SHA256 =
+  "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2";
 export const APPROVED_GENERAL_MEETING_FIXTURE_PATH = "/v1/approved-general-meeting-fixture.wav";
 export const APPROVED_GENERAL_MEETING_FIXTURE_RELATIVE_PATH =
   ".local/evidence/UN-007-elevenlabs-multiaction-clear-v3/run-20260913-004/seed-clear-handoffs-61007/dialogue.wav";
@@ -48,6 +57,40 @@ export const APPROVED_ACTIVATION_FIXTURES = Object.freeze({
     fixtureId: "activation-non-action-bundle-v1",
     relativePath: ".local/evidence/UN-007-activation-scenarios-v1/non-action-bundle.wav",
     expectedSha256: "15e8ab5bfd258579c3cf475a9a7dbcdad9773c56f382dfa45d6b35b03fe6d123",
+  }),
+});
+// Each named approved fixture keeps its own fixed path, its own default source
+// path and SHA-256 pin, and its own option overrides for tests.
+const NAMED_APPROVED_FIXTURES = Object.freeze({
+  [APPROVED_ACTION_FIXTURE_PATH]: Object.freeze({
+    relativePathOption: "approvedFixtureRelativePath",
+    sha256Option: "approvedFixtureSha256",
+    relativePath: APPROVED_ACTION_FIXTURE_RELATIVE_PATH,
+    expectedSha256: APPROVED_ACTION_FIXTURE_SHA256,
+  }),
+  [APPROVED_SUMMARY_FIXTURE_PATH]: Object.freeze({
+    relativePathOption: "approvedSummaryFixtureRelativePath",
+    sha256Option: "approvedSummaryFixtureSha256",
+    relativePath: APPROVED_SUMMARY_FIXTURE_RELATIVE_PATH,
+    expectedSha256: APPROVED_SUMMARY_FIXTURE_SHA256,
+  }),
+  [APPROVED_UN276_SPENDING_FIXTURE_PATH]: Object.freeze({
+    relativePathOption: "approvedUn276SpendingFixtureRelativePath",
+    sha256Option: "approvedUn276SpendingFixtureSha256",
+    relativePath: APPROVED_UN276_SPENDING_FIXTURE_RELATIVE_PATH,
+    expectedSha256: APPROVED_UN276_SPENDING_FIXTURE_SHA256,
+  }),
+  [APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH]: Object.freeze({
+    relativePathOption: "approvedUn276NaturalSpendingFixtureRelativePath",
+    sha256Option: "approvedUn276NaturalSpendingFixtureSha256",
+    relativePath: APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH,
+    expectedSha256: APPROVED_UN276_NATURAL_SPENDING_FIXTURE_SHA256,
+  }),
+  [APPROVED_GENERAL_MEETING_FIXTURE_PATH]: Object.freeze({
+    relativePathOption: "approvedGeneralMeetingFixtureRelativePath",
+    sha256Option: "approvedGeneralMeetingFixtureSha256",
+    relativePath: APPROVED_GENERAL_MEETING_FIXTURE_RELATIVE_PATH,
+    expectedSha256: APPROVED_GENERAL_MEETING_FIXTURE_SHA256,
   }),
 });
 const MAX_FIXTURE_BYTES = 24 * 1024 * 1024;
@@ -121,44 +164,14 @@ export function createExtensionReloadBroker(options = {}) {
         sendJson(response, 405, { schemaVersion: 1, ok: false, error: "method_not_allowed" });
         return;
       }
-      const defaultFixtureSpec =
-        request.url === APPROVED_ACTION_FIXTURE_PATH
-          ? {
-              relativePath:
-                options.approvedFixtureRelativePath || APPROVED_ACTION_FIXTURE_RELATIVE_PATH,
-              expectedSha256: options.approvedFixtureSha256 || APPROVED_ACTION_FIXTURE_SHA256,
-              readFixture: options.readFixture,
-            }
-          : request.url === APPROVED_SUMMARY_FIXTURE_PATH
-            ? {
-                relativePath:
-                  options.approvedSummaryFixtureRelativePath ||
-                  APPROVED_SUMMARY_FIXTURE_RELATIVE_PATH,
-                expectedSha256:
-                  options.approvedSummaryFixtureSha256 || APPROVED_SUMMARY_FIXTURE_SHA256,
-                readFixture: options.readFixture,
-              }
-            : request.url === APPROVED_UN276_SPENDING_FIXTURE_PATH
-              ? {
-                  relativePath:
-                    options.approvedUn276SpendingFixtureRelativePath ||
-                    APPROVED_UN276_SPENDING_FIXTURE_RELATIVE_PATH,
-                  expectedSha256:
-                    options.approvedUn276SpendingFixtureSha256 ||
-                    APPROVED_UN276_SPENDING_FIXTURE_SHA256,
-                  readFixture: options.readFixture,
-                }
-              : request.url === APPROVED_GENERAL_MEETING_FIXTURE_PATH
-                ? {
-                    relativePath:
-                      options.approvedGeneralMeetingFixtureRelativePath ||
-                      APPROVED_GENERAL_MEETING_FIXTURE_RELATIVE_PATH,
-                    expectedSha256:
-                      options.approvedGeneralMeetingFixtureSha256 ||
-                      APPROVED_GENERAL_MEETING_FIXTURE_SHA256,
-                    readFixture: options.readFixture,
-                  }
-                : APPROVED_ACTIVATION_FIXTURES[request.url] || null;
+      const named = NAMED_APPROVED_FIXTURES[request.url];
+      const defaultFixtureSpec = named
+        ? {
+            relativePath: options[named.relativePathOption] || named.relativePath,
+            expectedSha256: options[named.sha256Option] || named.expectedSha256,
+            readFixture: options.readFixture,
+          }
+        : APPROVED_ACTIVATION_FIXTURES[request.url] || null;
       const override = options.fixtureOverrides?.[request.url];
       const fixtureSpec = defaultFixtureSpec
         ? {

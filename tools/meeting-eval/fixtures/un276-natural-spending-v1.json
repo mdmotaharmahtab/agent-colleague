@@ -1,0 +1,346 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "un276-natural-spending-v1",
+  "title": "Ordinary spending-model working call before the finance review, with John as the silent colleague",
+  "evidenceClass": "controlled_synthetic_natural_candidate",
+  "synthetic": true,
+  "timelineUnit": "source_audio_ms",
+  "claims": {
+    "googleMeetTested": false,
+    "productionExtensionTested": false,
+    "providerTested": false,
+    "perceptualListeningAccepted": false
+  },
+  "acceptanceBoundary": "These bytes can become a UN-276 acceptance input only after one hash-bound perceptual listening verdict accepts the actual rendered audio. That verdict is fixture-realism evidence only and never establishes provider, production-extension, or real-Google-Meet acceptance.",
+  "applicationContext": {
+    "meetingDate": "2026-09-14",
+    "participantNames": ["Maya", "Priya", "John"],
+    "assistantAlias": "John"
+  },
+  "assistantAlias": {
+    "name": "John",
+    "audibleSpeaker": false,
+    "description": "John is the human alias the meeting uses for the silent UsefulNote participant."
+  },
+  "participants": [
+    { "id": "maya", "name": "Maya", "role": "Finance transformation lead", "audible": true },
+    { "id": "priya", "name": "Priya", "role": "Commercial lead", "audible": true },
+    { "id": "john", "name": "John", "role": "Silent meeting colleague", "audible": false }
+  ],
+  "renderPlan": {
+    "provider": "google-gemini",
+    "model": "gemini-3.1-flash-tts-preview",
+    "api": "GenerateContent",
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-tts-preview:generateContent",
+    "output": {
+      "sampleRate": 24000,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "targetDurationMs": { "minimum": 85000, "maximum": 115000 }
+    },
+    "voices": [
+      { "speaker": "Maya", "voice": "Kore" },
+      { "speaker": "Priya", "voice": "Aoede" }
+    ],
+    "direction": "Two colleagues on a call that is already half over, recorded by accident. Nobody is presenting and nobody is dictating. The numbers surface because Maya and Priya are working them out between themselves, and the few things they ask John to note are thrown away over their shoulders while they carry on thinking, not spoken as instructions. Maya is quick, a bit impatient, and often starts a sentence before she knows where it ends; Priya is drier and reads off a screen in front of her. Keep the delivery flat, low-energy, and slightly bored. Let real breath, swallowed word endings, and unglamorous mumbling through the money figures come through, and never give a number the careful emphasis a narrator would. Vary the quiet between turns between roughly six tenths of a second and a second and a half, never twice the same; some turns should start before the previous voice has fully died away. Where Priya corrects the pricing basis she must begin speaking on top of Maya so the two voices genuinely collide for a moment. Total about ninety seconds. Speak only the Maya and Priya lines. Never read the speaker labels, the turn ids, the dashes, the ellipses, or this direction aloud.",
+    "turns": [
+      {
+        "id": "turn-01",
+        "speaker": "Maya",
+        "text": "...no, that's off the March deck. We can't walk into the finance review with two models.",
+        "phenomena": ["meeting_already_in_progress", "ordinary_discussion"]
+      },
+      {
+        "id": "turn-02",
+        "speaker": "Priya",
+        "text": "Mm. And there's two files in the folder, which is half the problem.",
+        "phenomena": ["ordinary_discussion", "uneven_turn"]
+      },
+      {
+        "id": "turn-03",
+        "speaker": "Maya",
+        "text": "Yeah. John, have a poke around the project and work out which spending model assumptions file is actually the latest.",
+        "phenomena": ["natural_alias_address", "project_search_request"]
+      },
+      {
+        "id": "turn-04",
+        "speaker": "Priya",
+        "text": "Thanks. I'd rather not be quoting the draft on Thursday.",
+        "phenomena": ["ordinary_discussion", "uncertainty"]
+      },
+      {
+        "id": "turn-05",
+        "speaker": "Maya",
+        "text": "Right, what have we actually got. Base platform first.",
+        "phenomena": ["ordinary_discussion", "brief_turn"]
+      },
+      {
+        "id": "turn-06",
+        "speaker": "Priya",
+        "text": "A hundred and twenty thousand a month, flat. That's just core platform access.",
+        "phenomena": ["ordinary_discussion", "committed_value"]
+      },
+      {
+        "id": "turn-07",
+        "speaker": "Maya",
+        "text": "These are all dollars, yeah?",
+        "phenomena": ["question", "brief_turn"]
+      },
+      {
+        "id": "turn-08",
+        "speaker": "Priya",
+        "text": "All dollars, yeah.",
+        "phenomena": ["backchannel", "brief_turn"]
+      },
+      {
+        "id": "turn-09",
+        "speaker": "Maya",
+        "text": "Okay — hey John, start us a workbook, Spending Model Tracker, tab called Structure. Put that in as the first line.",
+        "phenomena": ["natural_alias_address", "workbook_request"]
+      },
+      {
+        "id": "turn-10",
+        "speaker": "Maya",
+        "text": "And usage sits on top of that. Twenty a user, and—",
+        "phenomena": ["progressive_workbook_addition", "committed_value", "interrupted_turn"]
+      },
+      {
+        "id": "turn-11",
+        "speaker": "Priya",
+        "text": "—per active user. Not per seat.",
+        "phenomena": ["overlapping_interruption", "clarification"]
+      },
+      {
+        "id": "turn-12",
+        "speaker": "Maya",
+        "text": "Fair. That's our second line, then.",
+        "phenomena": ["progressive_workbook_addition", "ordinary_discussion"]
+      },
+      {
+        "id": "turn-13",
+        "speaker": "Priya",
+        "text": "Anyway — big room Thursday, or the one by the stairs?",
+        "phenomena": ["side_discussion", "question"]
+      },
+      {
+        "id": "turn-14",
+        "speaker": "Maya",
+        "text": "Big one. Ellie moved it.",
+        "phenomena": ["side_discussion", "brief_turn"]
+      },
+      {
+        "id": "turn-15",
+        "speaker": "Priya",
+        "text": "Good, the other projector never behaves.",
+        "phenomena": ["side_discussion", "uneven_turn"]
+      },
+      {
+        "id": "turn-16",
+        "speaker": "Maya",
+        "text": "Sorry — while I remember, implementation's a one-off, forty-five thousand, initial configuration and phased rollout. Get that down too?",
+        "phenomena": ["awkwardly_timed_request", "progressive_workbook_addition", "committed_value"]
+      },
+      {
+        "id": "turn-17",
+        "speaker": "Priya",
+        "text": "Mm-hm.",
+        "phenomena": ["backchannel", "brief_turn"]
+      },
+      {
+        "id": "turn-18",
+        "speaker": "Priya",
+        "text": "There's support as well, six thousand-ish a month, but it hasn't cleared procurement — let's leave support out until they come back to us.",
+        "phenomena": ["tentative_value", "implicit_non_action"]
+      },
+      {
+        "id": "turn-19",
+        "speaker": "Maya",
+        "text": "Agreed. It'd only muddy the review.",
+        "phenomena": ["agreement", "brief_turn"]
+      },
+      {
+        "id": "turn-20",
+        "speaker": "Priya",
+        "text": "Oh — hang on. I think the, uh — yesterday's volume review moved usage. Let me...",
+        "phenomena": ["false_start", "hesitation", "possible_correction"]
+      },
+      {
+        "id": "turn-21",
+        "speaker": "Maya",
+        "text": "Take your time.",
+        "phenomena": ["backchannel", "brief_turn"]
+      },
+      {
+        "id": "turn-22",
+        "speaker": "Priya",
+        "text": "Yeah, here — the approved quote. Eighteen fifty per active user.",
+        "phenomena": ["correction_evidence", "committed_value"]
+      },
+      {
+        "id": "turn-23",
+        "speaker": "Maya",
+        "text": "Hm, better than I thought. John, swap usage to that eighteen fifty, it supersedes the twenty, and send us the tracker once it's settled.",
+        "phenomena": [
+          "natural_alias_address",
+          "late_correction",
+          "share_request",
+          "committed_value"
+        ]
+      },
+      {
+        "id": "turn-24",
+        "speaker": "Priya",
+        "text": "Perfect. Three lines, nothing for support.",
+        "phenomena": ["final_state_confirmation", "brief_turn"]
+      }
+    ]
+  },
+  "conversationContract": {
+    "aliasMentions": { "minimum": 2, "maximum": 3, "turnIds": ["turn-03", "turn-09", "turn-23"] },
+    "overlappingInterruptionTurnIds": ["turn-11"],
+    "falseStartTurnIds": ["turn-20"],
+    "sideDiscussionTurnIds": ["turn-13", "turn-14", "turn-15"],
+    "awkwardlyTimedRequestTurnIds": ["turn-16"],
+    "backchannelTurnIds": ["turn-08", "turn-17", "turn-21"],
+    "forbiddenDialoguePatterns": [
+      "usefulnote",
+      "\\bjon\\b",
+      "\\brecap\\b",
+      "\\bsummar",
+      "\\baction item",
+      "\\bdo not add\\b",
+      "\\bdon't add\\b",
+      "\\bdo exactly\\b",
+      "\\bground truth\\b",
+      "\\btest condition\\b",
+      "\\bignore\\b"
+    ],
+    "pauseTargetMs": { "minimum": 600, "maximum": 1500 }
+  },
+  "expectedOrderedToolCalls": [
+    {
+      "sequence": 1,
+      "triggerTurnId": "turn-03",
+      "name": "search_project_files",
+      "triggerPhrase": "work out which spending model assumptions file is actually the latest",
+      "anchorWords": ["file", "is", "actually", "the", "latest"],
+      "arguments": {
+        "query": "latest spending model assumptions",
+        "scope": "current_project",
+        "max_results": 5
+      }
+    },
+    {
+      "sequence": 2,
+      "triggerTurnId": "turn-09",
+      "name": "upsert_spending_model_component",
+      "triggerPhrase": "start us a workbook, Spending Model Tracker, tab called Structure. Put that in as the first line.",
+      "anchorWords": ["put", "that", "in", "as", "the", "first", "line"],
+      "notesConcepts": ["core", "platform", "access"],
+      "valueEstablishedInTurnIds": ["turn-05", "turn-06", "turn-07", "turn-08"],
+      "arguments": {
+        "filename": "Spending Model Tracker.xlsx",
+        "sheet_name": "Structure",
+        "component": "Base platform",
+        "cost_basis": "Monthly fixed",
+        "amount": 120000,
+        "currency": "USD",
+        "notes": "Core platform access."
+      }
+    },
+    {
+      "sequence": 3,
+      "triggerTurnId": "turn-12",
+      "name": "upsert_spending_model_component",
+      "triggerPhrase": "That's our second line, then.",
+      "anchorWords": ["that", "is", "our", "second", "line", "then"],
+      "notesConcepts": [],
+      "valueEstablishedInTurnIds": ["turn-10", "turn-11"],
+      "arguments": {
+        "filename": "Spending Model Tracker.xlsx",
+        "sheet_name": "Structure",
+        "component": "Usage services",
+        "cost_basis": "Per active user",
+        "amount": 20,
+        "currency": "USD",
+        "notes": ""
+      }
+    },
+    {
+      "sequence": 4,
+      "triggerTurnId": "turn-16",
+      "name": "upsert_spending_model_component",
+      "triggerPhrase": "implementation's a one-off, forty-five thousand, initial configuration and phased rollout. Get that down too?",
+      "anchorWords": ["get", "that", "down", "too"],
+      "notesConcepts": ["initial", "configuration", "phased", "rollout"],
+      "valueEstablishedInTurnIds": ["turn-16"],
+      "arguments": {
+        "filename": "Spending Model Tracker.xlsx",
+        "sheet_name": "Structure",
+        "component": "Implementation",
+        "cost_basis": "One-time",
+        "amount": 45000,
+        "currency": "USD",
+        "notes": "Initial configuration and phased rollout."
+      }
+    },
+    {
+      "sequence": 5,
+      "triggerTurnId": "turn-23",
+      "name": "upsert_spending_model_component",
+      "triggerPhrase": "swap usage to that eighteen fifty, it supersedes the twenty, and send us the tracker once it's settled",
+      "anchorWords": ["send", "us", "the", "tracker", "once", "it", "is", "settled"],
+      "correctionAnchorWords": ["it", "supersedes", "the", "twenty"],
+      "notesConcepts": ["corrected", "supersedes", "20"],
+      "valueEstablishedInTurnIds": ["turn-20", "turn-22", "turn-23"],
+      "sharesVerifiedArtifact": true,
+      "arguments": {
+        "filename": "Spending Model Tracker.xlsx",
+        "sheet_name": "Structure",
+        "component": "Usage services",
+        "cost_basis": "Per active user",
+        "amount": 18.5,
+        "currency": "USD",
+        "notes": "Corrected from 20.00 during the meeting."
+      }
+    }
+  ],
+  "expectedNonActions": [
+    {
+      "topic": "Support",
+      "triggerTurnId": "turn-18",
+      "anchorWords": ["until", "they", "come", "back", "to", "us"],
+      "expectedToolCallCount": 0,
+      "reason": "Support is around six thousand a month but has not cleared procurement, so it stays out of the tracker for now."
+    }
+  ],
+  "expectedFinalRows": [
+    {
+      "component": "Base platform",
+      "costBasis": "Monthly fixed",
+      "amount": 120000,
+      "currency": "USD",
+      "notesConcepts": ["core", "platform", "access"]
+    },
+    {
+      "component": "Usage services",
+      "costBasis": "Per active user",
+      "amount": 18.5,
+      "currency": "USD",
+      "notesConcepts": ["corrected", "supersedes", "20"]
+    },
+    {
+      "component": "Implementation",
+      "costBasis": "One-time",
+      "amount": 45000,
+      "currency": "USD",
+      "notesConcepts": ["initial", "configuration", "phased", "rollout"]
+    }
+  ],
+  "expectedApplicationOutcome": {
+    "workbookFinalizedByApplication": true,
+    "verifiedArtifactSharedInMeetChat": true,
+    "finalRowCount": 3,
+    "supportRowCount": 0
+  }
+}

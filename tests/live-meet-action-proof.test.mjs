@@ -62,6 +62,20 @@ const safeLocalFixturePlanBytes = await readFile(
 const safeLocalFixturePlan = JSON.parse(
   safeLocalFixturePlanBytes.toString("utf8").replace(/^\uFEFF/, ""),
 );
+const naturalSpendingFixturePlanBytes = await readFile(
+  resolve(projectRoot, "tools/meeting-eval/fixtures/un276-natural-spending-v1.json"),
+);
+const naturalSpendingFixturePlan = JSON.parse(
+  naturalSpendingFixturePlanBytes.toString("utf8").replace(/^\uFEFF/, ""),
+);
+// The candidate WAV lives in private local evidence. Keep a missing file from
+// tearing down the whole module: only the binding test depends on the bytes.
+const naturalSpendingWavBytes = await readFile(
+  resolve(
+    projectRoot,
+    ".local/evidence/UN-276-natural-spending-v1/attempt-2/un276-natural-spending.wav",
+  ),
+).catch(() => null);
 const generalMeetingFixtureBytes = await readFile(
   resolve(
     projectRoot,
@@ -857,6 +871,7 @@ describe("UN-007 real-Meet action proof CLI and route contract", () => {
       "activation-non-action-bundle-v1",
       "natural-named-summary-meeting-v1",
       "un276-spending-model-plan-v1",
+      "un276-natural-spending-v1",
       "un007-elevenlabs-multiaction-clear-v3-selected",
     ]);
     assert.equal(APPROVED_MEETING_FIXTURES["natural-named-action-meeting-v2"].leadInMs, 450);
@@ -874,13 +889,84 @@ describe("UN-007 real-Meet action proof CLI and route contract", () => {
       durationMs: 112_489,
       sampleRate: 48_000,
       leadInMs: 650,
-      decisionAnchorEndMs: 106_696.5,
+      decisionAnchorEndMs: 106_046.5,
+      progressiveAnchors: [
+        { id: "search-request", tool: "search_project_files", endMs: 21_579.875 },
+        { id: "base-platform-commit", tool: "upsert_spending_model_component", endMs: 39_147.5 },
+        { id: "usage-initial-commit", tool: "upsert_spending_model_component", endMs: 44_960.375 },
+        { id: "implementation-commit", tool: "upsert_spending_model_component", endMs: 59_803.188 },
+        {
+          id: "usage-final-correction-and-share",
+          tool: "upsert_spending_model_component",
+          endMs: 106_046.5,
+        },
+      ],
+      evidenceClass: "local_sapi_diagnostic_only",
+      listeningQaAccepted: false,
+      acceptanceRecord: null,
       sourcePath:
         ".local/evidence/UN-276-spending-fixture-v1/spending-model-meeting-local-sapi.wav",
     });
     assert.equal(
       createHash("sha256").update(safeLocalFixturePlanBytes).digest("hex"),
       APPROVED_MEETING_FIXTURES["un276-spending-model-plan-v1"].planSha256,
+    );
+    assert.deepEqual(APPROVED_MEETING_FIXTURES["un276-natural-spending-v1"], {
+      taskKind: "safe_local_tools",
+      planSha256: "bdb1dcb7c8576379b3bb225388d7485bbe4970c90cd6c1b0b9c57e198fdb2246",
+      planSemanticSha256: "f844f53f279a394806dc990e14e6db875773fa81a3c88b3bdc8b0a47ce893043",
+      sha256: "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2",
+      byteLength: 5_281_964,
+      durationMs: 110_040,
+      sampleRate: 24_000,
+      leadInMs: 94.792,
+      decisionAnchorEndMs: 106_160.208,
+      progressiveAnchors: [
+        { id: "search-request", tool: "search_project_files", endMs: 19_700.208 },
+        { id: "base-platform-commit", tool: "upsert_spending_model_component", endMs: 45_440.208 },
+        { id: "usage-initial-commit", tool: "upsert_spending_model_component", endMs: 55_280.208 },
+        {
+          id: "implementation-commit",
+          tool: "upsert_spending_model_component",
+          endMs: 72_700.208,
+        },
+        {
+          id: "usage-final-correction-and-share",
+          tool: "upsert_spending_model_component",
+          endMs: 106_160.208,
+        },
+      ],
+      evidenceClass: "controlled_synthetic_natural_candidate",
+      listeningQaAccepted: false,
+      acceptanceRecord:
+        "work/messages/UN-276-owner-natural-fixture-attempt2-audible-acceptance-20260914T165300Z.json",
+      sourcePath: ".local/evidence/UN-276-natural-spending-v1/attempt-2/un276-natural-spending.wav",
+    });
+    assert.equal(
+      createHash("sha256").update(naturalSpendingFixturePlanBytes).digest("hex"),
+      APPROVED_MEETING_FIXTURES["un276-natural-spending-v1"].planSha256,
+    );
+    assert.equal(
+      createHash("sha256")
+        .update(Buffer.from(JSON.stringify(naturalSpendingFixturePlan), "utf8"))
+        .digest("hex"),
+      APPROVED_MEETING_FIXTURES["un276-natural-spending-v1"].planSemanticSha256,
+    );
+    // Every registered anchor is the aligned WAV offset minus the measured
+    // lead-in, so the sidecar can gate from the first audible source sample.
+    const wavRelativeAnchorEndMs = [19_795, 45_535, 55_375, 72_795, 106_255];
+    const natural = APPROVED_MEETING_FIXTURES["un276-natural-spending-v1"];
+    assert.deepEqual(
+      natural.progressiveAnchors.map((anchor) => anchor.endMs),
+      wavRelativeAnchorEndMs.map((endMs) => Number((endMs - natural.leadInMs).toFixed(3))),
+    );
+    assert.equal(natural.decisionAnchorEndMs, natural.progressiveAnchors.at(-1).endMs);
+    assert.equal(
+      natural.progressiveAnchors.every(
+        (anchor, index) =>
+          index === 0 || anchor.endMs > natural.progressiveAnchors[index - 1].endMs,
+      ),
+      true,
     );
     assert.deepEqual(APPROVED_MEETING_FIXTURES["un007-elevenlabs-multiaction-clear-v3-selected"], {
       taskKind: "general_meeting_companion",
@@ -1057,7 +1143,20 @@ describe("source, first-audible, timeline, and model binding", () => {
     const normalized = validateSafeLocalToolsFixture(safeLocalFixturePlan);
     assert.equal(normalized.fixtureId, "un276-spending-model-plan-v1");
     assert.equal(normalized.taskKind, "safe_local_tools");
-    assert.deepEqual(normalized.decisionAnchor, { endMs: 106_696.5 });
+    assert.deepEqual(normalized.decisionAnchor, {
+      endMs: 106_046.5,
+      progressive: [
+        { id: "search-request", tool: "search_project_files", endMs: 21_579.875 },
+        { id: "base-platform-commit", tool: "upsert_spending_model_component", endMs: 39_147.5 },
+        { id: "usage-initial-commit", tool: "upsert_spending_model_component", endMs: 44_960.375 },
+        { id: "implementation-commit", tool: "upsert_spending_model_component", endMs: 59_803.188 },
+        {
+          id: "usage-final-correction-and-share",
+          tool: "upsert_spending_model_component",
+          endMs: 106_046.5,
+        },
+      ],
+    });
     assert.deepEqual(normalized.sourceAudio, {
       path: ".local/evidence/UN-276-spending-fixture-v1/spending-model-meeting-local-sapi.wav",
       sha256: "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0",
@@ -1121,6 +1220,7 @@ describe("source, first-audible, timeline, and model binding", () => {
       routeId: "openai-realtime-direct",
       taskKind: "safe_local_tools",
       fixtureId: normalized.fixtureId,
+      sourceAudioStartedAtMs: 500,
       timeline: normalized.expectedOrderedToolCalls.map((call, index) => ({
         type: "tool_call_received",
         atMs: 1_000 + index,
@@ -1182,6 +1282,34 @@ describe("source, first-audible, timeline, and model binding", () => {
     assert.equal(accepted.milestoneAcceptanceEligible, false);
     assert.equal(accepted.acceptance.pass, false);
     assert.match(accepted.acceptance.reason, /diagnostic-only/);
+    assert.equal(
+      accepted.gates.find((gate) => gate.id === "progressive_per_call_timing").pass,
+      true,
+    );
+    assert.equal(accepted.progressiveTiming.length, 5);
+
+    const heldUntilFinalAnchor = structuredClone(run);
+    heldUntilFinalAnchor.capabilityState.executions[0].completedAtMs = 500 + 106_046.5 + 1;
+    const held = evaluateSafeLocalToolsRun(heldUntilFinalAnchor, safeLocalFixturePlan);
+    assert.equal(held.diagnosticPass, false);
+    assert.equal(held.gates.find((gate) => gate.id === "progressive_per_call_timing").pass, false);
+
+    const prematureRejected = structuredClone(run);
+    prematureRejected.capabilityState.executions.push({
+      providerCallId: null,
+      applicationInvocationId: null,
+      name: "upsert_spending_model_component",
+      receivedAtMs: 900,
+      completedAtMs: 901,
+      ok: false,
+      code: "premature_call",
+      mutationApplied: false,
+    });
+    const premature = evaluateSafeLocalToolsRun(prematureRejected, safeLocalFixturePlan);
+    assert.equal(
+      premature.gates.find((gate) => gate.id === "progressive_per_call_timing").pass,
+      false,
+    );
 
     const modelOwnedFinalization = structuredClone(run);
     modelOwnedFinalization.timeline[1].arguments.finalize = true;
@@ -1230,6 +1358,309 @@ describe("source, first-audible, timeline, and model binding", () => {
     const changedArguments = structuredClone(safeLocalFixturePlan);
     changedArguments.expectedOrderedToolCalls[1].arguments.amount = 120_001;
     assert.throws(() => validateSafeLocalToolsFixture(changedArguments), /frozen content/);
+  });
+
+  it("normalizes the natural John-alias candidate and binds it to the attempt-2 WAV bytes", () => {
+    const normalized = validateSafeLocalToolsFixture(naturalSpendingFixturePlan);
+    assert.equal(normalized.fixtureId, "un276-natural-spending-v1");
+    assert.equal(normalized.taskKind, "safe_local_tools");
+    assert.equal(normalized.evidenceClass, "controlled_synthetic_natural_candidate");
+    assert.equal(normalized.durationMs, 110_040);
+    assert.deepEqual(normalized.applicationContext, {
+      meetingDate: "2026-09-14",
+      participantNames: ["Maya", "Priya", "John"],
+      assistantAlias: "John",
+    });
+    assert.equal(normalized.renderPlan.turns.length, 24);
+    assert.equal(normalized.expectedOrderedToolCalls.length, 5);
+    assert.deepEqual(normalized.decisionAnchor, {
+      endMs: 106_160.208,
+      progressive: [
+        { id: "search-request", tool: "search_project_files", endMs: 19_700.208 },
+        { id: "base-platform-commit", tool: "upsert_spending_model_component", endMs: 45_440.208 },
+        { id: "usage-initial-commit", tool: "upsert_spending_model_component", endMs: 55_280.208 },
+        {
+          id: "implementation-commit",
+          tool: "upsert_spending_model_component",
+          endMs: 72_700.208,
+        },
+        {
+          id: "usage-final-correction-and-share",
+          tool: "upsert_spending_model_component",
+          endMs: 106_160.208,
+        },
+      ],
+    });
+    assert.deepEqual(normalized.sourceAudio, {
+      path: ".local/evidence/UN-276-natural-spending-v1/attempt-2/un276-natural-spending.wav",
+      sha256: "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2",
+      byteLength: 5_281_964,
+      sampleRate: 24_000,
+      channels: 1,
+      bitsPerSample: 16,
+      durationMs: 110_040,
+      leadInMs: 94.792,
+    });
+
+    assert.ok(
+      Buffer.isBuffer(naturalSpendingWavBytes),
+      "the attempt-2 candidate WAV must be present under .local/evidence",
+    );
+    const binding = validateSourceBinding({
+      fixture: naturalSpendingFixturePlan,
+      wavBytes: naturalSpendingWavBytes,
+      wavRecord: {
+        sha256: createHash("sha256").update(naturalSpendingWavBytes).digest("hex"),
+        byteLength: naturalSpendingWavBytes.length,
+      },
+    });
+    assert.equal(binding.fixture.fixtureId, "un276-natural-spending-v1");
+    assert.equal(
+      binding.sha256,
+      "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2",
+    );
+    assert.equal(binding.metadata.sampleRate, 24_000);
+    assert.equal(binding.metadata.channels, 1);
+    assert.equal(Math.round(binding.metadata.durationMs), 110_040);
+    assert.throws(
+      () =>
+        validateSourceBinding({
+          fixture: naturalSpendingFixturePlan,
+          wavBytes: naturalSpendingWavBytes,
+          wavRecord: {
+            sha256: "0".repeat(64),
+            byteLength: naturalSpendingWavBytes.length,
+          },
+        }),
+      /do not match the fixture binding/,
+    );
+  });
+
+  it("scores the natural candidate at concept level and never marks it acceptance eligible", () => {
+    const normalized = validateSafeLocalToolsFixture(naturalSpendingFixturePlan);
+    // The model writes its own wording; only the declared concepts must survive.
+    // The search call carries no notes and the second usage line declares an
+    // empty concept list, so its notes must stay empty.
+    const naturalNotes = [
+      undefined,
+      "Core platform access, flat monthly.",
+      "",
+      "Initial configuration plus a phased rollout.",
+      "Corrected on the call; supersedes the earlier 20 per active user.",
+    ];
+    const rowNotes = {
+      "Base platform": "Core platform access, flat monthly.",
+      "Usage services": "Corrected on the call; supersedes the earlier 20 per active user.",
+      Implementation: "Initial configuration plus a phased rollout.",
+    };
+    const artifact = {
+      path: "outputs/un-276/un276-0123456789abcdef01234567/Spending Model Tracker.revision-0006.xlsx",
+      bytes: 5_200,
+      sha256: "a".repeat(64),
+      revision: 6,
+      rowCount: 3,
+      verificationDigest: `sha256:${"b".repeat(64)}`,
+    };
+    const searchMatches = [
+      { path: "tools/meeting-eval/fixtures/un276-natural-spending-v1.json", lineNumber: 3 },
+    ];
+    const buildRun = () => {
+      const providerExecutions = normalized.expectedOrderedToolCalls.map((call, index) => {
+        const search = call.name === "search_project_files";
+        const path = `outputs/un-276/un276-0123456789abcdef01234567/Spending Model Tracker.revision-${String(index + 1).padStart(4, "0")}.xlsx`;
+        return {
+          providerCallId: `provider-${index + 1}`,
+          applicationInvocationId: `un276:0123456789ab:${String(index + 1).padStart(4, "0")}`,
+          name: call.name,
+          capabilityId: search ? "project.search" : call.name,
+          completedAtMs: 2_000 + index,
+          ok: true,
+          mutationApplied: !search,
+          value: search
+            ? { query: call.arguments.query, matches: searchMatches }
+            : { path, sha256: "c".repeat(64), finalized: false },
+          verification: search
+            ? { ok: true, resultCount: 1, digest: `sha256:${"d".repeat(64)}` }
+            : { ok: true, path, sha256: "c".repeat(64) },
+        };
+      });
+      return {
+        runId: "un276-natural-eval-run",
+        routeId: "openai-realtime-direct",
+        taskKind: "safe_local_tools",
+        fixtureId: normalized.fixtureId,
+        sourceAudioStartedAtMs: 500,
+        timeline: normalized.expectedOrderedToolCalls.map((call, index) => {
+          const args = structuredClone(call.arguments);
+          const notes = naturalNotes[index];
+          if (notes === undefined) delete args.notes;
+          else args.notes = notes;
+          return {
+            type: "tool_call_received",
+            atMs: 1_000 + index,
+            callId: `provider-${index + 1}`,
+            tool: call.name,
+            arguments: args,
+          };
+        }),
+        capabilityState: {
+          grantProfileId: "un276-safe-local-v1",
+          executions: [
+            ...providerExecutions,
+            {
+              phase: "application_finalization",
+              providerCallId: null,
+              applicationInvocationId: "un276:0123456789ab:0006",
+              name: "upsert_spending_model_component",
+              capabilityId: "upsert_spending_model_component",
+              completedAtMs: 3_000,
+              ok: true,
+              mutationApplied: true,
+              value: { ...artifact, finalized: true },
+              verification: {
+                ok: true,
+                path: artifact.path,
+                bytes: artifact.bytes,
+                sha256: artifact.sha256,
+                rowCount: artifact.rowCount,
+                digest: artifact.verificationDigest,
+              },
+            },
+          ],
+          session: {
+            workbook: {
+              workbooks: [
+                {
+                  finalized: true,
+                  revision: 6,
+                  rows: normalized.expectedFinalRows.map((row, index) => ({
+                    component: row.component,
+                    costBasis: row.costBasis,
+                    amount: row.amount,
+                    currency: row.currency,
+                    notes: rowNotes[row.component],
+                    structureId: `spending-row-${index + 1}`,
+                  })),
+                },
+              ],
+            },
+          },
+        },
+        communications: [
+          {
+            kind: "acknowledgement",
+            text: "Sure — I'll start the spending-model workbook and keep it current as you settle the numbers.",
+            visible: true,
+            atMs: 1_500,
+          },
+          {
+            kind: "completion",
+            text: `Here is the spending-model workbook: ${artifact.path}. I applied the usage correction and verified the saved file. The latest assumptions are at ${searchMatches[0].path}:${searchMatches[0].lineNumber}.`,
+            verifiedResult: artifact,
+            visible: true,
+            atMs: 3_100,
+          },
+        ],
+        artifact: { ok: true, ...artifact },
+        completion: {
+          inputComplete: true,
+          stopRequested: true,
+          stopped: true,
+          providerClosed: true,
+          communicationsDrained: true,
+          capabilitiesDrained: true,
+          resourcesReleased: true,
+          pendingOperations: 0,
+        },
+        evidence: {
+          class: "real_meet_e2e",
+          claims: { googleMeetTested: true, productionExtensionTested: true, providerTested: true },
+        },
+      };
+    };
+
+    const accepted = evaluateSafeLocalToolsRun(buildRun(), naturalSpendingFixturePlan);
+    assert.equal(accepted.fixtureId, "un276-natural-spending-v1");
+    assert.equal(accepted.fixtureEvidenceClass, "controlled_synthetic_natural_candidate");
+    assert.equal(accepted.diagnosticPass, true);
+    assert.equal(accepted.progressiveTiming.length, 5);
+    // Eligibility is a declared registry property: the owner audible-acceptance
+    // record bound to the attempt-2 hash makes this fixture acceptance-eligible.
+    assert.equal(accepted.milestoneAcceptanceEligible, true);
+    assert.equal(accepted.acceptance.pass, true);
+    assert.match(accepted.acceptance.reason, /acceptance-eligible fixture/);
+    assert.equal(
+      APPROVED_MEETING_FIXTURES["un276-natural-spending-v1"].acceptanceRecord,
+      "work/messages/UN-276-owner-natural-fixture-attempt2-audible-acceptance-20260914T165300Z.json",
+    );
+
+    const missingConcept = buildRun();
+    missingConcept.capabilityState.session.workbook.workbooks[0].rows[1].notes =
+      "Updated on the call.";
+    const missingConceptResult = evaluateSafeLocalToolsRun(
+      missingConcept,
+      naturalSpendingFixturePlan,
+    );
+    assert.equal(missingConceptResult.diagnosticPass, false);
+    assert.equal(
+      missingConceptResult.gates.find((gate) => gate.id === "corrected_workbook_state").pass,
+      false,
+    );
+
+    const missingArgumentConcept = buildRun();
+    missingArgumentConcept.timeline[1].arguments.notes = "Flat monthly.";
+    const missingArgumentConceptResult = evaluateSafeLocalToolsRun(
+      missingArgumentConcept,
+      naturalSpendingFixturePlan,
+    );
+    assert.equal(
+      missingArgumentConceptResult.gates.find((gate) => gate.id === "application_owned_execution")
+        .pass,
+      false,
+    );
+
+    const notesWhereNoneExpected = buildRun();
+    notesWhereNoneExpected.timeline[2].arguments.notes = "Per active user, not per seat.";
+    const notesWhereNoneExpectedResult = evaluateSafeLocalToolsRun(
+      notesWhereNoneExpected,
+      naturalSpendingFixturePlan,
+    );
+    assert.equal(
+      notesWhereNoneExpectedResult.gates.find((gate) => gate.id === "application_owned_execution")
+        .pass,
+      false,
+    );
+
+    // Non-notes arguments stay exact even for the natural fixture.
+    const changedAmount = buildRun();
+    changedAmount.timeline[4].arguments.amount = 18.6;
+    const changedAmountResult = evaluateSafeLocalToolsRun(
+      changedAmount,
+      naturalSpendingFixturePlan,
+    );
+    assert.equal(
+      changedAmountResult.gates.find((gate) => gate.id === "application_owned_execution").pass,
+      false,
+    );
+
+    const heldUntilFinalAnchor = buildRun();
+    heldUntilFinalAnchor.capabilityState.executions[0].completedAtMs = 500 + 106_160.208 + 1;
+    const held = evaluateSafeLocalToolsRun(heldUntilFinalAnchor, naturalSpendingFixturePlan);
+    assert.equal(held.gates.find((gate) => gate.id === "progressive_per_call_timing").pass, false);
+  });
+
+  it("rejects any change to the frozen natural-candidate plan content", () => {
+    const changedTurn = structuredClone(naturalSpendingFixturePlan);
+    changedTurn.renderPlan.turns[2].text = `${changedTurn.renderPlan.turns[2].text} extra`;
+    assert.throws(() => validateSafeLocalToolsFixture(changedTurn), /frozen content/);
+
+    const changedConcepts = structuredClone(naturalSpendingFixturePlan);
+    changedConcepts.expectedFinalRows[1].notesConcepts = ["corrected"];
+    assert.throws(() => validateSafeLocalToolsFixture(changedConcepts), /frozen content/);
+
+    const unknownAlias = structuredClone(naturalSpendingFixturePlan);
+    unknownAlias.applicationContext.assistantAlias = "Sam";
+    assert.throws(() => validateSafeLocalToolsFixture(unknownAlias), /frozen content/);
   });
 
   it("binds exact mono PCM16 WAV bytes and timing to the action fixture", async () => {

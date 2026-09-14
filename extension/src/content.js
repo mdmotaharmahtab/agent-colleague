@@ -41,7 +41,7 @@
   const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
   const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "ef1eaff94f470ce9c534e17d11580aee9ee1c4318d669395b4c859cfa177fc3f";
+    "sha256:" + "bb0a1f25c051710b6f1618a7bf9885bb059625638630d41ad0f2e641ed7b9459";
   const DEV_RELOAD_MARKER = "usefulnote-dev-reload-v1";
   const DEV_RELOAD_DIRECTION_IN = "controller-to-content";
   const DEV_RELOAD_DIRECTION_OUT = "content-to-controller";
@@ -51,7 +51,9 @@
     "DEV_RELOAD_STATUS",
     "DEV_RELOAD_ACTIVATE",
     "DEV_RELOAD_CONFIRM",
+    "DEV_TAB_ACTIVATE",
   ]);
+  const DEV_TAB_ACTIVATE_TARGETS = new Set(["self", "other"]);
   const DEV_RELOAD_ERRORS = new Set([
     "dev_reload_busy",
     "dev_reload_not_available",
@@ -61,6 +63,7 @@
     "dev_reload_activation_busy",
     "dev_reload_activation_expired",
     "dev_reload_activation_missing_or_used",
+    "dev_tab_not_found",
   ]);
   const BRIDGE_MARKER = "usefulnote-meet-audio-bridge-v1";
   const BRIDGE_ACTIVATION_KEY = "usefulnote.meetAudioBridge.v1";
@@ -83,6 +86,8 @@
     "c4e59d3466c2515470a2933e9c7b561a42dc972a9ac1d5ff72e071024c9fc9d8";
   const UN276_SPENDING_FIXTURE_SHA256 =
     "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0";
+  const UN276_NATURAL_SPENDING_FIXTURE_SHA256 =
+    "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2";
   const GENERAL_MEETING_FIXTURE_SHA256 =
     "fd1dc2d97f0da75cd48f9d22aea13e52960177d3bffb33f35fa284a8980fea20";
   const BRIDGE_STATES_FOR_CONTENT = new Set([
@@ -161,6 +166,13 @@
       taskKind: "safe_local_tools",
       label: "Spending diagnostic",
       sha256: UN276_SPENDING_FIXTURE_SHA256,
+    }),
+    // Selectable candidate. Listening QA has not accepted these bytes, so the
+    // diagnostic plan above stays the default safe-local selection.
+    "un276-natural-spending-v1": Object.freeze({
+      taskKind: "safe_local_tools",
+      label: "Natural spending (candidate)",
+      sha256: UN276_NATURAL_SPENDING_FIXTURE_SHA256,
     }),
     "un007-elevenlabs-multiaction-clear-v3-selected": Object.freeze({
       taskKind: GENERAL_MEETING_TASK_KIND,
@@ -366,6 +378,13 @@
         session?.action?.fixtureId || document.getElementById(ACTION_FIXTURE_ID)?.value || "none",
       "data-usefulnote-action-events": String(Math.min(actionEvents, 1000)),
       "data-usefulnote-chat-delivered": String(Math.min(deliveredCommunications, 1000)),
+      "data-usefulnote-communications": (Array.isArray(session?.action?.communications)
+        ? session.action.communications.slice(-12)
+        : []
+      )
+        .map((entry) => `${entry?.kind}:${entry?.status}${entry?.error ? `:${entry.error}` : ""}`)
+        .join("|")
+        .slice(0, 400),
       "data-usefulnote-provider-status": providerStatuses.slice(0, 160) || "none",
       "data-usefulnote-session-present": sessionPresent ? "true" : "false",
       "data-usefulnote-final-events": String(Math.min(finalEvents, 1500)),
@@ -644,6 +663,9 @@
       message.activationToken = response.activationToken;
     }
     if (Number.isSafeInteger(response?.expiresAt)) message.expiresAt = response.expiresAt;
+    if (Number.isSafeInteger(response?.activatedTabId)) {
+      message.activatedTabId = response.activatedTabId;
+    }
     if (Number.isSafeInteger(response?.reloadAfterMs)) {
       message.reloadAfterMs = response.reloadAfterMs;
     }
@@ -657,13 +679,17 @@
 
   function validDevReloadWindowMessage(event) {
     const message = event?.data;
+    // Tab activation is the one development request a Meet pre-join page may
+    // make: Google Meet only finishes joining a visible tab, so a hidden
+    // task tab must be able to front itself before it can be "in a meeting".
+    const preJoinAllowed = message?.type === "DEV_TAB_ACTIVATE";
     if (
       event.source !== window ||
       event.origin !== location.origin ||
       location.origin !== "https://meet.google.com" ||
-      !active ||
+      (!preJoinAllowed && !active) ||
       !currentMeetingCode() ||
-      !Meet.isInMeeting(document) ||
+      (!preJoinAllowed && !Meet.isInMeeting(document)) ||
       !message ||
       message.marker !== DEV_RELOAD_MARKER ||
       message.direction !== DEV_RELOAD_DIRECTION_IN ||
@@ -673,6 +699,7 @@
       return false;
     }
     if (message.type === "DEV_RELOAD_STATUS") return true;
+    if (message.type === "DEV_TAB_ACTIVATE") return DEV_TAB_ACTIVATE_TARGETS.has(message.target);
     if (
       !SOURCE_MARKER_RE.test(message.currentSourceMarker || "") ||
       !SOURCE_MARKER_RE.test(message.targetSourceMarker || "")
@@ -694,7 +721,9 @@
       requestId: request.requestId,
       contentSourceMarker: SOURCE_MARKER,
     };
-    if (request.type !== "DEV_RELOAD_STATUS") {
+    if (request.type === "DEV_TAB_ACTIVATE") {
+      runtimeMessage.target = request.target;
+    } else if (request.type !== "DEV_RELOAD_STATUS") {
       runtimeMessage.currentSourceMarker = request.currentSourceMarker;
       runtimeMessage.targetSourceMarker = request.targetSourceMarker;
     }
@@ -826,10 +855,9 @@
       mode,
       expiresAt: Date.now() + 10 * 60 * 1000,
       meetingPath: location.pathname,
-      maxDurationMs:
-        taskKind === "general_meeting_companion"
-          ? GENERAL_COMPANION_BRIDGE_MAX_DURATION_MS
-          : DEFAULT_BRIDGE_MAX_DURATION_MS,
+      maxDurationMs: ["general_meeting_companion", "safe_local_tools"].includes(taskKind)
+        ? GENERAL_COMPANION_BRIDGE_MAX_DURATION_MS
+        : DEFAULT_BRIDGE_MAX_DURATION_MS,
       taskKind,
       fixtureId,
       ...(mode === "speaker" ? { expectedSha256: sha } : {}),

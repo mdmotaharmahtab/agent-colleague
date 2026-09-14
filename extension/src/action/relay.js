@@ -510,12 +510,23 @@
         transcriptSequence += 1;
         return sequence;
       },
-      communicationDelivered(eventId, deliveredAtMs = clock()) {
+      communicationDelivered(
+        eventId,
+        deliveredAtMs = clock(),
+        { visible = true, reason = null } = {},
+      ) {
         if (!EVENT_ID_RE.test(eventId || "") || deliveredEventIds.has(eventId)) return false;
         if (!Number.isFinite(deliveredAtMs) || deliveredAtMs < 0) {
           throw new TypeError("invalid communication delivery timestamp");
         }
-        send("communication_delivered", { eventId, visible: true, deliveredAtMs });
+        send("communication_delivered", {
+          eventId,
+          visible: visible === true,
+          deliveredAtMs,
+          ...(visible !== true && typeof reason === "string" && reason
+            ? { reason: reason.slice(0, 100) }
+            : {}),
+        });
         deliveredEventIds.add(eventId);
         return true;
       },

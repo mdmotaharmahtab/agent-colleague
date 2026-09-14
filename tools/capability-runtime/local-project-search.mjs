@@ -1,10 +1,42 @@
+/* global process */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const FORBIDDEN_SEGMENTS = new Set([".git", ".local", "node_modules", "outputs", "secrets"]);
+// Extra directories the plain walk skips when neither ripgrep nor Git can scope
+// the search by .gitignore (bundled runtimes and local environments).
+const WALK_SKIP_SEGMENTS = new Set([".tools", ".venv", ".conda", "dist", "coverage", ".cache"]);
+// Bounds for the pure-Node fallback so a missing ripgrep never turns into an
+// unbounded filesystem walk inside a live meeting.
+const FALLBACK_LIMITS = Object.freeze({
+  maxFiles: 6000,
+  maxFileBytes: 512 * 1024,
+  maxTotalBytes: 96 * 1024 * 1024,
+  timeoutMs: 5000,
+});
+const BINARY_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".ico",
+  ".wav",
+  ".mp3",
+  ".pcm16le",
+  ".xlsx",
+  ".zip",
+  ".gz",
+  ".exe",
+  ".dll",
+  ".pdf",
+  ".woff",
+  ".woff2",
+  ".ttf",
+]);
 
 export const PROJECT_SEARCH_DESCRIPTOR = Object.freeze({
   id: "project.search",
@@ -59,6 +91,120 @@ export function parseRipgrepMatches(stdout, { projectRoot, maximum }) {
   return matches;
 }
 
+export function resolveRipgrepExecutable(env = process.env) {
+  const explicit = env.USEFULNOTE_RG_PATH;
+  if (typeof explicit === "string" && explicit.trim()) return explicit.trim();
+  return "rg";
+}
+
+function isBinaryPath(path) {
+  const dot = path.lastIndexOf(".");
+  return dot >= 0 && BINARY_EXTENSIONS.has(path.slice(dot).toLowerCase());
+}
+
+/**
+ * Pure-Node fallback with ripgrep's default semantics for this capability:
+ * case-sensitive fixed-string matching over UTF-8 text files, excluding the
+ * same forbidden directories, returning rg-style JSON match lines.
+ */
+async function listGitScopedFiles(root, signal) {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+        timeout: 4000,
+        windowsHide: true,
+        signal,
+      },
+    );
+    return stdout.split("\u0000").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+export async function runNodeSearch({ projectRoot, query, signal, limits = FALLBACK_LIMITS }) {
+  const root = resolve(projectRoot);
+  const deadline = Date.now() + limits.timeoutMs;
+  const lines = [];
+  let files = 0;
+  let totalBytes = 0;
+  async function scanFile(absolute, relativePath) {
+    if (isBinaryPath(relativePath)) return;
+    let info;
+    try {
+      info = await stat(absolute);
+    } catch {
+      return;
+    }
+    if (!info.isFile() || info.size > limits.maxFileBytes) return;
+    files += 1;
+    totalBytes += info.size;
+    let text;
+    try {
+      text = await readFile(absolute, "utf8");
+    } catch {
+      return;
+    }
+    if (text.includes("\u0000") || !text.includes(query)) return;
+    const fileLines = text.split(/\r?\n/);
+    for (let index = 0; index < fileLines.length; index += 1) {
+      if (fileLines[index].includes(query)) {
+        lines.push(
+          JSON.stringify({
+            type: "match",
+            data: { path: { text: relativePath }, line_number: index + 1 },
+          }),
+        );
+      }
+    }
+  }
+  // Preferred scope: the Git index plus untracked-but-not-ignored files, which
+  // is exactly what ripgrep searches by default.
+  const gitScoped = await listGitScopedFiles(root, signal);
+  if (gitScoped) {
+    for (const candidate of gitScoped) {
+      if (signal?.aborted) throw new Error("search_aborted");
+      if (Date.now() > deadline) break;
+      if (files >= limits.maxFiles || totalBytes >= limits.maxTotalBytes) break;
+      const relativePath = safeRelativePath(root, candidate);
+      if (!relativePath) continue;
+      await scanFile(resolve(root, candidate), relativePath);
+    }
+    return lines.join("\n");
+  }
+  async function walk(directory) {
+    if (signal?.aborted) throw new Error("search_aborted");
+    if (Date.now() > deadline) throw new Error("search_timeout");
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      if (files >= limits.maxFiles || totalBytes >= limits.maxTotalBytes) return;
+      const absolute = join(directory, entry.name);
+      const relativePath = safeRelativePath(root, absolute);
+      if (!relativePath) continue;
+      if (entry.isDirectory()) {
+        if (WALK_SKIP_SEGMENTS.has(entry.name.toLowerCase())) continue;
+        await walk(absolute);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      await scanFile(absolute, relativePath);
+    }
+  }
+  await walk(root);
+  return lines.join("\n");
+}
+
 async function runRipgrep({ projectRoot, query, signal }) {
   const args = [
     "--json",
@@ -80,7 +226,7 @@ async function runRipgrep({ projectRoot, query, signal }) {
     ".",
   ];
   try {
-    const { stdout } = await execFileAsync("rg", args, {
+    const { stdout } = await execFileAsync(resolveRipgrepExecutable(), args, {
       cwd: projectRoot,
       encoding: "utf8",
       maxBuffer: 2 * 1024 * 1024,
@@ -91,6 +237,9 @@ async function runRipgrep({ projectRoot, query, signal }) {
     return stdout;
   } catch (error) {
     if (error?.code === 1) return error.stdout || "";
+    // ripgrep is not installed on every device that runs the prototype. Fall
+    // back to the bounded Node search instead of failing the meeting request.
+    if (error?.code === "ENOENT") return runNodeSearch({ projectRoot, query, signal });
     throw error;
   }
 }

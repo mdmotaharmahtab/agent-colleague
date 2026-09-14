@@ -10,6 +10,7 @@ import { withLifecycleLock } from "./lib/lock.mjs";
 import {
   appendSessionSnapshot,
   assertExtensionInstallProvenance,
+  browserReadinessTimeoutMs,
   browserSummary,
   connectToActive,
   disconnectBrowserWithTimeout,
@@ -96,6 +97,16 @@ const output = await withLifecycleLock(name, "start", async (lock) => {
     },
     stdio: ["ignore", logFd, logFd],
   });
+  // The detached host keeps its parent-side handle while this command runs, so a
+  // host that dies before publishing `running` is reported immediately instead of
+  // being hidden behind the full readiness deadline.
+  let hostExit = null;
+  host.on("error", (error) => {
+    hostExit ??= { code: null, signal: null, errorKind: error?.name || "UnknownError" };
+  });
+  host.on("exit", (code, signal) => {
+    hostExit ??= { code, signal, errorKind: null };
+  });
   let hostIdentity;
   try {
     if (!Number.isSafeInteger(host.pid) || host.pid <= 1) {
@@ -140,7 +151,7 @@ const output = await withLifecycleLock(name, "start", async (lock) => {
     closeSync(logFd);
   }
 
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + browserReadinessTimeoutMs();
   let latestState;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -150,6 +161,7 @@ const output = await withLifecycleLock(name, "start", async (lock) => {
       latestState.launchAttemptId !== attemptId ||
       latestState.lifecycleFence !== lock.token
     ) {
+      if (hostExit) break;
       continue;
     }
     try {
@@ -188,12 +200,22 @@ const output = await withLifecycleLock(name, "start", async (lock) => {
   const pendingAttempt = {
     ...(latestState?.launchAttemptId === attemptId ? latestState : attempt),
     lifecycleFence: lock.token,
-    status: "host_pending",
+    status: hostExit ? "host_exited" : "host_pending",
     hostPid: host.pid,
+    ...(hostExit ? { hostExitCode: hostExit.code, hostExitSignal: hostExit.signal } : {}),
+    ...(hostExit?.errorKind ? { hostSpawnErrorKind: hostExit.errorKind } : {}),
     readinessTimedOutAt: new Date().toISOString(),
   };
-  await appendSessionSnapshot(pendingAttempt, "readiness-timeout", name);
-  throw new Error(`Tracked browser host ${host.pid} did not become ready; inspect the launch log.`);
+  await appendSessionSnapshot(
+    pendingAttempt,
+    hostExit ? "host-exited-before-ready" : "readiness-timeout",
+    name,
+  );
+  throw new Error(
+    hostExit
+      ? `Tracked browser host ${host.pid} exited (code ${hostExit.code}, signal ${hostExit.signal}) before publishing a ready session; inspect ${runtime.launchLog}.`
+      : `Tracked browser host ${host.pid} did not become ready within ${browserReadinessTimeoutMs()} ms; inspect ${runtime.launchLog}.`,
+  );
 });
 
 printJson(output);

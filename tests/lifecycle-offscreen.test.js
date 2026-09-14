@@ -398,6 +398,7 @@ describe("offscreen capture lifecycle", () => {
     expect(harness.actionClient.communicationDelivered).toHaveBeenCalledWith(
       "communication-1",
       1300,
+      { visible: true },
     );
     await expect(
       harness.dispatch({ target: "offscreen", type: "STOP", sessionId: "session-current" }),

@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises";
 import {
   constants as fsConstants,
+  existsSync,
   lstatSync,
   readlinkSync,
   readdirSync,
@@ -1093,10 +1094,81 @@ export function safeArtifactName(value, fallback = "screenshot") {
   return clean.toLowerCase().endsWith(".png") ? clean : `${clean}.png`;
 }
 
+// Windows process start ticks come from a short-lived PowerShell child. Starting
+// powershell.exe on Windows costs well over a second even when idle, and
+// several seconds while Chrome is cold-launching, so a tight single-shot timeout
+// turned an available fact into `process_identity_unavailable` and failed the
+// launch, stop, and state-publication paths closed. Keep the same verification and
+// the same fail-closed outcome, but give the probe a realistic budget, retry a
+// transient failure, and never re-probe this process's own immutable identity.
+const defaultProcessIdentityTimeoutMs = 15_000;
+const defaultProcessIdentityAttempts = 3;
+
+function boundedEnvInteger(variable, fallback, minimum, maximum) {
+  const raw = process.env[variable];
+  if (typeof raw !== "string" || !/^\d{1,9}$/.test(raw.trim())) return fallback;
+  return Math.min(Math.max(Number(raw.trim()), minimum), maximum);
+}
+
+export function processIdentityTimeoutMs() {
+  return boundedEnvInteger(
+    "USEFULNOTE_PROCESS_IDENTITY_TIMEOUT_MS",
+    defaultProcessIdentityTimeoutMs,
+    1_000,
+    120_000,
+  );
+}
+
+// The host must cold-start Chrome, verify identities, install the production
+// extension, and wait for its service worker before it publishes `running`. Thirty
+// seconds was below the observed cost of that sequence on the test machine.
+export function browserReadinessTimeoutMs() {
+  return boundedEnvInteger("USEFULNOTE_BROWSER_READY_TIMEOUT_MS", 90_000, 5_000, 600_000);
+}
+
+export function processIdentityAttempts() {
+  return boundedEnvInteger(
+    "USEFULNOTE_PROCESS_IDENTITY_ATTEMPTS",
+    defaultProcessIdentityAttempts,
+    1,
+    10,
+  );
+}
+
+function windowsPowerShellPath() {
+  const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT;
+  if (typeof systemRoot !== "string" || !systemRoot.trim()) return "powershell.exe";
+  // Resolving the absolute interpreter keeps the probe identical whether the
+  // command was started from PowerShell, Git Bash, or npm, whose PATH values differ.
+  const absolute = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return existsSync(absolute) ? absolute : "powershell.exe";
+}
+
+export function classifyProcessIdentityFailure(error) {
+  if (error?.killed === true || error?.code === "ETIMEDOUT") return "process_identity_timeout";
+  if (error?.code === "ENOENT") return "process_identity_tool_missing";
+  return "process_identity_unavailable";
+}
+
+let selfProcessIdentity = null;
+
+export function resetSelfProcessIdentityCache() {
+  selfProcessIdentity = null;
+}
+
+function rememberSelfProcessIdentity(identity) {
+  // A live process cannot change its own start time, and its PID cannot be reused
+  // while it is still running, so caching only this process's own observation adds
+  // no ambiguity while removing the most frequent probe.
+  if (identity.pid === process.pid && identity.alive === true) selfProcessIdentity = identity;
+  return identity;
+}
+
 export async function inspectProcessIdentity(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 1) {
     return { pid, alive: null, reason: "invalid_pid" };
   }
+  if (pid === process.pid && selfProcessIdentity) return { ...selfProcessIdentity };
   if (process.platform === "win32") {
     const script = [
       "$ErrorActionPreference = 'Stop'",
@@ -1104,28 +1176,38 @@ export async function inspectProcessIdentity(pid) {
       "if ($null -eq $target) { [Console]::Out.Write('process_absent'); exit 0 }",
       "[Console]::Out.Write($target.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture))",
     ].join("; ");
-    try {
-      const { stdout } = await execFileAsync(
-        "powershell.exe",
-        ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-        {
-          encoding: "utf8",
-          env: { ...process.env, USEFULNOTE_INSPECT_PID: String(pid) },
-          maxBuffer: 4_096,
-          shell: false,
-          timeout: 3_000,
-          windowsHide: true,
-        },
-      );
-      const value = stdout.trim();
-      if (value === "process_absent") return { pid, alive: false, reason: "process_absent" };
-      if (!/^\d+$/.test(value)) {
-        return { pid, alive: null, reason: "unparseable_process_identity" };
+    const command = windowsPowerShellPath();
+    const attempts = processIdentityAttempts();
+    let reason = "process_identity_unavailable";
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
       }
-      return { pid, alive: true, startTicks: value };
-    } catch {
-      return { pid, alive: null, reason: "process_identity_unavailable" };
+      try {
+        const { stdout } = await execFileAsync(
+          command,
+          ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+          {
+            encoding: "utf8",
+            env: { ...process.env, USEFULNOTE_INSPECT_PID: String(pid) },
+            maxBuffer: 4_096,
+            shell: false,
+            timeout: processIdentityTimeoutMs(),
+            windowsHide: true,
+          },
+        );
+        const value = stdout.trim();
+        if (value === "process_absent") return { pid, alive: false, reason: "process_absent" };
+        if (!/^\d+$/.test(value)) {
+          return { pid, alive: null, reason: "unparseable_process_identity" };
+        }
+        return rememberSelfProcessIdentity({ pid, alive: true, startTicks: value });
+      } catch (error) {
+        reason = classifyProcessIdentityFailure(error);
+        if (reason === "process_identity_tool_missing") break;
+      }
     }
+    return { pid, alive: null, reason };
   }
   try {
     const value = await readFile(`/proc/${pid}/stat`, "utf8");
@@ -1139,12 +1221,12 @@ export async function inspectProcessIdentity(pid) {
     if (closeParen < 0 || !processState || !/^\d+$/.test(startTicks || "")) {
       return { pid, alive: null, reason: "unparseable_process_identity" };
     }
-    return {
+    return rememberSelfProcessIdentity({
       pid,
       alive: processState !== "Z",
       processState,
       startTicks,
-    };
+    });
   } catch (error) {
     if (error?.code === "ENOENT") return { pid, alive: false, reason: "process_absent" };
     return { pid, alive: null, reason: "process_identity_unavailable" };

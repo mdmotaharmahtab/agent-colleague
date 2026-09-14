@@ -3,9 +3,14 @@ import { resolve } from "node:path";
 import { describe, it } from "node:test";
 
 import { createCapabilityRegistry } from "../tools/capability-runtime/registry.mjs";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+
 import {
   parseRipgrepMatches,
   registerProjectSearch,
+  resolveRipgrepExecutable,
+  runNodeSearch,
 } from "../tools/capability-runtime/local-project-search.mjs";
 
 const projectRoot = resolve(import.meta.dirname, "..");
@@ -67,5 +72,32 @@ describe("UN-276 read-only project search capability", () => {
     assert.deepEqual(result.value.matches, [{ path: "notes/item-007.json", lineNumber: 2 }]);
     assert.equal(result.verification.ok, true);
     assert.match(result.verification.digest, /^sha256:[a-f0-9]{64}$/);
+  });
+
+  it("falls back to a bounded pure-Node fixed-string search with ripgrep-shaped matches", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), "un276-search-"));
+    await mkdir(resolve(root, "docs"), { recursive: true });
+    await mkdir(resolve(root, "secrets"), { recursive: true });
+    await writeFile(
+      resolve(root, "docs", "plan.md"),
+      "intro\nlatest spending model assumptions here\nSpending Model Assumptions upper\n",
+    );
+    await writeFile(
+      resolve(root, "secrets", "key.txt"),
+      "latest spending model assumptions must never match\n",
+    );
+    await writeFile(
+      resolve(root, "image.png"),
+      "latest spending model assumptions inside binary\n",
+    );
+    const stdout = await runNodeSearch({ projectRoot: root, query: "spending model assumptions" });
+    assert.deepEqual(parseRipgrepMatches(stdout, { projectRoot: root, maximum: 10 }), [
+      { path: "docs/plan.md", lineNumber: 2 },
+    ]);
+    assert.equal(resolveRipgrepExecutable({}), "rg");
+    assert.equal(
+      resolveRipgrepExecutable({ USEFULNOTE_RG_PATH: " C:/tools/rg.exe " }),
+      "C:/tools/rg.exe",
+    );
   });
 });

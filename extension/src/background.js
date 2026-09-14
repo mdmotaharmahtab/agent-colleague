@@ -21,7 +21,11 @@ const BRIDGE_SEQUENCE_PERSIST_INTERVAL = 32;
 // finalization budget. Keep a small bounded envelope for its response and
 // pending Meet-chat delivery without changing the provider's own limit.
 const GENERAL_MEETING_STOP_TIMEOUT_MS = 125000;
-const ACTION_CHAT_TIMEOUT_MS = 5000;
+const SAFE_LOCAL_STOP_TIMEOUT_MS = 250000;
+// Posting into Meet chat waits for the panel to open and for the message to
+// appear (up to ~8 s in content.js), and a hidden tab throttles that work.
+// The sidecar waits 15 s for the delivery receipt, so 12 s leaves room for it.
+const ACTION_CHAT_TIMEOUT_MS = 12000;
 const ACTION_RECEIPT_TIMEOUT_MS = 2500;
 const AUDIO_CHECK_TIMEOUT_MS = 6000;
 const VALID_ENGINES = new Set(["deepgram", "assemblyai", "openai"]);
@@ -47,6 +51,8 @@ const DEV_ACTIVATION_NON_ACTION_URL =
   "http://127.0.0.1:43128/v1/approved-activation-non-action-fixture.wav";
 const DEV_UN276_SPENDING_FIXTURE_URL =
   "http://127.0.0.1:43128/v1/approved-un276-spending-fixture.wav";
+const DEV_UN276_NATURAL_SPENDING_FIXTURE_URL =
+  "http://127.0.0.1:43128/v1/approved-un276-natural-spending-fixture.wav";
 const DEV_GENERAL_MEETING_FIXTURE_URL =
   "http://127.0.0.1:43128/v1/approved-general-meeting-fixture.wav";
 const DEV_RELOAD_BROKER_ALARM = "usefulnote-development-reload";
@@ -118,14 +124,89 @@ const SUMMARY_ALLOWED_CALLS = Object.freeze([
 const SAFE_LOCAL_TASK_KIND = "safe_local_tools";
 const SAFE_LOCAL_WORKBOOK_TOOL = "upsert_spending_model_component";
 const SAFE_LOCAL_SEARCH_TOOL = "search_project_files";
+// Spreadsheet work now goes through a general Excel-plugin style toolset; the
+// legacy component tool stays accepted so earlier evidence and tests still parse.
+const SAFE_LOCAL_WRITE_TOOL_NAMES = new Set(["create_workbook", "write_rows", SAFE_LOCAL_WORKBOOK_TOOL]);
+
+function isSafeLocalWriteTool(name) {
+  return typeof name === "string" && SAFE_LOCAL_WRITE_TOOL_NAMES.has(name);
+}
 const SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE = /^un276:[a-f0-9]{12}:\d{4}$/;
 const UN276_SPENDING_FIXTURE_ID = "un276-spending-model-plan-v1";
 const UN276_SPENDING_FIXTURE_SHA256 =
   "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0";
-const UN276_SPENDING_DECISION_ANCHOR = Object.freeze({ endMs: 106696.5 });
+// Offsets from the first audible source sample (the SAPI WAV has a 650 ms
+// lead-in). Each progressive anchor gates only its own ordinal tool call; the
+// aggregate endMs marks the final correction-and-share request.
+const UN276_SPENDING_DECISION_ANCHOR = Object.freeze({
+  endMs: 106046.5,
+  progressive: Object.freeze([
+    Object.freeze({ id: "search-request", tool: "search_project_files", endMs: 21579.875 }),
+    Object.freeze({
+      id: "base-platform-commit",
+      tool: "write_rows",
+      endMs: 39147.5,
+    }),
+    Object.freeze({
+      id: "usage-initial-commit",
+      tool: "write_rows",
+      endMs: 44960.375,
+    }),
+    Object.freeze({
+      id: "implementation-commit",
+      tool: "write_rows",
+      endMs: 59803.188,
+    }),
+    Object.freeze({
+      id: "usage-final-correction-and-share",
+      tool: "write_rows",
+      endMs: 106046.5,
+    }),
+  ]),
+});
 const UN276_SPENDING_APPLICATION_CONTEXT = Object.freeze({
   meetingDate: "2026-09-13",
   participantNames: Object.freeze(["Maya", "Jon", "Priya"]),
+});
+// Natural John-alias spending candidate (attempt 2 of the rendered fixture).
+// Perceptual listening QA rejected these bytes (overallRealism 6.0), so the
+// contract only makes the candidate selectable and runnable; it is not
+// milestone acceptance evidence and the SAPI plan stays the default selection.
+const UN276_NATURAL_SPENDING_FIXTURE_ID = "un276-natural-spending-v1";
+const UN276_NATURAL_SPENDING_FIXTURE_SHA256 =
+  "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2";
+// WAV-relative alignment anchors minus the measured 94.792 ms lead-in, because
+// the sidecar measures every anchor from the first audible source sample.
+const UN276_NATURAL_SPENDING_DECISION_ANCHOR = Object.freeze({
+  endMs: 106160.208,
+  progressive: Object.freeze([
+    Object.freeze({ id: "search-request", tool: "search_project_files", endMs: 19700.208 }),
+    Object.freeze({
+      id: "base-platform-commit",
+      tool: "write_rows",
+      endMs: 45440.208,
+    }),
+    Object.freeze({
+      id: "usage-initial-commit",
+      tool: "write_rows",
+      endMs: 55280.208,
+    }),
+    Object.freeze({
+      id: "implementation-commit",
+      tool: "write_rows",
+      endMs: 72700.208,
+    }),
+    Object.freeze({
+      id: "usage-final-correction-and-share",
+      tool: "write_rows",
+      endMs: 106160.208,
+    }),
+  ]),
+});
+const UN276_NATURAL_SPENDING_APPLICATION_CONTEXT = Object.freeze({
+  meetingDate: "2026-09-14",
+  participantNames: Object.freeze(["Maya", "Priya", "John"]),
+  assistantAlias: "John",
 });
 const GENERAL_MEETING_TASK_KIND = "general_meeting_companion";
 const GENERAL_MEETING_FIXTURE_ID = "un007-elevenlabs-multiaction-clear-v3-selected";
@@ -292,6 +373,15 @@ const ACTION_FIXTURE_CONTRACTS = Object.freeze({
     allowedCalls: Object.freeze([]),
     applicationContext: UN276_SPENDING_APPLICATION_CONTEXT,
   }),
+  [UN276_NATURAL_SPENDING_FIXTURE_ID]: Object.freeze({
+    taskKind: SAFE_LOCAL_TASK_KIND,
+    fixtureUrl: DEV_UN276_NATURAL_SPENDING_FIXTURE_URL,
+    fixtureSha256: UN276_NATURAL_SPENDING_FIXTURE_SHA256,
+    fixtureId: UN276_NATURAL_SPENDING_FIXTURE_ID,
+    decisionAnchor: UN276_NATURAL_SPENDING_DECISION_ANCHOR,
+    allowedCalls: Object.freeze([]),
+    applicationContext: UN276_NATURAL_SPENDING_APPLICATION_CONTEXT,
+  }),
   [GENERAL_MEETING_FIXTURE_ID]: Object.freeze({
     taskKind: GENERAL_MEETING_TASK_KIND,
     fixtureUrl: DEV_GENERAL_MEETING_FIXTURE_URL,
@@ -309,7 +399,13 @@ const ACTION_COMMUNICATION_KINDS = new Set([
   "completion",
   "failure",
   "update",
+  // John's own short replies and the application's per-write confirmations.
+  "remark",
+  "progress",
 ]);
+const SAFE_LOCAL_REMARK_MAX_CHARACTERS = 600;
+const SAFE_LOCAL_REMARK_MIN_INTERVAL_MS = 1500;
+const SAFE_LOCAL_REMARK_LIMIT = 60;
 const ACTION_EVENT_LIMIT = 256;
 const ACTION_COMMUNICATION_LIMIT = 64;
 const ACTION_EVENT_ID_LIMIT = 512;
@@ -342,7 +438,7 @@ const BRIDGE_STATES = new Set([
 const TERMINAL_BRIDGE_STATES = new Set(["complete", "error", "cleaned"]);
 const ACTIVE_AUDIO_CHECK_STATUSES = new Set(["starting", "running", "stopping"]);
 const SOURCE_MARKER =
-  "sha256:" + "ef1eaff94f470ce9c534e17d11580aee9ee1c4318d669395b4c859cfa177fc3f";
+  "sha256:" + "bb0a1f25c051710b6f1618a7bf9885bb059625638630d41ad0f2e641ed7b9459";
 const SOURCE_MARKER_RE = /^sha256:[a-f0-9]{64}$/;
 const DEV_RELOAD_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const DEV_RELOAD_ACTIVATION_TTL_MS = 8000;
@@ -383,7 +479,10 @@ function now() {
 
 function sessionStopTimeoutMs(session) {
   if (session?.mode !== "action") return STOP_TIMEOUT_MS;
-  return session.action?.taskKind === GENERAL_MEETING_TASK_KIND
+  if (session.action?.taskKind === SAFE_LOCAL_TASK_KIND) return SAFE_LOCAL_STOP_TIMEOUT_MS;
+  // Safe local tools reconcile application-owned end-of-input work during Stop,
+  // so they need the same long drain window the general companion already gets.
+  return [GENERAL_MEETING_TASK_KIND, SAFE_LOCAL_TASK_KIND].includes(session.action?.taskKind)
     ? GENERAL_MEETING_STOP_TIMEOUT_MS
     : ACTION_STOP_TIMEOUT_MS;
 }
@@ -521,12 +620,125 @@ function freshActionState(
     events: [],
     communications: [],
     seenEventIds: [],
+    receipts: freshActionReceipts(),
     snapshot: null,
     completion: null,
     committedAtMs: null,
     error: null,
-    counters: { events: 0, communications: 0, delivered: 0, duplicates: 0 },
+    counters: { events: 0, communications: 0, delivered: 0, duplicates: 0, remarks: 0 },
   };
+}
+
+// Verified tool receipts must outlive the bounded event window. A real meeting
+// relays far more than ACTION_EVENT_LIMIT events between the early project
+// search and the completion message that has to cite it, so the receipts the
+// completion gates depend on are retained separately from the event log.
+const ACTION_RECEIPT_LIMIT = 32;
+
+function freshActionReceipts() {
+  return { toolCalls: [], searches: [], finalizations: [] };
+}
+
+function normalizeActionReceipts(raw) {
+  const receipts = freshActionReceipts();
+  if (!raw || typeof raw !== "object") return receipts;
+  if (Array.isArray(raw.toolCalls)) {
+    receipts.toolCalls = raw.toolCalls
+      .filter((id) => typeof id === "string" && id.length > 0 && id.length <= 200)
+      .slice(-ACTION_RECEIPT_LIMIT);
+  }
+  if (Array.isArray(raw.searches)) {
+    receipts.searches = raw.searches
+      .filter(
+        (entry) =>
+          entry &&
+          typeof entry === "object" &&
+          SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE.test(entry.applicationInvocationId || "") &&
+          validSafeLocalSearchMatches(entry.matches) &&
+          entry.resultCount === entry.matches.length &&
+          /^sha256:[a-f0-9]{64}$/.test(entry.digest || ""),
+      )
+      .slice(-ACTION_RECEIPT_LIMIT)
+      .map((entry) => ({
+        applicationInvocationId: entry.applicationInvocationId,
+        matches: cloneActionContractValue(entry.matches),
+        resultCount: entry.resultCount,
+        digest: entry.digest,
+      }));
+  }
+  if (Array.isArray(raw.finalizations)) {
+    receipts.finalizations = raw.finalizations
+      .map((entry) => boundedActionPayload(entry, 4000, 8))
+      .filter((entry) => isSafeLocalFinalizationEvent(entry))
+      .slice(-ACTION_RECEIPT_LIMIT);
+  }
+  return receipts;
+}
+
+function isSafeLocalFinalizationEvent(event) {
+  return Boolean(
+    event &&
+    typeof event === "object" &&
+    event.type === "tool_execution" &&
+    event.source === "application_finalization" &&
+    isSafeLocalWriteTool(event.name) &&
+    SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE.test(event.applicationInvocationId || "") &&
+    event.mutationApplied === true &&
+    Number.isFinite(event.committedAtMs) &&
+    event.resultCode === "capability_verified" &&
+    event.verification?.ok === true,
+  );
+}
+
+function verifiedSearchReceiptFromProvider(data) {
+  const execution = data?.execution;
+  const result = execution?.result;
+  const value = result?.value;
+  const verification = result?.verification;
+  if (
+    data?.type === "tool.result.sent" &&
+    data.name === SAFE_LOCAL_SEARCH_TOOL &&
+    execution?.ok === true &&
+    execution.mutationApplied === false &&
+    result?.code === "capability_verified" &&
+    result.capabilityId === "project.search" &&
+    SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE.test(result.applicationInvocationId || "") &&
+    validSafeLocalSearchMatches(value?.matches) &&
+    verification?.ok === true &&
+    verification.resultCount === value.matches.length &&
+    /^sha256:[a-f0-9]{64}$/.test(verification.digest || "")
+  ) {
+    return {
+      applicationInvocationId: result.applicationInvocationId,
+      matches: cloneActionContractValue(value.matches),
+      resultCount: verification.resultCount,
+      digest: verification.digest,
+    };
+  }
+  return null;
+}
+
+function retainActionReceipts(action, record) {
+  const event = record?.event;
+  if (!event || typeof event !== "object") return;
+  if (!action.receipts) action.receipts = freshActionReceipts();
+  if (event.type === "provider") {
+    const data = event.data;
+    const callId = data?.type === "tool.call.completed" ? data.correlation?.callId : null;
+    if (typeof callId === "string" && callId) {
+      boundedPush(action.receipts.toolCalls, callId.slice(0, 200), ACTION_RECEIPT_LIMIT);
+    }
+    const search = verifiedSearchReceiptFromProvider(data);
+    if (search) boundedPush(action.receipts.searches, search, ACTION_RECEIPT_LIMIT);
+    return;
+  }
+  if (isSafeLocalFinalizationEvent(event)) {
+    boundedPush(
+      action.receipts.finalizations,
+      boundedActionPayload(event, 4000, 8),
+      ACTION_RECEIPT_LIMIT,
+    );
+  }
 }
 
 function normalizeActionState(raw) {
@@ -617,6 +829,7 @@ function normalizeActionState(raw) {
     ? boundedActionPayload(raw.completion, 16000, actionPayloadDepth(taskKind))
     : null;
   action.committedAtMs = Number.isFinite(raw.committedAtMs) ? raw.committedAtMs : null;
+  action.receipts = normalizeActionReceipts(raw.receipts);
   action.error = typeof raw.error === "string" ? raw.error.slice(0, 500) : null;
   action.counters = {
     events: Number.isSafeInteger(raw.counters?.events) ? raw.counters.events : action.events.length,
@@ -627,6 +840,7 @@ function normalizeActionState(raw) {
       ? raw.counters.delivered
       : action.communications.filter((entry) => entry.status === "delivered").length,
     duplicates: Number.isSafeInteger(raw.counters?.duplicates) ? raw.counters.duplicates : 0,
+    remarks: Number.isSafeInteger(raw.counters?.remarks) ? raw.counters.remarks : 0,
   };
   return action;
 }
@@ -992,6 +1206,59 @@ function validDevReloadBase(message) {
     DEV_RELOAD_REQUEST_ID_RE.test(message?.requestId || "") &&
     message.contentSourceMarker === SOURCE_MARKER,
   );
+}
+
+// Development-only tab control. Google Meet only finishes joining a visible
+// tab and the external browser tools cannot front a tab, so a task-owned Meet
+// tab may ask the extension to activate itself or the other UsefulNote tab
+// in the same meeting and window. Nothing outside the sender's meeting is
+// ever touched.
+const DEV_TAB_ACTIVATE_TARGETS = new Set(["self", "other"]);
+
+async function activateDevTab(message, sender) {
+  const identity = devReloadSenderIdentity(sender);
+  if (
+    !identity.ok ||
+    !validDevReloadBase(message) ||
+    !DEV_TAB_ACTIVATE_TARGETS.has(message.target)
+  ) {
+    return { ok: false, error: "dev_reload_invalid_request" };
+  }
+  const development = await requireDevelopmentInstall();
+  if (!development.ok) return development;
+  let target = sender.tab;
+  if (message.target === "other") {
+    let candidates = [];
+    try {
+      candidates = await chrome.tabs.query({ url: "https://meet.google.com/*" });
+    } catch {
+      return { ok: false, error: "dev_tab_not_found" };
+    }
+    const meetingCode = Meet.getMeetingCode(sender.tab.url);
+    target =
+      candidates.find(
+        (tab) =>
+          tab?.id !== sender.tab.id &&
+          (sender.tab.windowId === undefined || tab.windowId === sender.tab.windowId) &&
+          typeof tab.url === "string" &&
+          Meet.getMeetingCode(tab.url) === meetingCode,
+      ) || null;
+    if (!target) return { ok: false, error: "dev_tab_not_found" };
+  }
+  try {
+    await chrome.tabs.update(target.id, { active: true });
+    if (chrome.windows?.update && Number.isSafeInteger(target.windowId)) {
+      await chrome.windows.update(target.windowId, { focused: true });
+    }
+  } catch {
+    return { ok: false, error: "dev_tab_not_found" };
+  }
+  return {
+    ok: true,
+    backgroundSourceMarker: SOURCE_MARKER,
+    activatedTabId: target.id,
+    activatedTarget: message.target,
+  };
 }
 
 function randomHex(byteLength) {
@@ -1715,7 +1982,25 @@ async function registerBridgePage(payload, sender) {
   const otherForTab = [...bridgeRuns.values()].find(
     (run) => run.runId !== payload.runId && run.tabId === identity.tabId,
   );
-  if (otherForTab) return { ok: false, error: "bridge_tab_busy" };
+  if (otherForTab) {
+    // Preparing a fixture role reloads the tab, so a second announcement from
+    // the same tab means the earlier run's page is gone. Keep the busy guard
+    // only while that run still owns a live capture/action session; otherwise
+    // release the superseded record (restoring any speaker mute it owns) so the
+    // new role replaces it cleanly instead of being refused forever.
+    await ensureRecovered();
+    const currentSession = await sessionSnapshot();
+    const ownsLiveSession = Boolean(
+      SttState.isActiveStatus(currentSession.status) &&
+      currentSession.bridgeRunId === otherForTab.runId &&
+      currentSession.tabId === otherForTab.tabId,
+    );
+    if (ownsLiveSession) return { ok: false, error: "bridge_tab_busy" };
+    const superseded = await releaseBridgeRun(otherForTab.runId, "bridge_run_superseded", {
+      sendControl: false,
+    });
+    if (!superseded.ok) return { ok: false, error: "bridge_tab_busy" };
+  }
   const run = existing || {
     runId: payload.runId,
     mode: payload.mode,
@@ -2903,11 +3188,9 @@ function isAllowedVerifiedResult(action, value, intent = null) {
     if (intent === SAFE_LOCAL_SEARCH_TOOL) {
       return isVerifiedSafeLocalSearchResult(action, value);
     }
-    return (
-      intent === SAFE_LOCAL_WORKBOOK_TOOL &&
-      isVerifiedSafeLocalWorkbookResult(action, value) &&
-      Boolean(verifiedSafeLocalSearchExecution(action, { requireMatch: true }))
-    );
+    // The finalization receipt is the proof; a search is not required for a
+    // spreadsheet-only meeting (independent review, 2026-09-14).
+    return isSafeLocalWriteTool(intent) && isVerifiedSafeLocalWorkbookResult(action, value);
   }
   if (contract?.taskKind === GENERAL_MEETING_TASK_KIND) {
     const expected = contract.allowedCalls.find(
@@ -2952,32 +3235,19 @@ function validSafeLocalSearchMatches(value, { requireMatch = false } = {}) {
 }
 
 function verifiedSafeLocalSearchExecution(action, { requireMatch = false } = {}) {
-  for (const record of [...action.events].reverse()) {
-    const data = record?.event?.type === "provider" ? record.event.data : null;
-    const execution = data?.execution;
-    const result = execution?.result;
-    const value = result?.value;
-    const verification = result?.verification;
-    if (
-      data?.type === "tool.result.sent" &&
-      data.name === SAFE_LOCAL_SEARCH_TOOL &&
-      execution?.ok === true &&
-      execution.mutationApplied === false &&
-      result?.code === "capability_verified" &&
-      result.capabilityId === "project.search" &&
-      SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE.test(result.applicationInvocationId || "") &&
-      validSafeLocalSearchMatches(value?.matches, { requireMatch }) &&
-      verification?.ok === true &&
-      verification.resultCount === value.matches.length &&
-      /^sha256:[a-f0-9]{64}$/.test(verification.digest || "")
-    ) {
-      return {
-        applicationInvocationId: result.applicationInvocationId,
-        matches: cloneActionContractValue(value.matches),
-        resultCount: verification.resultCount,
-        digest: verification.digest,
-      };
+  const accepted = (receipt) => receipt && (!requireMatch || receipt.matches.length > 0);
+  for (const receipt of [...(action.receipts?.searches || [])].reverse()) {
+    if (accepted(receipt)) {
+      return { ...receipt, matches: cloneActionContractValue(receipt.matches) };
     }
+  }
+  // Fallback for action state recorded before the receipts ledger existed.
+  for (const record of [...action.events].reverse()) {
+    const receipt =
+      record?.event?.type === "provider"
+        ? verifiedSearchReceiptFromProvider(record.event.data)
+        : null;
+    if (accepted(receipt)) return receipt;
   }
   return null;
 }
@@ -3007,19 +3277,30 @@ function safeLocalCompletionRequiresMutation(action, intent) {
   return action?.taskKind !== SAFE_LOCAL_TASK_KIND || intent !== SAFE_LOCAL_SEARCH_TOOL;
 }
 
-function groundSafeLocalWorkbookCompletion(action, communication) {
-  if (
-    action?.taskKind !== SAFE_LOCAL_TASK_KIND ||
-    communication?.kind !== "completion" ||
-    communication.intent !== SAFE_LOCAL_WORKBOOK_TOOL
-  ) {
-    return communication;
+function safeLocalCompletionRefusal(action, event) {
+  const intent = event?.intent;
+  if (safeLocalCompletionRequiresMutation(action, intent) && !Number.isFinite(action?.committedAtMs)) {
+    return "no_commit";
   }
-  const search = verifiedSafeLocalSearchExecution(action, { requireMatch: true });
-  if (!search) return communication;
-  const first = search.matches[0];
-  communication.text = `${communication.text} I also checked the current project and found the latest assumptions at ${first.path}:${first.lineNumber}.`;
-  return communication;
+  const contract = actionTaskContract(action?.taskKind, action?.fixtureId);
+  if (contract?.taskKind === SAFE_LOCAL_TASK_KIND && intent !== SAFE_LOCAL_SEARCH_TOOL) {
+    if (!isSafeLocalWriteTool(intent)) return "intent";
+    if (!isVerifiedSafeLocalWorkbookResult(action, event?.verifiedResult)) {
+      const value = event?.verifiedResult;
+      const shapeOnly =
+        value &&
+        typeof value === "object" &&
+        JSON.stringify(Object.keys(value).sort()) ===
+          JSON.stringify(["bytes", "path", "revision", "rowCount", "sha256", "verificationDigest"]);
+      return shapeOnly ? "finalization_receipt" : "verified_result_shape";
+    }
+  }
+  return isAllowedVerifiedResult(action, event?.verifiedResult, intent) ? null : "verified_result";
+}
+
+function completionRefusalError(action, event) {
+  const reason = safeLocalCompletionRefusal(action, event);
+  return reason ? `completion_before_commit:${reason}` : "completion_before_commit";
 }
 
 function isVerifiedSafeLocalWorkbookResult(action, value) {
@@ -3049,37 +3330,41 @@ function isVerifiedSafeLocalWorkbookResult(action, value) {
   ) {
     return false;
   }
-  return action.events.some((record) => {
-    const event = record?.event;
+  const matchesFinalization = (event) => {
     const verification = event?.verification;
     return Boolean(
-      event?.type === "tool_execution" &&
-      event.source === "application_finalization" &&
-      event.name === SAFE_LOCAL_WORKBOOK_TOOL &&
-      SAFE_LOCAL_APPLICATION_INVOCATION_ID_RE.test(event.applicationInvocationId || "") &&
-      event.mutationApplied === true &&
-      Number.isFinite(event.committedAtMs) &&
-      event.resultCode === "capability_verified" &&
-      verification?.ok === true &&
+      isSafeLocalFinalizationEvent(event) &&
       verification.path === value.path &&
       verification.bytes === value.bytes &&
       verification.sha256 === value.sha256 &&
       verification.rowCount === value.rowCount &&
       verification.digest === value.verificationDigest,
     );
-  });
-}
-
-function hasToolReceipt(action, callId) {
-  return action.events.some(
-    (record) =>
-      record?.event?.type === "provider" &&
-      record.event.data?.type === "tool.call.completed" &&
-      record.event.data?.correlation?.callId === callId,
+  };
+  return (
+    (action.receipts?.finalizations || []).some(matchesFinalization) ||
+    action.events.some((record) => matchesFinalization(record?.event))
   );
 }
 
-async function sendActionDeliveryReceipt(sessionId, eventId, deliveredAtMs) {
+function hasToolReceipt(action, callId) {
+  return (
+    (action.receipts?.toolCalls || []).includes(callId) ||
+    action.events.some(
+      (record) =>
+        record?.event?.type === "provider" &&
+        record.event.data?.type === "tool.call.completed" &&
+        record.event.data?.correlation?.callId === callId,
+    )
+  );
+}
+
+async function sendActionDeliveryReceipt(
+  sessionId,
+  eventId,
+  deliveredAtMs,
+  { visible = true, reason = null } = {},
+) {
   let response;
   try {
     response = await withTimeout(
@@ -3089,6 +3374,8 @@ async function sendActionDeliveryReceipt(sessionId, eventId, deliveredAtMs) {
         sessionId,
         eventId,
         deliveredAtMs,
+        visible,
+        ...(typeof reason === "string" && reason ? { reason: reason.slice(0, 100) } : {}),
       }),
       ACTION_RECEIPT_TIMEOUT_MS,
       "action_receipt_timeout",
@@ -3105,6 +3392,18 @@ async function sendActionDeliveryReceipt(sessionId, eventId, deliveredAtMs) {
     return true;
   }
   return false;
+}
+
+async function ensureActionTabVisible(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || tab.active === true) return false;
+    await chrome.tabs.update(tabId, { active: true });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function deliverActionCommunication(sessionId, eventId) {
@@ -3135,13 +3434,24 @@ async function deliverActionCommunication(sessionId, eventId) {
         ))
     ) {
       record.status = "failed";
-      record.error = "completion_before_commit";
-      return null;
+      record.error = completionRefusalError(session.action, communicationEvent);
+      return { rejected: true, error: record.error };
     }
     record.status = "delivering";
     return { alreadyDelivered: false, tabId: session.tabId, text: record.text };
   });
   if (!delivery) return { ok: false, error: "communication_not_deliverable" };
+  if (delivery.rejected) {
+    await sendActionDeliveryReceipt(sessionId, eventId, now(), {
+      visible: false,
+      reason: delivery.error || "completion_before_commit",
+    });
+    return { ok: false, error: "communication_not_deliverable" };
+  }
+  // Google Meet throttles a hidden tab and may move the call into a
+  // picture-in-picture window, which hides the chat input from the content
+  // script. Front the tab before posting so the message can be typed and seen.
+  await ensureActionTabVisible(delivery.tabId);
   if (delivery.alreadyDelivered) {
     const receipt = await sendActionDeliveryReceipt(sessionId, eventId, delivery.deliveredAtMs);
     return { ok: receipt, duplicate: true };
@@ -3181,7 +3491,13 @@ async function deliverActionCommunication(sessionId, eventId) {
       : String(response?.reason || "meet_chat_delivery_failed").slice(0, 100);
     if (posted) session.action.counters.delivered += 1;
   });
-  if (!posted) return { ok: false, error: "meet_chat_delivery_failed" };
+  if (!posted) {
+    await sendActionDeliveryReceipt(sessionId, eventId, now(), {
+      visible: false,
+      reason: String(response?.reason || "meet_chat_delivery_failed").slice(0, 100),
+    });
+    return { ok: false, error: "meet_chat_delivery_failed" };
+  }
   const receipt = await sendActionDeliveryReceipt(sessionId, eventId, postedAtMs);
   return { ok: receipt, deliveredAtMs: postedAtMs };
 }
@@ -3234,6 +3550,7 @@ async function processActionRelayEvent(message) {
     };
     boundedPush(action.events, record, ACTION_EVENT_LIMIT);
     action.counters.events += 1;
+    retainActionReceipts(action, record);
 
     if (envelope.type === "ready") {
       action.status = "ready";
@@ -3284,7 +3601,6 @@ async function processActionRelayEvent(message) {
     }
 
     communication = normalizeActionCommunication(envelope);
-    if (communication) communication = groundSafeLocalWorkbookCompletion(action, communication);
     if (communication) {
       const priorDeliveredIdentity = action.communications.find(
         (prior) =>
@@ -3315,13 +3631,45 @@ async function processActionRelayEvent(message) {
           action.taskKind === SAFE_LOCAL_TASK_KIND &&
           typeof relatedCallId === "string" &&
           hasToolReceipt(action, relatedCallId) &&
-          envelope.event?.intent === SAFE_LOCAL_WORKBOOK_TOOL;
+          isSafeLocalWriteTool(envelope.event?.intent);
         if (!validActionAcknowledgement && !validSafeLocalAcknowledgement) communication = null;
+      }
+      if (communication && communication.kind === "progress") {
+        // A per-write confirmation must follow the tool call it confirms.
+        const relatedCallId = envelope.event?.relatedCallId;
+        const valid =
+          action.taskKind === SAFE_LOCAL_TASK_KIND &&
+          typeof relatedCallId === "string" &&
+          hasToolReceipt(action, relatedCallId) &&
+          isSafeLocalWriteTool(envelope.event?.intent);
+        if (!valid) communication = null;
+      }
+      if (communication && communication.kind === "remark") {
+        // John's own words: bounded length, paced, and only in a safe-local session.
+        const lastRemark = [...action.communications]
+          .reverse()
+          .find((entry) => entry.kind === "remark");
+        const remarkCount = Number.isSafeInteger(action.counters.remarks)
+          ? action.counters.remarks
+          : 0;
+        const valid =
+          action.taskKind === SAFE_LOCAL_TASK_KIND &&
+          communication.text.length <= SAFE_LOCAL_REMARK_MAX_CHARACTERS &&
+          remarkCount < SAFE_LOCAL_REMARK_LIMIT &&
+          (!lastRemark ||
+            !Number.isFinite(lastRemark.requestedAtMs) ||
+            !Number.isFinite(communication.requestedAtMs) ||
+            communication.requestedAtMs - lastRemark.requestedAtMs >=
+              SAFE_LOCAL_REMARK_MIN_INTERVAL_MS);
+        if (!valid) communication = null;
+        else action.counters.remarks = remarkCount + 1;
       }
       if (
         communication &&
         action.taskKind === SAFE_LOCAL_TASK_KIND &&
-        !["acknowledgement", "clarification", "completion", "failure"].includes(communication.kind)
+        !["acknowledgement", "clarification", "completion", "failure", "progress", "remark"].includes(
+          communication.kind,
+        )
       ) {
         communication = null;
       } else if (
@@ -3339,7 +3687,7 @@ async function processActionRelayEvent(message) {
           !isAllowedVerifiedResult(action, envelope.event?.verifiedResult, envelope.event?.intent))
       ) {
         communication.status = "failed";
-        communication.error = "completion_before_commit";
+        communication.error = completionRefusalError(action, envelope.event);
       }
       if (communication) {
         boundedPush(action.communications, communication, ACTION_COMMUNICATION_LIMIT);
@@ -3359,6 +3707,13 @@ async function processActionRelayEvent(message) {
   }
   if (communication?.status === "pending") {
     return deliverActionCommunication(sessionId, communication.eventId);
+  }
+  if (communication?.status === "failed") {
+    await sendActionDeliveryReceipt(sessionId, communication.eventId, now(), {
+      visible: false,
+      reason: communication.error || "communication_rejected",
+    });
+    return { ok: false, error: "communication_not_deliverable" };
   }
   return { ok: true };
 }
@@ -3586,6 +3941,39 @@ async function stopOwnedSession(tabId, meetingCode, reason) {
   return stopStt({ sessionId: session.sessionId, reason });
 }
 
+// A content-script presence notice must finish an owned listener bridge exactly
+// the way the visible Stop control does: flush the PCM already queued for the
+// offscreen provider, mark the run cleaned, then stop. Tearing the session down
+// directly abandons audio the bridge already delivered and reports the run as
+// aborted instead of drained.
+async function stopOwnedSessionWithBridgeDrain(tabId, meetingCode, reason) {
+  await ensureBridgeRunsLoaded();
+  const session = await sessionSnapshot();
+  if (
+    !SttState.isActiveStatus(session.status) ||
+    session.tabId !== tabId ||
+    (meetingCode && session.meetingCode !== meetingCode)
+  ) {
+    return { ok: true, stale: true };
+  }
+  const ownedRun = BRIDGE_ID_RE.test(session.bridgeRunId || "")
+    ? bridgeRuns.get(session.bridgeRunId)
+    : null;
+  if (
+    !ownedRun ||
+    ownedRun.mode !== "listener" ||
+    ownedRun.sessionId !== session.sessionId ||
+    ownedRun.tabId !== tabId ||
+    ownedRun.meetingCode !== session.meetingCode ||
+    ownedRun.drainVerified === true ||
+    ownedRun.drainFailed === true
+  ) {
+    return stopStt({ sessionId: session.sessionId, reason });
+  }
+  const drain = await awaitBridgeRunDrain(ownedRun, null, { acceptDelivered: true });
+  return finishBridgeDrain(ownedRun, drain, reason || "meeting_left");
+}
+
 function pendingPageSession(attempt, status = "starting") {
   return sanitizeSessionForPage({
     sessionId: attempt?.sessionId || null,
@@ -3705,7 +4093,7 @@ function bridgeDrainFailureCode(value) {
     : "bridge_drain_incomplete";
 }
 
-async function awaitBridgeRunDrain(run, finalSequence) {
+async function awaitBridgeRunDrain(run, finalSequence, options = {}) {
   run.draining = true;
   run.drainVerified = false;
   run.drainFailed = false;
@@ -3720,16 +4108,21 @@ async function awaitBridgeRunDrain(run, finalSequence) {
     return { ok: false, error: "bridge_drain_incomplete" };
   }
   const deliveredSequence = run.expectedSequence - 1;
-  if (!Number.isSafeInteger(finalSequence) || finalSequence < 0) {
+  // A page that has already left the meeting cannot report its own final
+  // sequence. Accepting what the background actually delivered keeps that exit
+  // on the normal drain/finalize path instead of failing a healthy session on a
+  // count the departing page can never send.
+  const claimedSequence = options.acceptDelivered === true ? deliveredSequence : finalSequence;
+  if (!Number.isSafeInteger(claimedSequence) || claimedSequence < 0) {
     run.drainFailed = true;
     return { ok: false, error: "bridge_sequence_invalid", deliveredSequence };
   }
-  if (finalSequence !== deliveredSequence) {
+  if (claimedSequence !== deliveredSequence) {
     run.drainFailed = true;
     return {
       ok: false,
       error: "bridge_sequence_invalid",
-      finalSequence,
+      finalSequence: claimedSequence,
       deliveredSequence,
     };
   }
@@ -3742,9 +4135,14 @@ async function awaitBridgeRunDrain(run, finalSequence) {
   } catch {
     run.drainVerified = false;
     run.drainFailed = true;
-    return { ok: false, error: "bridge_drain_incomplete", finalSequence, deliveredSequence };
+    return {
+      ok: false,
+      error: "bridge_drain_incomplete",
+      finalSequence: claimedSequence,
+      deliveredSequence,
+    };
   }
-  return { ok: true, finalSequence, deliveredSequence };
+  return { ok: true, finalSequence: claimedSequence, deliveredSequence };
 }
 
 async function recordBridgeDrainFailure(run, error) {
@@ -3832,7 +4230,17 @@ async function updateBridgeStatus(payload, sender) {
   }
   await ensureBridgeRunsLoaded();
   const run = bridgeRuns.get(payload.runId);
-  if (!run || !ownsPageSession(run, identity) || run.mode !== payload.mode) {
+  if (!run) {
+    // A released or superseded run has no owner left to violate. Its page still
+    // reports the terminal notice it owes (a speaker `complete` when playback
+    // ends, or `cleaned`/`error` after cleanup), so acknowledge that harmlessly
+    // instead of painting an ownership failure over an otherwise healthy meeting.
+    if (TERMINAL_BRIDGE_STATES.has(payload.state)) {
+      return { ok: true, stale: true, runId: payload.runId, state: payload.state };
+    }
+    return { ok: false, error: "bridge_owner_mismatch" };
+  }
+  if (!ownsPageSession(run, identity) || run.mode !== payload.mode) {
     return { ok: false, error: "bridge_owner_mismatch" };
   }
   if (run.sessionId && payload.sessionId !== run.sessionId) {
@@ -3861,6 +4269,16 @@ async function updateBridgeStatus(payload, sender) {
     if (run.sessionId) {
       const session = await sessionSnapshot();
       if (session.sessionId === run.sessionId && ownsPageSession(session, identity)) {
+        // The MAIN listener bridge ends itself at its own capture duration cap
+        // and reports `error` immediately before its final `cleaned` notice. PCM
+        // it already delivered is real meeting audio, so flush the relay queue
+        // before stopping. Tearing the provider down mid-stream abandons the
+        // finalized action result for audio the meeting actually produced.
+        if (run.mode === "listener") {
+          await awaitBridgeRunDrain(run, null, { acceptDelivered: true });
+          run.state = "error";
+          run.error = "bridge_page_failed";
+        }
         await stopStt({ sessionId: run.sessionId, reason: "bridge_page_failed" });
       }
     }
@@ -4001,6 +4419,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "DEV_RELOAD_STATUS") operation = devReloadStatus(message, sender);
   if (message.type === "DEV_RELOAD_ACTIVATE") operation = activateDevReload(message, sender);
   if (message.type === "DEV_RELOAD_CONFIRM") operation = confirmDevReload(message, sender);
+  if (message.type === "DEV_TAB_ACTIVATE") operation = activateDevTab(message, sender);
   if (message.type === "DEV_ACTION_FIXTURE_GET") {
     operation = fetchApprovedActionFixture(message, sender);
   }
@@ -4042,7 +4461,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "STT_MEETING_LEFT" && sender.tab) {
     cancelConfiguredAttempt(sender.tab.id, message.meetingCode);
     operation = ensureRecovered().then(async () => {
-      const result = await stopOwnedSession(sender.tab.id, message.meetingCode, message.reason);
+      const result = await stopOwnedSessionWithBridgeDrain(
+        sender.tab.id,
+        message.meetingCode,
+        message.reason,
+      );
       await releaseBridgeRunsForTab(
         sender.tab.id,
         message.meetingCode,

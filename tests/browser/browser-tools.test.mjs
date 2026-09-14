@@ -33,17 +33,22 @@ import {
   assertBrowserConsumedProfileTree,
   assertBrowserOwnership,
   assertExtensionInstallProvenance,
+  browserReadinessTimeoutMs,
   browserSummary,
   browserRoot,
+  classifyProcessIdentityFailure,
   createExtensionInstallProvenance,
   ensureRuntimePaths,
   inspectProcessIdentity,
   paths,
+  processIdentityAttempts,
+  processIdentityTimeoutMs,
   profileName,
   productionExtensionPath,
   redactUrl,
   readState,
   repoRoot,
+  resetSelfProcessIdentityCache,
   resolveChromePath,
   safeArtifactName,
   sanitizePublicValue,
@@ -215,6 +220,137 @@ test(
       alive: false,
       reason: "process_absent",
     });
+  },
+);
+
+test("process identity probe budgets are bounded and overridable", async () => {
+  assert.equal(processIdentityTimeoutMs(), 15_000);
+  assert.equal(processIdentityAttempts(), 3);
+  assert.equal(browserReadinessTimeoutMs(), 90_000);
+
+  await withEnvironment(
+    {
+      USEFULNOTE_PROCESS_IDENTITY_TIMEOUT_MS: "30000",
+      USEFULNOTE_PROCESS_IDENTITY_ATTEMPTS: "5",
+      USEFULNOTE_BROWSER_READY_TIMEOUT_MS: "120000",
+    },
+    () => {
+      assert.equal(processIdentityTimeoutMs(), 30_000);
+      assert.equal(processIdentityAttempts(), 5);
+      assert.equal(browserReadinessTimeoutMs(), 120_000);
+    },
+  );
+
+  // Out-of-range and malformed overrides clamp or fall back instead of producing
+  // a zero-length budget that would reintroduce the observed unavailable result.
+  await withEnvironment(
+    {
+      USEFULNOTE_PROCESS_IDENTITY_TIMEOUT_MS: "1",
+      USEFULNOTE_PROCESS_IDENTITY_ATTEMPTS: "99",
+      USEFULNOTE_BROWSER_READY_TIMEOUT_MS: "0",
+    },
+    () => {
+      assert.equal(processIdentityTimeoutMs(), 1_000);
+      assert.equal(processIdentityAttempts(), 10);
+      assert.equal(browserReadinessTimeoutMs(), 5_000);
+    },
+  );
+
+  await withEnvironment(
+    {
+      USEFULNOTE_PROCESS_IDENTITY_TIMEOUT_MS: "not-a-number",
+      USEFULNOTE_PROCESS_IDENTITY_ATTEMPTS: "-2",
+      USEFULNOTE_BROWSER_READY_TIMEOUT_MS: " ",
+    },
+    () => {
+      assert.equal(processIdentityTimeoutMs(), 15_000);
+      assert.equal(processIdentityAttempts(), 3);
+      assert.equal(browserReadinessTimeoutMs(), 90_000);
+    },
+  );
+});
+
+test("a transient identity probe failure is classified apart from a missing interpreter", () => {
+  assert.equal(
+    classifyProcessIdentityFailure(Object.assign(new Error("timed out"), { killed: true })),
+    "process_identity_timeout",
+  );
+  assert.equal(
+    classifyProcessIdentityFailure(Object.assign(new Error("timed out"), { code: "ETIMEDOUT" })),
+    "process_identity_timeout",
+  );
+  assert.equal(
+    classifyProcessIdentityFailure(Object.assign(new Error("missing"), { code: "ENOENT" })),
+    "process_identity_tool_missing",
+  );
+  assert.equal(classifyProcessIdentityFailure(new Error("other")), "process_identity_unavailable");
+  assert.equal(classifyProcessIdentityFailure(undefined), "process_identity_unavailable");
+});
+
+test("this process's own identity is observed once and then served from cache", async () => {
+  resetSelfProcessIdentityCache();
+  const first = await inspectProcessIdentity(process.pid);
+  assert.equal(first.alive, true);
+  assert.match(first.startTicks, /^\d+$/);
+
+  const startedAt = Date.now();
+  const cached = await inspectProcessIdentity(process.pid);
+  const cachedDurationMs = Date.now() - startedAt;
+  assert.deepEqual(cached, first);
+  if (process.platform === "win32") {
+    // A real probe spawns powershell.exe and costs over a second on this class of
+    // machine, so a sub-250 ms answer can only have come from the cache.
+    assert.ok(cachedDurationMs < 250, `cached identity took ${cachedDurationMs} ms`);
+  }
+
+  resetSelfProcessIdentityCache();
+  const reprobed = await inspectProcessIdentity(process.pid);
+  assert.equal(reprobed.alive, true);
+  assert.equal(reprobed.startTicks, first.startTicks);
+});
+
+test(
+  "start reports a host that exits before publishing a ready session",
+  { skip: process.platform !== "win32" ? "requires the Windows launch path" : false },
+  async () => {
+    const profile = uniqueProfile("host-exit");
+    const startPath = join(repoRoot, "tools", "browser", "start.mjs");
+    const child = spawn(process.execPath, [startPath], {
+      cwd: join(repoRoot, "tools", "browser"),
+      env: {
+        ...process.env,
+        USEFULNOTE_BROWSER_PROFILE: profile,
+        // The host launches this stand-in instead of Chrome, so it fails and exits
+        // without ever starting a browser or touching the real profile.
+        USEFULNOTE_CHROME_PATH: process.execPath,
+        USEFULNOTE_BROWSER_READY_TIMEOUT_MS: "600000",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    // The generous readiness budget proves the fast-fail path rather than a timeout;
+    // this guard keeps a regression from hanging the suite.
+    const guard = setTimeout(() => child.kill("SIGKILL"), 120_000);
+    let code;
+    try {
+      [code] = await once(child, "exit");
+    } finally {
+      clearTimeout(guard);
+    }
+
+    assert.notEqual(code, 0);
+    assert.match(stderr, /exited \(code .*\) before publishing a ready session/);
+
+    const runtime = await ensureRuntimePaths(profile);
+    const snapshots = await readdir(runtime.sessionsDir);
+    assert.ok(
+      snapshots.some((entry) => entry.includes("-host-exited-before-ready-")),
+      `expected a host-exit snapshot, saw ${snapshots.join(", ")}`,
+    );
   },
 );
 

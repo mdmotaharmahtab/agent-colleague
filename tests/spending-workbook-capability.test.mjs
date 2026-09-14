@@ -3,7 +3,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { describe, it } from "node:test";
 
 import { createSafeLocalSession } from "../tools/capability-runtime/safe-local-session.mjs";
-import { normalizeSpendingComponentIdentity } from "../tools/capability-runtime/spending-workbook-capability.mjs";
+import {
+  normalizeSpendingComponentIdentity,
+  normalizeWorkbookKey,
+  resolveExistingComponentKey,
+} from "../tools/capability-runtime/spending-workbook-capability.mjs";
 
 function argumentsFor(component, amount, finalize = false) {
   return {
@@ -87,6 +91,63 @@ describe("UN-276 immutable spending workbook capability", () => {
     assert.equal(
       normalizeSpendingComponentIdentity("Usage services").structureId,
       normalizeSpendingComponentIdentity("USAGE   SERVICES").structureId,
+    );
+  });
+
+  it("keys workbooks by spoken-name spelling and merges a shortened component mention into its row", async () => {
+    assert.equal(normalizeWorkbookKey("Spending Model Tracker.xlsx"), "spending model tracker");
+    assert.equal(normalizeWorkbookKey("spending_model_tracker.xlsx"), "spending model tracker");
+    assert.equal(normalizeWorkbookKey("spending-model tracker.XLSX"), "spending model tracker");
+    assert.notEqual(normalizeWorkbookKey("provider cost plan.xlsx"), "spending model tracker");
+
+    assert.equal(
+      resolveExistingComponentKey(["base platform", "usage services"], "usage"),
+      "usage services",
+    );
+    assert.equal(resolveExistingComponentKey(["usage"], "usage services"), "usage");
+    assert.equal(
+      resolveExistingComponentKey(["base platform", "usage services"], "usage services"),
+      "usage services",
+    );
+    assert.equal(
+      resolveExistingComponentKey(["base platform", "usage services"], "implementation"),
+      null,
+    );
+    assert.equal(resolveExistingComponentKey(["usage services", "usage fees"], "usage"), null);
+
+    const session = createSafeLocalSession({
+      meetingId: `meeting-normalize-${randomUUID()}`,
+      runId: `test-${randomUUID()}`,
+      defaultParticipantId: "participant-1",
+      workbook: fakeSerializedWorkbook(),
+    });
+    const call = (id, args) =>
+      session.invokeProviderTool({
+        name: "upsert_spending_model_component",
+        arguments: args,
+        applicationInvocationId: id,
+      });
+    const first = await call("norm-1", {
+      ...argumentsFor("Usage services", 20),
+      filename: "Spending Model Tracker.xlsx",
+      sheet_name: "Structure",
+    });
+    assert.equal(first.ok, true);
+    const second = await call("norm-2", {
+      ...argumentsFor("Usage", 18.5),
+      filename: "spending_model_tracker.xlsx",
+      sheet_name: "structure",
+      notes: "Approved quote; supersedes 20.",
+    });
+    assert.equal(second.ok, true);
+    const workbooks = session.snapshot().workbook.workbooks;
+    assert.equal(workbooks.length, 1, "one tracker despite two spellings");
+    assert.equal(workbooks[0].filename, "Spending Model Tracker.xlsx");
+    assert.equal(workbooks[0].sheetName, "Structure");
+    assert.equal(workbooks[0].revision, 2);
+    assert.deepEqual(
+      workbooks[0].rows.map((row) => [row.component, row.amount, row.notes]),
+      [["Usage services", 18.5, "Approved quote; supersedes 20."]],
     );
   });
 

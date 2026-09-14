@@ -5,21 +5,22 @@ in your own browser, with a small helper program on your computer.
 The product's working name is **UsefulNote**, so you will see that name in
 the code.
 
-This commit is a snapshot of the code on the day this became true: **Action engine chosen by testing candidates on realistic meeting audio**.
+This commit is a snapshot of the code on the day this became true: **John works a real meeting end to end: hears requests, writes the workbook, confirms in chat**.
 The newest commit has the full README.
 
 ## Timeline so far
 
-| Date       | Milestone                                                                           |
-| ---------- | ----------------------------------------------------------------------------------- |
-| 2026-06-30 | Project started                                                                     |
-| 2026-07-21 | Chrome extension in Google Meet: detects the meeting, reads captions, posts to chat |
-| 2026-07-21 | Rolling meeting transcript and a labelled assistant prefix in chat                  |
-| 2026-07-21 | Streaming speech-to-text from meeting audio, with side-by-side engine comparison    |
-| 2026-09-12 | Tab-audio capture and in-extension transcription                                    |
-| 2026-09-13 | A real Google Meet call transcribed end to end                                      |
-| 2026-09-13 | First listening-to-action loop: a local helper turns what was said into tool calls  |
-| 2026-09-14 | Action engine chosen by testing candidates on realistic meeting audio               |
+| Date       | Milestone                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| 2026-06-30 | Project started                                                                             |
+| 2026-07-21 | Chrome extension in Google Meet: detects the meeting, reads captions, posts to chat         |
+| 2026-07-21 | Rolling meeting transcript and a labelled assistant prefix in chat                          |
+| 2026-07-21 | Streaming speech-to-text from meeting audio, with side-by-side engine comparison            |
+| 2026-09-12 | Tab-audio capture and in-extension transcription                                            |
+| 2026-09-13 | A real Google Meet call transcribed end to end                                              |
+| 2026-09-13 | First listening-to-action loop: a local helper turns what was said into tool calls          |
+| 2026-09-14 | Action engine chosen by testing candidates on realistic meeting audio                       |
+| 2026-09-14 | John works a real meeting end to end: hears requests, writes the workbook, confirms in chat |
 
 ## Trying this snapshot
 

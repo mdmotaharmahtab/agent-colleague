@@ -15,6 +15,7 @@
   const FINALIZE_TIMEOUT_MS = 1500;
   const ACTION_FINALIZE_TIMEOUT_MS = 15000;
   const GENERAL_MEETING_ACTION_FINALIZE_TIMEOUT_MS = 120000;
+  const SAFE_LOCAL_ACTION_FINALIZE_TIMEOUT_MS = 245000;
   const ACTION_CONNECT_TIMEOUT_MS = 30000;
   const ACTION_POST_DRAIN_TIMEOUT_MS = 2500;
   const AUDIO_CHECK_DURATION_MS = 1800;
@@ -29,7 +30,8 @@
   let activeAudioCheck = null;
 
   function bridgeMaxDurationMs(session) {
-    return session?.mode === "action" && session.action?.taskKind === "general_meeting_companion"
+    return session?.mode === "action" &&
+      ["general_meeting_companion", "safe_local_tools"].includes(session.action?.taskKind)
       ? GENERAL_MEETING_BRIDGE_MAX_DURATION_MS
       : DEFAULT_BRIDGE_MAX_DURATION_MS;
   }
@@ -449,9 +451,11 @@
         const actionClient = session.actionClient;
         if (finalized && actionClient) {
           const timeoutMs =
-            session.action?.taskKind === "general_meeting_companion"
-              ? GENERAL_MEETING_ACTION_FINALIZE_TIMEOUT_MS
-              : ACTION_FINALIZE_TIMEOUT_MS;
+            session.action?.taskKind === "safe_local_tools"
+              ? SAFE_LOCAL_ACTION_FINALIZE_TIMEOUT_MS
+              : session.action?.taskKind === "general_meeting_companion"
+                ? GENERAL_MEETING_ACTION_FINALIZE_TIMEOUT_MS
+                : ACTION_FINALIZE_TIMEOUT_MS;
           const actionResult = await Promise.resolve(actionClient.close({ timeoutMs })).catch(
             () => ({ timedOut: true }),
           );
@@ -912,7 +916,10 @@
     ) {
       return { ok: false, sessionId: message.sessionId, error: "action_session_mismatch" };
     }
-    const accepted = client.communicationDelivered(message.eventId, message.deliveredAtMs);
+    const accepted = client.communicationDelivered(message.eventId, message.deliveredAtMs, {
+      visible: message.visible !== false,
+      ...(typeof message.reason === "string" && message.reason ? { reason: message.reason } : {}),
+    });
     return { ok: accepted, sessionId: message.sessionId, eventId: message.eventId };
   }
 

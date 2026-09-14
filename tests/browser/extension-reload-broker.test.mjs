@@ -7,6 +7,9 @@ import {
   APPROVED_ACTIVATION_FIXTURES,
   APPROVED_GENERAL_MEETING_FIXTURE_PATH,
   APPROVED_SUMMARY_FIXTURE_PATH,
+  APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH,
+  APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH,
+  APPROVED_UN276_NATURAL_SPENDING_FIXTURE_SHA256,
   APPROVED_UN276_SPENDING_FIXTURE_PATH,
   EXTENSION_RELOAD_BROKER_HOST,
   EXTENSION_RELOAD_BROKER_PATH,
@@ -229,6 +232,69 @@ test("broker keeps the UN-276 spending fixture on its own hash-bound path", asyn
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), spending);
     assert.equal(reads.length, 1);
     assert.match(reads[0], /fixtures[\\/]un276-spending\.wav$/);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("broker serves the UN-276 natural spending candidate on its own hash-bound path", async () => {
+  assert.equal(
+    APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH,
+    "/v1/approved-un276-natural-spending-fixture.wav",
+  );
+  assert.notEqual(
+    APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH,
+    APPROVED_UN276_SPENDING_FIXTURE_PATH,
+  );
+  assert.equal(
+    APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH,
+    ".local/evidence/UN-276-natural-spending-v1/attempt-2/un276-natural-spending.wav",
+  );
+  assert.equal(
+    APPROVED_UN276_NATURAL_SPENDING_FIXTURE_SHA256,
+    "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2",
+  );
+  const natural = Buffer.alloc(44);
+  natural.write("RIFF", 0, "ascii");
+  natural.write("WAVE", 8, "ascii");
+  natural[20] = 11;
+  const naturalSha256 = createHash("sha256").update(natural).digest("hex");
+  const reads = [];
+  let drifted = false;
+  const server = await startExtensionReloadBroker({
+    port: 0,
+    approvedUn276NaturalSpendingFixtureRelativePath: "fixtures/un276-natural-spending.wav",
+    approvedUn276NaturalSpendingFixtureSha256: naturalSha256,
+    async readFixture(path) {
+      reads.push(path);
+      if (!drifted) return natural;
+      const changed = Buffer.from(natural);
+      changed[20] = 12;
+      return changed;
+    },
+  });
+  try {
+    const response = await fetch(urlFor(server, APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "audio/wav");
+    assert.equal(response.headers.get("x-usefulnote-sha256"), naturalSha256);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), natural);
+    assert.equal(reads.length, 1);
+    assert.match(reads[0], /fixtures[\\/]un276-natural-spending\.wav$/);
+
+    const queryVariant = await fetch(
+      urlFor(server, `${APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH}?attempt=1`),
+    );
+    assert.equal(queryVariant.status, 404);
+
+    drifted = true;
+    const changed = await fetch(urlFor(server, APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH));
+    assert.equal(changed.status, 409);
+    assert.deepEqual(await changed.json(), {
+      schemaVersion: 1,
+      ok: false,
+      error: "approved_fixture_not_ready",
+    });
   } finally {
     await closeServer(server);
   }

@@ -5,6 +5,11 @@ import {
   GENERAL_MEETING_TOOL_CATALOG,
   createGeneralMeetingCompanionState,
 } from "../action-eval/general-meeting-companion.mjs";
+import {
+  EXCEL_WORKBOOK_PROVIDER_TOOLS,
+  EXCEL_WORKBOOK_TOOL_NAMES,
+  registerExcelWorkbookCapabilities,
+} from "./excel-workbook-capability.mjs";
 import { registerProjectSearch } from "./local-project-search.mjs";
 import { createCapabilityRegistry } from "./registry.mjs";
 import {
@@ -23,11 +28,16 @@ const EXTERNAL_OR_UNAPPROVED_TOOL_NAMES = new Set([
 ]);
 
 export const SAFE_LOCAL_GRANT_PROFILE_ID = "un276-safe-local-v1";
+export const SPREADSHEET_TOOLSETS = Object.freeze({
+  spendingComponent: "spending_component",
+  excel: "excel",
+});
 export const SAFE_LOCAL_GRANTS = deepFreeze({
   create_meeting_summary: { allowed: true },
   upsert_action_item: { allowed: true },
   "project.search": { allowed: true },
   [SPENDING_WORKBOOK_CAPABILITY_ID]: { allowed: true },
+  ...Object.fromEntries(EXCEL_WORKBOOK_TOOL_NAMES.map((name) => [name, { allowed: true }])),
 });
 
 export class SafeLocalSessionError extends Error {
@@ -119,8 +129,13 @@ const SAFE_PROVIDER_TOOLS = deepFreeze([
   projectSearchProviderTool(),
   workbookProviderTool(),
 ]);
+const EXCEL_PROVIDER_TOOLS = deepFreeze([
+  ...MEETING_TOOL_NAMES.map((name) => providerTool(TOOL_BY_NAME.get(name))),
+  projectSearchProviderTool(),
+  ...clone(EXCEL_WORKBOOK_PROVIDER_TOOLS),
+]);
 
-function mapProviderInvocation(name, args) {
+function mapProviderInvocation(name, args, spreadsheetNames) {
   if (!isRecord(args)) fail("invalid_arguments", "Provider tool arguments are required");
   if (name === "search_project_files") {
     if (args.scope !== "current_project") {
@@ -135,7 +150,7 @@ function mapProviderInvocation(name, args) {
       arguments: { query: args.query, maxResults: args.max_results },
     };
   }
-  if (name === SPENDING_WORKBOOK_CAPABILITY_ID || MEETING_TOOL_NAMES.includes(name)) {
+  if (spreadsheetNames.has(name) || MEETING_TOOL_NAMES.includes(name)) {
     return { capabilityId: name, arguments: args };
   }
   if (EXTERNAL_OR_UNAPPROVED_TOOL_NAMES.has(name)) {
@@ -181,6 +196,8 @@ export function createSafeLocalSession({
   meetingState = createGeneralMeetingCompanionState(),
   projectSearch = {},
   workbook = {},
+  spreadsheetToolset = SPREADSHEET_TOOLSETS.spendingComponent,
+  spreadsheet = {},
 } = {}) {
   const meetingId = requireId(rawMeetingId, "meetingId");
   if (defaultParticipantId !== null) requireId(defaultParticipantId, "defaultParticipantId");
@@ -193,6 +210,10 @@ export function createSafeLocalSession({
   if (!meetingState || typeof meetingState.invoke !== "function") {
     throw new TypeError("meetingState must expose invoke and snapshot");
   }
+  if (!Object.values(SPREADSHEET_TOOLSETS).includes(spreadsheetToolset)) {
+    throw new TypeError("spreadsheetToolset must be spending_component or excel");
+  }
+  const excelToolsetActive = spreadsheetToolset === SPREADSHEET_TOOLSETS.excel;
 
   const registry = createCapabilityRegistry({ clock });
   for (const name of MEETING_TOOL_NAMES) {
@@ -216,11 +237,15 @@ export function createSafeLocalSession({
     );
   }
   registerProjectSearch(registry, { projectRoot, ...projectSearch });
-  const workbookCapability = registerSpendingWorkbookCapability(registry, {
-    runId,
-    meetingId,
-    ...workbook,
-  });
+  const workbookCapability = excelToolsetActive
+    ? null
+    : registerSpendingWorkbookCapability(registry, { runId, meetingId, ...workbook });
+  const spreadsheetCapability = excelToolsetActive
+    ? registerExcelWorkbookCapabilities(registry, { runId, meetingId, ...spreadsheet })
+    : null;
+  const spreadsheetNames = new Set(
+    excelToolsetActive ? EXCEL_WORKBOOK_TOOL_NAMES : [SPENDING_WORKBOOK_CAPABILITY_ID],
+  );
 
   let invocationSequence = 0;
   function allocateApplicationInvocationId() {
@@ -247,14 +272,14 @@ export function createSafeLocalSession({
 
   function discoverProviderTools(participantId = defaultParticipantId) {
     contextFor(participantId);
-    return clone(SAFE_PROVIDER_TOOLS);
+    return clone(excelToolsetActive ? EXCEL_PROVIDER_TOOLS : SAFE_PROVIDER_TOOLS);
   }
 
   function invokeProviderTool(rawName, rawArguments, rawOptions = {}) {
     const request = invocationShape(rawName, rawArguments, rawOptions);
     if (typeof request.name !== "string")
       fail("invalid_tool_name", "Provider tool name is invalid");
-    const mapped = mapProviderInvocation(request.name, request.arguments);
+    const mapped = mapProviderInvocation(request.name, request.arguments, spreadsheetNames);
     const applicationInvocationId = request.applicationInvocationId
       ? requireId(request.applicationInvocationId, "applicationInvocationId")
       : allocateApplicationInvocationId();
@@ -271,16 +296,29 @@ export function createSafeLocalSession({
     return {
       schemaVersion: 1,
       grantProfileId: SAFE_LOCAL_GRANT_PROFILE_ID,
+      spreadsheetToolset,
       meetingId,
       registry: registry.snapshot(),
       meetingState: meetingState.snapshot(),
-      workbook: workbookCapability.snapshot(),
+      workbook: workbookCapability ? workbookCapability.snapshot() : null,
+      spreadsheet: spreadsheetCapability ? spreadsheetCapability.snapshot() : null,
       applicationInvocationSequence: invocationSequence,
     };
   }
 
+  /**
+   * Arguments for the application-only final save, or null when there is nothing
+   * to finalize. The sidecar calls invokeProviderTool("write_rows", these) after
+   * the model is done; the legacy toolset keeps its own replay path.
+   */
+  function spreadsheetFinalizeArguments(filename = null) {
+    return spreadsheetCapability ? spreadsheetCapability.finalizeArguments(filename) : null;
+  }
+
   return Object.freeze({
     grantProfileId: SAFE_LOCAL_GRANT_PROFILE_ID,
+    spreadsheetToolset,
+    spreadsheetFinalizeArguments,
     registry,
     allocateApplicationInvocationId,
     discoverCapabilities,

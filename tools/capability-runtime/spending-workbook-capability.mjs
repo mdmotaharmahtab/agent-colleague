@@ -107,6 +107,53 @@ function normalizedComponentKey(component) {
     .trim();
 }
 
+/**
+ * Spoken workbook and sheet names arrive in whatever spelling the model
+ * chose ("Spending Model Tracker.xlsx", "spending_model_tracker.xlsx"). One
+ * meeting keeps one tracker per spoken name, so the key ignores case,
+ * punctuation, and whitespace while the first spelling names the file.
+ */
+export function normalizeWorkbookKey(filename) {
+  return filename
+    .normalize("NFKC")
+    .toLocaleLowerCase("en-US")
+    .replace(/\.xlsx$/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function normalizedSheetKey(sheetName) {
+  return sheetName
+    .normalize("NFKC")
+    .toLocaleLowerCase("en-US")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function componentTokens(key) {
+  return new Set(key.split(" ").filter(Boolean));
+}
+
+/**
+ * A later mention of a component often drops or adds a word ("Usage" for
+ * "Usage services"). When exactly one existing row's word set contains or is
+ * contained by the new one, treat it as the same row so a correction replaces
+ * the earlier value instead of duplicating it. Ambiguity keeps a new row.
+ */
+export function resolveExistingComponentKey(existingKeys, candidateKey) {
+  if (existingKeys.includes(candidateKey)) return candidateKey;
+  const candidate = componentTokens(candidateKey);
+  if (!candidate.size) return null;
+  const related = existingKeys.filter((key) => {
+    const tokens = componentTokens(key);
+    if (!tokens.size) return false;
+    const [small, large] =
+      tokens.size <= candidate.size ? [tokens, candidate] : [candidate, tokens];
+    return [...small].every((token) => large.has(token));
+  });
+  return related.length === 1 ? related[0] : null;
+}
+
 /** Return the stable application-owned identity used for corrections and deduplication. */
 export function normalizeSpendingComponentIdentity(value) {
   const component = boundedText(value, "component", 100);
@@ -225,7 +272,7 @@ export function registerSpendingWorkbookCapability(
           fail("invocation_cancelled", "Workbook update was cancelled");
         }
         const normalized = normalizedArguments(args);
-        const workbookKey = normalized.filename.toLocaleLowerCase("en-US");
+        const workbookKey = normalizeWorkbookKey(normalized.filename);
         const current = workbooks.get(workbookKey) || {
           filename: normalized.filename,
           sheetName: normalized.sheetName,
@@ -234,16 +281,18 @@ export function registerSpendingWorkbookCapability(
           finalized: false,
         };
         if (current.finalized) fail("workbook_finalized", "The spending workbook is finalized");
-        if (current.sheetName !== normalized.sheetName) {
+        if (normalizedSheetKey(current.sheetName) !== normalizedSheetKey(normalized.sheetName)) {
           fail("workbook_identity_conflict", "The workbook sheet cannot change between revisions");
         }
 
         const revision = (attemptedRevisions.get(workbookKey) || 0) + 1;
         attemptedRevisions.set(workbookKey, revision);
         const rows = new Map(current.rows);
-        rows.set(normalized.componentKey, {
-          structureId: normalized.structureId,
-          component: normalized.component,
+        const existingKey = resolveExistingComponentKey([...rows.keys()], normalized.componentKey);
+        const existingRow = existingKey ? rows.get(existingKey) : null;
+        rows.set(existingKey || normalized.componentKey, {
+          structureId: existingRow?.structureId || normalized.structureId,
+          component: existingRow?.component || normalized.component,
           costBasis: normalized.costBasis,
           amount: normalized.amount,
           currency: normalized.currency,
@@ -251,11 +300,11 @@ export function registerSpendingWorkbookCapability(
         });
         const source = sourceFor({
           meetingId,
-          sheetName: normalized.sheetName,
+          sheetName: current.sheetName,
           rows,
           revision,
         });
-        const output = outputPath(runId, normalized.filename, revision);
+        const output = outputPath(runId, current.filename, revision);
         const built = await buildRevision({ source, output });
         if (cancelled) fail("invocation_cancelled", "Workbook update was cancelled");
         if (built?.output !== output || built?.rowCount !== source.rows.length) {
@@ -275,8 +324,8 @@ export function registerSpendingWorkbookCapability(
           release: releaseOnce,
           workbookKey,
           next: {
-            filename: normalized.filename,
-            sheetName: normalized.sheetName,
+            filename: current.filename,
+            sheetName: current.sheetName,
             rows,
             revision,
             finalized: normalized.finalize,

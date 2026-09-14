@@ -345,6 +345,86 @@ describe("background STT lifecycle", () => {
     ).resolves.toEqual({ ok: false, error: "dev_reload_invalid_request" });
   });
 
+  it("fronts its own or the other UsefulNote Meet tab only for a development install and a Meet sender", async () => {
+    const harness = createHarness();
+    harness.chrome.tabs.query = vi.fn(async () => [
+      { id: 42, windowId: 7, url: "https://meet.google.com/abc-defg-hij" },
+      { id: 43, windowId: 7, url: "https://meet.google.com/abc-defg-hij" },
+      { id: 44, windowId: 7, url: "https://meet.google.com/zzz-zzzz-zzz" },
+      { id: 45, windowId: 8, url: "https://meet.google.com/abc-defg-hij" },
+    ]);
+    harness.chrome.windows = { update: vi.fn(async () => ({})) };
+    const sender = pageSender();
+    sender.tab.windowId = 7;
+
+    await expect(
+      harness.dispatch(
+        {
+          type: "DEV_TAB_ACTIVATE",
+          requestId: "tab-activate-request-1",
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+          target: "self",
+        },
+        sender,
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+      activatedTabId: 42,
+      activatedTarget: "self",
+    });
+    expect(harness.chrome.tabs.update).toHaveBeenLastCalledWith(42, { active: true });
+
+    harness.chrome.tabs.update.mockImplementationOnce(async (tabId, update) => ({
+      id: tabId,
+      ...update,
+    }));
+    await expect(
+      harness.dispatch(
+        {
+          type: "DEV_TAB_ACTIVATE",
+          requestId: "tab-activate-request-2",
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+          target: "other",
+        },
+        sender,
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+      activatedTabId: 43,
+      activatedTarget: "other",
+    });
+    expect(harness.chrome.tabs.update).toHaveBeenLastCalledWith(43, { active: true });
+    expect(harness.chrome.windows.update).toHaveBeenLastCalledWith(7, { focused: true });
+
+    await expect(
+      harness.dispatch(
+        {
+          type: "DEV_TAB_ACTIVATE",
+          requestId: "tab-activate-request-3",
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+          target: "everything",
+        },
+        sender,
+      ),
+    ).resolves.toEqual({ ok: false, error: "dev_reload_invalid_request" });
+
+    const production = createHarness({ installType: "normal" });
+    await expect(
+      production.dispatch(
+        {
+          type: "DEV_TAB_ACTIVATE",
+          requestId: "tab-activate-request-4",
+          contentSourceMarker: CURRENT_SOURCE_MARKER,
+          target: "self",
+        },
+        pageSender(),
+      ),
+    ).resolves.toEqual({ ok: false, error: "dev_reload_not_development" });
+    expect(production.chrome.tabs.update).not.toHaveBeenCalled();
+  });
+
   it("acknowledges a one-time activation before scheduling one runtime reload", async () => {
     vi.useFakeTimers();
     const harness = createHarness();
@@ -1316,7 +1396,24 @@ describe("background STT lifecycle", () => {
     expect(start.action).toMatchObject({
       taskKind: "safe_local_tools",
       fixtureId: "un276-spending-model-plan-v1",
-      decisionAnchor: { endMs: 106696.5 },
+      decisionAnchor: {
+        endMs: 106046.5,
+        progressive: [
+          { id: "search-request", tool: "search_project_files", endMs: 21579.875 },
+          { id: "base-platform-commit", tool: "write_rows", endMs: 39147.5 },
+          { id: "usage-initial-commit", tool: "write_rows", endMs: 44960.375 },
+          {
+            id: "implementation-commit",
+            tool: "write_rows",
+            endMs: 59803.188,
+          },
+          {
+            id: "usage-final-correction-and-share",
+            tool: "write_rows",
+            endMs: 106046.5,
+          },
+        ],
+      },
       allowedCalls: [],
       applicationContext: {
         meetingDate: "2026-09-13",
@@ -1522,7 +1619,7 @@ describe("background STT lifecycle", () => {
     ).toEqual([
       "Should I keep the workbook in the approved project output folder?",
       "Yes, I’ll create the spending-model workbook and keep it updated as the details settle.",
-      `I created the spending-model workbook here: ${path}. I applied the final corrections and verified the saved file. I also checked the current project and found the latest assumptions at ${searchMatches[0].path}:${searchMatches[0].lineNumber}.`,
+      `I created the spending-model workbook here: ${path}. I applied the final corrections and verified the saved file.`,
     ]);
     const retained = await harness.dispatch({ type: "STT_GET_STATE" });
     expect(retained.action.taskKind).toBe("safe_local_tools");
@@ -1533,7 +1630,7 @@ describe("background STT lifecycle", () => {
       "delivered",
       "failed",
     ]);
-    expect(retained.action.communications[2].error).toBe("completion_before_commit");
+    expect(retained.action.communications[2].error).toMatch(/^completion_before_commit/);
     expect(retained.action.communications[3].verifiedResult).toEqual(verifiedResult);
     expect(retained.action.events).toEqual(
       expect.arrayContaining([
@@ -1564,6 +1661,526 @@ describe("background STT lifecycle", () => {
         (message) => message.type === "STOP" && message.sessionId === "un276-session",
       ),
     ).toBe(true);
+  });
+
+  it("starts the selectable natural UN-276 candidate with lead-in corrected anchors and the John alias", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "un276-natural-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    const started = await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "un276-natural-session",
+          engineSetting: "openai-realtime-direct",
+          taskKind: "safe_local_tools",
+          fixtureId: "un276-natural-spending-v1",
+        },
+      },
+      owner,
+    );
+    expect(started).toMatchObject({
+      ok: true,
+      session: { action: { taskKind: "safe_local_tools", status: "running" } },
+    });
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start.action).toMatchObject({
+      taskKind: "safe_local_tools",
+      fixtureId: "un276-natural-spending-v1",
+      // WAV-relative alignment anchors minus the measured 94.792 ms lead-in.
+      decisionAnchor: {
+        endMs: 106_160.208,
+        progressive: [
+          { id: "search-request", tool: "search_project_files", endMs: 19_700.208 },
+          {
+            id: "base-platform-commit",
+            tool: "write_rows",
+            endMs: 45_440.208,
+          },
+          {
+            id: "usage-initial-commit",
+            tool: "write_rows",
+            endMs: 55_280.208,
+          },
+          {
+            id: "implementation-commit",
+            tool: "write_rows",
+            endMs: 72_700.208,
+          },
+          {
+            id: "usage-final-correction-and-share",
+            tool: "write_rows",
+            endMs: 106_160.208,
+          },
+        ],
+      },
+      allowedCalls: [],
+      applicationContext: {
+        meetingDate: "2026-09-14",
+        participantNames: ["Maya", "Priya", "John"],
+        assistantAlias: "John",
+      },
+    });
+    expect(start.action.decisionAnchor.progressive).toHaveLength(5);
+    expect(JSON.stringify(start)).not.toMatch(/api.?key|authorization|secret/i);
+  });
+
+  it("keeps the SAPI diagnostic plan as the default safe-local fixture and rejects an unknown one", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "un276-default-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    expect(
+      await harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: {
+            sessionId: "un276-unknown-session",
+            engineSetting: "openai-realtime-direct",
+            taskKind: "safe_local_tools",
+            fixtureId: "un276-natural-spending-v2",
+          },
+        },
+        owner,
+      ),
+    ).toMatchObject({ ok: false, error: "invalid_action_fixture" });
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "un276-default-session",
+          engineSetting: "openai-realtime-direct",
+          taskKind: "safe_local_tools",
+        },
+      },
+      owner,
+    );
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start.action.fixtureId).toBe("un276-spending-model-plan-v1");
+    expect(start.action.decisionAnchor.endMs).toBe(106_046.5);
+  });
+
+  it("keeps the safe-local completion deliverable after the event window evicts the early search receipt and reports a rejected completion to the sidecar", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "POST_CHAT"
+          ? {
+              ok: true,
+              method: "button",
+              eventId: message.eventId,
+              postedAtMs: Date.now(),
+            }
+          : { ok: true },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "un276-long-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "un276-long-session",
+          engineSetting: "openai-realtime-direct",
+          taskKind: "safe_local_tools",
+        },
+      },
+      owner,
+    );
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    const base = {
+      version: 1,
+      runId: start.action.runId,
+      sessionId: "un276-long-session",
+      atMs: Date.now(),
+    };
+    const relay = (payload) =>
+      harness.dispatch({ type: "ACTION_RELAY_EVENT", sessionId: "un276-long-session", payload });
+    const searchMatches = [{ path: "notes/item-276.json", lineNumber: 3 }];
+    const searchDigest = `sha256:${"e".repeat(64)}`;
+    await relay({
+      ...base,
+      eventId: "long-provider-call",
+      type: "event",
+      event: {
+        type: "provider",
+        data: { type: "tool.call.completed", correlation: { callId: "long-workbook-call" } },
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "long-search-result",
+      type: "event",
+      event: {
+        type: "provider",
+        data: {
+          type: "tool.result.sent",
+          name: "search_project_files",
+          execution: {
+            ok: true,
+            mutationApplied: false,
+            result: {
+              code: "capability_verified",
+              capabilityId: "project.search",
+              applicationInvocationId: "un276:0123456789ab:0001",
+              value: { query: "spending model assumptions", matches: searchMatches },
+              verification: { ok: true, resultCount: 1, digest: searchDigest },
+            },
+          },
+        },
+      },
+    });
+    // A real seven-minute meeting relays far more events than the retained
+    // window; the early search receipt must survive that eviction.
+    for (let index = 0; index < 300; index += 1) {
+      await relay({
+        ...base,
+        eventId: `long-transcript-${index}`,
+        type: "event",
+        event: {
+          type: "provider",
+          data: { type: "input.transcript", text: `line ${index}`, isFinal: true },
+        },
+      });
+    }
+    let retained = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(retained.action.events.length).toBeLessThanOrEqual(256);
+    expect(retained.action.events.some((record) => record.eventId === "long-search-result")).toBe(
+      false,
+    );
+    expect(retained.action.receipts).toMatchObject({
+      toolCalls: ["long-workbook-call"],
+      searches: [{ applicationInvocationId: "un276:0123456789ab:0001", resultCount: 1 }],
+    });
+
+    await relay({
+      ...base,
+      eventId: "long-ack",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "acknowledgement",
+        text: "Yes, I’ll create the spending-model workbook.",
+        relatedCallId: "long-workbook-call",
+        intent: "upsert_spending_model_component",
+        requiresDeliveryReceipt: true,
+      },
+    });
+    const path =
+      "outputs/un-276/un276-0123456789abcdef01234567/spending model tracker.revision-0005.xlsx";
+    const sha256 = "c".repeat(64);
+    const verificationDigest = `sha256:${"d".repeat(64)}`;
+    const verifiedResult = {
+      path,
+      bytes: 6_001,
+      sha256,
+      revision: 5,
+      rowCount: 3,
+      verificationDigest,
+    };
+    await relay({
+      ...base,
+      eventId: "long-finalization",
+      type: "event",
+      event: {
+        type: "tool_execution",
+        source: "application_finalization",
+        name: "upsert_spending_model_component",
+        applicationInvocationId: "un276:0123456789ab:0007",
+        committedAtMs: Date.now(),
+        mutationApplied: true,
+        resultCode: "capability_verified",
+        verification: {
+          ok: true,
+          path,
+          bytes: 6_001,
+          sha256,
+          rowCount: 3,
+          digest: verificationDigest,
+        },
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "long-completion",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "completion",
+        text: `I created the spending-model workbook with 3 components here: ${path}. I verified the saved file.`,
+        intent: "upsert_spending_model_component",
+        verifiedResult,
+        requiresDeliveryReceipt: true,
+      },
+    });
+    // A completion whose proof does not match is refused and the sidecar is
+    // told immediately instead of waiting for its delivery timeout.
+    await relay({
+      ...base,
+      eventId: "long-forged-completion",
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "completion",
+        text: "I created another workbook.",
+        intent: "upsert_spending_model_component",
+        verifiedResult: { ...verifiedResult, sha256: "f".repeat(64) },
+        requiresDeliveryReceipt: true,
+      },
+    });
+
+    expect(
+      harness.tabMessages
+        .filter((entry) => entry.message.type === "POST_CHAT")
+        .map((entry) => entry.message.text),
+    ).toEqual([
+      "Yes, I’ll create the spending-model workbook.",
+      `I created the spending-model workbook with 3 components here: ${path}. I verified the saved file.`,
+    ]);
+    retained = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(retained.action.communications.map((entry) => [entry.status, entry.error])).toEqual([
+      ["delivered", null],
+      ["delivered", null],
+      ["failed", expect.stringMatching(/^completion_before_commit/)],
+    ]);
+    const receipts = harness.offscreenMessages.filter(
+      (message) => message.type === "ACTION_COMMUNICATION_DELIVERED",
+    );
+    expect(receipts.map((message) => [message.eventId, message.visible])).toEqual([
+      ["long-ack", true],
+      ["long-completion", true],
+      ["long-forged-completion", false],
+    ]);
+    expect(receipts[2].deliveredAtMs).toEqual(expect.any(Number));
+  });
+
+  it("posts John's remarks and per-write confirmations, fronts a hidden tab, and reports refusal reasons", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "POST_CHAT"
+          ? /refuse me/.test(message.text)
+            ? { ok: false, eventId: message.eventId, reason: "no_chat_input" }
+            : { ok: true, method: "button", eventId: message.eventId, postedAtMs: Date.now() }
+          : { ok: true },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "un276-remark-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "un276-remark-session",
+          engineSetting: "openai-realtime-direct",
+          taskKind: "safe_local_tools",
+        },
+      },
+      owner,
+    );
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    const tabId = owner.tab.id;
+    harness.tabStates.get(tabId).active = false;
+    const base = {
+      version: 1,
+      runId: start.action.runId,
+      sessionId: "un276-remark-session",
+    };
+    const relay = (payload) =>
+      harness.dispatch({ type: "ACTION_RELAY_EVENT", sessionId: "un276-remark-session", payload });
+    let atMs = Date.now();
+    const next = () => (atMs += 2_000);
+
+    await relay({
+      ...base,
+      eventId: "remark-1",
+      atMs: next(),
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "remark",
+        text: "On it. Adding base platform at 120,000 a month, flat.",
+        intent: "model_remark",
+        requiresDeliveryReceipt: true,
+      },
+    });
+    // Too soon after the previous remark: dropped without a chat post.
+    await relay({
+      ...base,
+      eventId: "remark-too-soon",
+      atMs: atMs + 200,
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "remark",
+        text: "Still on it.",
+        intent: "model_remark",
+        requiresDeliveryReceipt: true,
+      },
+    });
+    // A confirmation without a tool receipt is not admitted.
+    await relay({
+      ...base,
+      eventId: "progress-no-receipt",
+      atMs: next(),
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "progress",
+        text: "Saved: Base platform, 120,000, USD.",
+        intent: "upsert_spending_model_component",
+        relatedCallId: "remark-workbook-call",
+        requiresDeliveryReceipt: true,
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "remark-provider-call",
+      atMs: next(),
+      type: "event",
+      event: {
+        type: "provider",
+        data: { type: "tool.call.completed", correlation: { callId: "remark-workbook-call" } },
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "progress-1",
+      atMs: next(),
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "progress",
+        text: "Saved: Base platform, 120,000, USD. spending model tracker now has 1 row.",
+        intent: "upsert_spending_model_component",
+        relatedCallId: "remark-workbook-call",
+        requiresDeliveryReceipt: true,
+      },
+    });
+    await relay({
+      ...base,
+      eventId: "remark-refused",
+      atMs: next(),
+      type: "event",
+      event: {
+        type: "communication",
+        kind: "remark",
+        text: "Please refuse me.",
+        intent: "model_remark",
+        requiresDeliveryReceipt: true,
+      },
+    });
+
+    expect(
+      harness.tabMessages
+        .filter((entry) => entry.message.type === "POST_CHAT")
+        .map((entry) => entry.message.text),
+    ).toEqual([
+      "On it. Adding base platform at 120,000 a month, flat.",
+      "Saved: Base platform, 120,000, USD. spending model tracker now has 1 row.",
+      "Please refuse me.",
+    ]);
+    // The hidden tab was fronted before the first post.
+    expect(
+      harness.chrome.tabs.update.mock.calls.some(
+        ([id, update]) => id === tabId && update?.active === true,
+      ),
+    ).toBe(true);
+    const retained = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(retained.action.communications.map((entry) => [entry.kind, entry.status])).toEqual([
+      ["remark", "delivered"],
+      ["progress", "delivered"],
+      ["remark", "failed"],
+    ]);
+    const receipts = harness.offscreenMessages.filter(
+      (message) => message.type === "ACTION_COMMUNICATION_DELIVERED",
+    );
+    expect(receipts.map((message) => [message.eventId, message.visible, message.reason])).toEqual([
+      ["remark-1", true, undefined],
+      ["progress-1", true, undefined],
+      ["remark-refused", false, "no_chat_input"],
+    ]);
   });
 
   it("delivers a verified safe-local search result without requiring a mutation timestamp", async () => {
@@ -3731,5 +4348,429 @@ describe("background STT lifecycle", () => {
         status: "cancelled",
       });
     }
+  });
+
+  // Regression cover for the 2026-09-14 two-tab real-Meet incident: the listener
+  // MAIN bridge stopped itself at its own capture duration cap, reported `error`
+  // and then `cleaned`, and the background aborted the action session on the
+  // first notice and rejected the second one as `bridge_owner_mismatch`. The
+  // speaker tab hit the same rejection when its own terminal notice arrived
+  // after housekeeping had released its run.
+  function twoTabIncidentHarness(options = {}) {
+    return createHarness({
+      tabs: [
+        {
+          id: 42,
+          url: "https://meet.google.com/abc-defg-hij",
+          mutedInfo: { muted: false, extensionId: null },
+        },
+        {
+          id: 77,
+          url: "https://meet.google.com/abc-defg-hij",
+          mutedInfo: { muted: false, extensionId: null },
+        },
+      ],
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "POST_CHAT"
+          ? { ok: true, method: "button", eventId: message.eventId, postedAtMs: Date.now() }
+          : { ok: true },
+      ...options,
+    });
+  }
+
+  function safeLocalStart(message) {
+    return {
+      ok: true,
+      sessionId: message.sessionId,
+      providers: {},
+      action: {
+        status: "ready",
+        routeId: message.action.routeId,
+        taskKind: message.action.taskKind,
+        runId: message.action.runId,
+        inputSampleRate: 24_000,
+      },
+    };
+  }
+
+  async function startSafeLocalListener(harness, listener, runId = "visible-listener-1") {
+    await expect(
+      harness.dispatch(
+        { type: "BRIDGE_PAGE_READY", payload: { runId, mode: "listener", state: "hooked" } },
+        listener,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { mode: "listener", state: "ready" } });
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: {
+            sessionId: "un276-session",
+            engineSetting: "openai-realtime-direct",
+            taskKind: "safe_local_tools",
+          },
+        },
+        listener,
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      session: { action: { taskKind: "safe_local_tools", status: "running" } },
+    });
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_STATUS",
+          payload: { runId, mode: "listener", sessionId: "un276-session", state: "running" },
+        },
+        listener,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { state: "running" } });
+  }
+
+  function listenerPcm(runId, sequence) {
+    return {
+      type: "BRIDGE_PCM",
+      payload: {
+        runId,
+        sessionId: "un276-session",
+        sequence,
+        sampleRate: 16000,
+        pcmBase64: "AAAA",
+      },
+    };
+  }
+
+  it("drains a duration-capped listener bridge before stopping and keeps its cleaned notice harmless", async () => {
+    const lastChunk = deferred();
+    const settled = [];
+    const harness = twoTabIncidentHarness({
+      handleOffscreen: async (message) => {
+        if (message.type === "BRIDGE_PCM" && message.sequence === 3) await lastChunk.promise;
+        settled.push(
+          message.type === "BRIDGE_PCM" ? `pcm-${message.sequence}` : String(message.type),
+        );
+        return message.type === "START" ? safeLocalStart(message) : ready(message);
+      },
+    });
+    const listener = pageSender();
+    const speaker = pageSender({ tabId: 77 });
+
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PAGE_READY",
+          payload: { runId: "visible-speaker-1", mode: "speaker", state: "hooked" },
+        },
+        speaker,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { mode: "speaker", muteVerified: true } });
+    await startSafeLocalListener(harness, listener);
+
+    await harness.dispatch(listenerPcm("visible-listener-1", 1), listener);
+    await harness.dispatch(listenerPcm("visible-listener-1", 2), listener);
+    const inFlight = harness.dispatch(listenerPcm("visible-listener-1", 3), listener);
+
+    // The speaker reports playback completion while the listener is still
+    // relaying; that must not disturb the listener's session.
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_STATUS",
+          payload: { runId: "visible-speaker-1", mode: "speaker", state: "complete" },
+        },
+        speaker,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { state: "complete" } });
+    await expect(harness.dispatch({ type: "STT_GET_STATE" })).resolves.toMatchObject({
+      status: "running",
+      sessionId: "un276-session",
+    });
+
+    const capped = harness.dispatch(
+      {
+        type: "BRIDGE_STATUS",
+        payload: {
+          runId: "visible-listener-1",
+          mode: "listener",
+          sessionId: "un276-session",
+          state: "error",
+          error: "listener_duration_exceeded",
+        },
+      },
+      listener,
+    );
+    lastChunk.resolve(true);
+    await expect(inFlight).resolves.toEqual({ ok: true, sequence: 3 });
+    await expect(capped).resolves.toMatchObject({ ok: true });
+
+    // Every chunk the bridge already delivered reaches the provider before Stop.
+    expect(settled.filter((entry) => entry.startsWith("pcm-"))).toEqual([
+      "pcm-1",
+      "pcm-2",
+      "pcm-3",
+    ]);
+    expect(settled.indexOf("STOP")).toBeGreaterThan(settled.indexOf("pcm-3"));
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(state).toMatchObject({ status: "stopped", sessionId: "un276-session" });
+    expect(state.action?.error ?? null).toBeNull();
+
+    // The page still owes its terminal `cleaned` notice for the run the stop
+    // already released; acknowledging it keeps the panel out of a bogus
+    // ownership failure, and a live run is still protected.
+    await expect(
+      acknowledgeListenerBridgeDrain(harness, listener, {
+        runId: "visible-listener-1",
+        sessionId: "un276-session",
+        finalSequence: 3,
+      }),
+    ).resolves.toMatchObject({ ok: true, stale: true });
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_STATUS",
+          payload: {
+            runId: "visible-listener-1",
+            mode: "listener",
+            sessionId: "un276-session",
+            state: "running",
+          },
+        },
+        listener,
+      ),
+    ).resolves.toEqual({ ok: false, error: "bridge_owner_mismatch" });
+  });
+
+  // Regression cover for the 2026-09-14 third real-Meet run: the speaker tab
+  // finished playback cleanly while the listener tab's action session died with
+  // an abort. Speaker completion must leave the listener's bridge run, its PCM
+  // relay, and its session completely untouched; only the visible Stop control
+  // ends the session, and it ends it through drain -> stop, never abort.
+  it("leaves the listener relaying after speaker playback completes and ends only on Stop", async () => {
+    const harness = twoTabIncidentHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START" ? safeLocalStart(message) : ready(message),
+    });
+    const listener = pageSender();
+    const speaker = pageSender({ tabId: 77 });
+
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "visible-speaker-1", mode: "speaker", state: "hooked" },
+      },
+      speaker,
+    );
+    await startSafeLocalListener(harness, listener);
+    await harness.dispatch(listenerPcm("visible-listener-1", 1), listener);
+    await harness.dispatch(listenerPcm("visible-listener-1", 2), listener);
+
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_STATUS",
+          payload: { runId: "visible-speaker-1", mode: "speaker", state: "complete" },
+        },
+        speaker,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { state: "complete" } });
+
+    // The listener keeps delivering audio after the fixture finishes playing.
+    await expect(harness.dispatch(listenerPcm("visible-listener-1", 3), listener)).resolves.toEqual(
+      {
+        ok: true,
+        sequence: 3,
+      },
+    );
+    await expect(harness.dispatch({ type: "STT_GET_STATE" })).resolves.toMatchObject({
+      status: "running",
+      sessionId: "un276-session",
+    });
+    const listenerState = await harness.dispatch({ type: "BRIDGE_GET_STATE" }, listener);
+    expect(listenerState.runs).toMatchObject([
+      { runId: "visible-listener-1", state: "running", error: null },
+    ]);
+    // Nothing tore the listener bridge down and nothing stopped the provider.
+    expect(
+      harness.tabMessages.filter(
+        (entry) => entry.tabId === 42 && entry.message.payload?.state === "cleanup",
+      ),
+    ).toEqual([]);
+    expect(harness.offscreenMessages.some((message) => message.type === "STOP")).toBe(false);
+
+    // Only Stop ends it, and it ends through the drain path.
+    await expect(
+      acknowledgeListenerBridgeDrain(harness, listener, {
+        runId: "visible-listener-1",
+        sessionId: "un276-session",
+        finalSequence: 3,
+      }),
+    ).resolves.toMatchObject({ ok: true, bridge: { drainVerified: true } });
+    await expect(harness.dispatch({ type: "STT_STOP_OWNED" }, listener)).resolves.toMatchObject({
+      ok: true,
+      session: { status: "stopped" },
+    });
+    expect(harness.offscreenMessages.filter((message) => message.type === "STOP")).toMatchObject([
+      { sessionId: "un276-session" },
+    ]);
+    const finalState = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(finalState).toMatchObject({ status: "stopped", sessionId: "un276-session" });
+    expect(finalState.action?.error ?? null).toBeNull();
+  });
+
+  it("acknowledges a superseded speaker completion instead of failing its fixture", async () => {
+    const harness = twoTabIncidentHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START" ? safeLocalStart(message) : ready(message),
+    });
+    const listener = pageSender();
+    const speaker = pageSender({ tabId: 77 });
+
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "visible-speaker-1", mode: "speaker", state: "hooked" },
+      },
+      speaker,
+    );
+    await startSafeLocalListener(harness, listener);
+    await harness.dispatch(listenerPcm("visible-listener-1", 1), listener);
+
+    // Housekeeping releases the terminal speaker run while the listener keeps
+    // running; the speaker page then reports the notice it still owes.
+    await harness.dispatch(
+      {
+        type: "BRIDGE_STATUS",
+        payload: { runId: "visible-speaker-1", mode: "speaker", state: "complete" },
+      },
+      speaker,
+    );
+    await harness.dispatch(
+      {
+        type: "BRIDGE_STATUS",
+        payload: { runId: "visible-speaker-1", mode: "speaker", state: "cleaned" },
+      },
+      speaker,
+    );
+    await expect(harness.dispatch({ type: "BRIDGE_GET_STATE" }, speaker)).resolves.toMatchObject({
+      runs: [],
+    });
+    for (const state of ["complete", "cleaned", "error"]) {
+      await expect(
+        harness.dispatch(
+          {
+            type: "BRIDGE_STATUS",
+            payload: { runId: "visible-speaker-1", mode: "speaker", state },
+          },
+          speaker,
+        ),
+      ).resolves.toMatchObject({ ok: true, stale: true });
+    }
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_STATUS",
+          payload: { runId: "visible-speaker-1", mode: "speaker", state: "ready" },
+        },
+        speaker,
+      ),
+    ).resolves.toEqual({ ok: false, error: "bridge_owner_mismatch" });
+
+    // The listener session is untouched and still finishes through Stop.
+    await expect(harness.dispatch({ type: "STT_GET_STATE" })).resolves.toMatchObject({
+      status: "running",
+      sessionId: "un276-session",
+    });
+    await expect(
+      acknowledgeListenerBridgeDrain(harness, listener, {
+        runId: "visible-listener-1",
+        sessionId: "un276-session",
+        finalSequence: 1,
+      }),
+    ).resolves.toMatchObject({ ok: true, bridge: { drainVerified: true } });
+    await expect(harness.dispatch({ type: "STT_STOP_OWNED" }, listener)).resolves.toMatchObject({
+      ok: true,
+      session: { status: "stopped" },
+    });
+  });
+
+  it("replaces a superseded run when a tab is prepared again but protects a live session", async () => {
+    const harness = twoTabIncidentHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START" ? safeLocalStart(message) : ready(message),
+    });
+    const listener = pageSender();
+    const speaker = pageSender({ tabId: 77 });
+
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PAGE_READY",
+          payload: { runId: "visible-speaker-1", mode: "speaker", state: "hooked" },
+        },
+        speaker,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { runId: "visible-speaker-1" } });
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PAGE_READY",
+          payload: { runId: "visible-speaker-2", mode: "speaker", state: "hooked" },
+        },
+        speaker,
+      ),
+    ).resolves.toMatchObject({ ok: true, bridge: { runId: "visible-speaker-2", state: "ready" } });
+    const speakerState = await harness.dispatch({ type: "BRIDGE_GET_STATE" }, speaker);
+    expect(speakerState.runs.map((run) => run.runId)).toEqual(["visible-speaker-2"]);
+    expect(harness.tabStates.get(77).mutedInfo).toMatchObject({ muted: true });
+
+    await startSafeLocalListener(harness, listener);
+    await expect(
+      harness.dispatch(
+        {
+          type: "BRIDGE_PAGE_READY",
+          payload: { runId: "visible-listener-2", mode: "listener", state: "hooked" },
+        },
+        listener,
+      ),
+    ).resolves.toEqual({ ok: false, error: "bridge_tab_busy" });
+    const listenerState = await harness.dispatch({ type: "BRIDGE_GET_STATE" }, listener);
+    expect(listenerState.runs.map((run) => run.runId)).toEqual(["visible-listener-1"]);
+  });
+
+  it("gives safe local tools the long general-companion Stop drain window", async () => {
+    vi.useFakeTimers();
+    const stopping = deferred();
+    const harness = twoTabIncidentHarness({
+      handleOffscreen: async (message) => {
+        if (message.type === "STOP") return stopping.promise;
+        return message.type === "START" ? safeLocalStart(message) : ready(message);
+      },
+    });
+    const listener = pageSender();
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: {
+            sessionId: "un276-session",
+            engineSetting: "openai-realtime-direct",
+            taskKind: "safe_local_tools",
+          },
+        },
+        listener,
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      session: { action: { taskKind: "safe_local_tools", status: "running" } },
+    });
+
+    const stopped = harness.dispatch({ type: "STT_STOP_OWNED" }, listener);
+    await vi.advanceTimersByTimeAsync(30000);
+    await expect(harness.dispatch({ type: "STT_GET_STATE" })).resolves.toMatchObject({
+      status: "stopping",
+    });
+
+    stopping.resolve({ ok: true, sessionId: "un276-session" });
+    await expect(stopped).resolves.toMatchObject({ ok: true, session: { status: "stopped" } });
   });
 });

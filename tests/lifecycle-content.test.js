@@ -203,6 +203,52 @@ describe("content-script meeting lifecycle", () => {
     expect(Object.keys(harness.localSettings)).toEqual(["engine"]);
   });
 
+  it("relays a bounded tab-activation request and posts only the activated tab id", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      handleRuntime(message) {
+        if (message.type === "DEV_TAB_ACTIVATE") {
+          return {
+            ok: true,
+            backgroundSourceMarker: CURRENT_SOURCE_MARKER,
+            activatedTabId: 43,
+            activatedTarget: message.target,
+            secret: "must-not-escape",
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const request = {
+      marker: "usefulnote-dev-reload-v1",
+      direction: "controller-to-content",
+      type: "DEV_TAB_ACTIVATE",
+      requestId: "tab-activate-request-1",
+      target: "other",
+    };
+    harness.dispatchWindowMessage({ ...request, target: "everything" });
+    expect(harness.sentMessages.filter((m) => m.type === "DEV_TAB_ACTIVATE")).toHaveLength(0);
+
+    harness.dispatchWindowMessage(request);
+    await vi.waitFor(() =>
+      expect(
+        harness.postedMessages.some(
+          ({ message }) => message.type === "DEV_TAB_ACTIVATE_RESULT" && message.ok,
+        ),
+      ).toBe(true),
+    );
+    const sent = harness.sentMessages.find((m) => m.type === "DEV_TAB_ACTIVATE");
+    expect(sent).toMatchObject({
+      target: "other",
+      requestId: "tab-activate-request-1",
+      contentSourceMarker: CURRENT_SOURCE_MARKER,
+    });
+    const posted = harness.postedMessages.find(
+      ({ message }) => message.type === "DEV_TAB_ACTIVATE_RESULT",
+    ).message;
+    expect(posted.activatedTabId).toBe(43);
+    expect(JSON.stringify(posted)).not.toMatch(/must-not-escape/);
+  });
+
   it("ignores ordinary page messages and relays only the bounded development reload contract", async () => {
     const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
       handleRuntime(message) {
@@ -1063,6 +1109,75 @@ describe("content-script meeting lifecycle", () => {
         engineSetting: "openai-realtime-direct",
         taskKind: "safe_local_tools",
         fixtureId: "un276-spending-model-plan-v1",
+      }),
+    );
+  });
+
+  it("makes the natural UN-276 candidate selectable without making it the default", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      settings: { engine: "openai-realtime-direct" },
+      handleRuntime(message) {
+        if (message.type === "STT_GET_OWNED_STATE") {
+          return {
+            status: "stopped",
+            running: false,
+            action: null,
+            providers: {},
+            transcripts: {},
+          };
+        }
+        if (message.type === "STT_START_CONFIGURED") {
+          return {
+            ok: true,
+            session: {
+              sessionId: message.payload.sessionId,
+              status: "running",
+              running: true,
+              mode: "action",
+              engines: [],
+              transcripts: {},
+              providers: {},
+              action: {
+                routeId: message.payload.engineSetting,
+                taskKind: message.payload.taskKind,
+                fixtureId: message.payload.fixtureId,
+                events: [],
+                communications: [],
+              },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const taskKind = doc.getElementById("usefulnote-task-kind");
+    taskKind.value = "safe_local_tools";
+    taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    const fixtureControl = doc.getElementById("usefulnote-action-fixture");
+    // Both safe-local fixtures are offered; the diagnostic plan stays selected
+    // because listening QA has not accepted the natural candidate's bytes.
+    expect(
+      Array.from(fixtureControl.options, (option) => [option.value, option.textContent]),
+    ).toEqual([
+      ["un276-spending-model-plan-v1", "Spending diagnostic"],
+      ["un276-natural-spending-v1", "Natural spending (candidate)"],
+    ]);
+    expect(fixtureControl.value).toBe("un276-spending-model-plan-v1");
+
+    fixtureControl.value = "un276-natural-spending-v1";
+    fixtureControl.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    expect(doc.getElementById("usefulnote-dev-fixture-sha").value).toBe(
+      "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2",
+    );
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(() =>
+      expect(
+        harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED")?.payload,
+      ).toMatchObject({
+        engineSetting: "openai-realtime-direct",
+        taskKind: "safe_local_tools",
+        fixtureId: "un276-natural-spending-v1",
       }),
     );
   });

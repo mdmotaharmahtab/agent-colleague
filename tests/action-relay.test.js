@@ -184,6 +184,20 @@ describe("action loopback relay", () => {
       visible: true,
       deliveredAtMs: 1250,
     });
+    expect(socket.sent.at(-1).reason).toBeUndefined();
+    expect(
+      client.communicationDelivered("communication-8", 1260, {
+        visible: false,
+        reason: "completion_before_commit",
+      }),
+    ).toBe(true);
+    expect(socket.sent.at(-1)).toMatchObject({
+      type: "communication_delivered",
+      eventId: "communication-8",
+      visible: false,
+      deliveredAtMs: 1260,
+      reason: "completion_before_commit",
+    });
 
     const closing = client.close({ timeoutMs: 500 });
     expect(socket.sent.slice(-2).map((message) => message.type)).toEqual(["finish_input", "stop"]);
