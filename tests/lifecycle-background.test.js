@@ -48,6 +48,9 @@ function createHarness(options = {}) {
   const updatedListeners = [];
   const offscreenMessages = [];
   const tabMessages = [];
+  let nextTabId = 900;
+  const createdTabs = [];
+  const alarmListeners = [];
   const tabStates = new Map(
     (
       options.tabs || [
@@ -135,6 +138,27 @@ function createHarness(options = {}) {
         if (options.handleTabMessage) return options.handleTabMessage(tabId, message);
         return { ok: true };
       }),
+      create: vi.fn(async (createProperties) => {
+        if (options.tabCreateFailures > 0) {
+          options.tabCreateFailures -= 1;
+          throw new Error("Tabs cannot be edited right now (user may be dragging a tab).");
+        }
+        const id = nextTabId++;
+        // Meet's /new redirects to a fresh meeting code; the fake does the same.
+        const url = /\/new$/.test(createProperties.url || "")
+          ? "https://meet.google.com/abc-defg-hij"
+          : createProperties.url;
+        const tab = {
+          id,
+          url,
+          windowId: Number.isSafeInteger(createProperties.windowId) ? createProperties.windowId : 1,
+          active: createProperties.active !== false,
+          mutedInfo: { muted: false, extensionId: null },
+        };
+        tabStates.set(id, clone(tab));
+        createdTabs.push(clone(createProperties));
+        return clone(tab);
+      }),
       get: vi.fn(async (tabId) => {
         if (!tabStates.has(tabId)) throw new Error("tab not found");
         return clone(tabStates.get(tabId));
@@ -142,6 +166,7 @@ function createHarness(options = {}) {
       update: vi.fn(async (tabId, update) => {
         if (!tabStates.has(tabId)) throw new Error("tab not found");
         const tab = tabStates.get(tabId);
+        if (typeof update.active === "boolean") tab.active = update.active;
         if (typeof update.muted === "boolean") {
           tab.mutedInfo = {
             muted: update.muted,
@@ -161,6 +186,22 @@ function createHarness(options = {}) {
         },
       },
     },
+    windows: {
+      update: vi.fn(async () => ({})),
+    },
+    ...(options.alarms
+      ? {
+          alarms: {
+            get: vi.fn(async () => null),
+            create: vi.fn(async () => {}),
+            onAlarm: {
+              addListener(listener) {
+                alarmListeners.push(listener);
+              },
+            },
+          },
+        }
+      : {}),
     scripting: {
       getRegisteredContentScripts: vi.fn(async ({ ids }) =>
         clone(registeredScripts.filter((script) => ids.includes(script.id))),
@@ -182,6 +223,7 @@ function createHarness(options = {}) {
 
   vm.runInNewContext(backgroundSource, {
     chrome,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
     console,
     Date,
     JSON,
@@ -212,6 +254,8 @@ function createHarness(options = {}) {
     chrome,
     store,
     dispatch,
+    createdTabs,
+    alarmListeners,
     offscreenMessages,
     tabMessages,
     removedListeners,
@@ -2182,6 +2226,230 @@ describe("background STT lifecycle", () => {
       ["remark-refused", false, "no_chat_input"],
     ]);
   });
+
+  it("runs the one-action demo from a broker command: creates the meeting, seats both tabs, and reports evidence", async () => {
+    const reports = [];
+    let commandServed = false;
+    const command = {
+      commandId: "demo-cmd-00000001",
+      type: "run_demo",
+      requestedAt: "2026-09-14T23:00:00Z",
+      taskKind: "safe_local_tools",
+      fixtureId: "un276-natural-spending-v1",
+      engineSetting: "openai-live-delegated",
+      meetingCode: null,
+      playbackGraceMs: 0,
+      stopTimeoutMs: 30_000,
+    };
+    const fetchMock = vi.fn(async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes("extension-reload-target")) {
+        return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+      }
+      if (target.includes("demo-command")) {
+        if (commandServed) return { ok: true, status: 204, json: async () => null };
+        commandServed = true;
+        return { ok: true, status: 200, json: async () => command };
+      }
+      if (target.includes("demo-report")) {
+        reports.push(JSON.parse(init.body));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    // A tiny model of what the content script reports back for each tab.
+    const tabs = new Map();
+    const tabModel = (tabId) => {
+      if (!tabs.has(tabId)) {
+        tabs.set(tabId, {
+          joined: false,
+          active: false,
+          mode: null,
+          bridge: null,
+          fixtureLoaded: false,
+          stt: "stopped",
+        });
+      }
+      return tabs.get(tabId);
+    };
+    const harness = createHarness({
+      fetch: fetchMock,
+      alarms: true,
+      // Chrome refuses tab edits while a tab is being dragged; the run must
+      // ride it out (the second live attempt died on exactly this).
+      tabCreateFailures: 2,
+      handleTabMessage: async (tabId, message) => {
+        const model = tabModel(tabId);
+        const status = () => ({
+          ok: true,
+          sourceMarker: "sha256:test",
+          active: model.active,
+          meetingCode: "abc-defg-hij",
+          inMeeting: model.joined,
+          sttStatus: model.stt,
+          bridge: model.bridge
+            ? {
+                mode: model.mode,
+                state: model.bridge,
+                fixtureLoaded: model.fixtureLoaded,
+                error: null,
+              }
+            : null,
+          fixtureStatus: "",
+        });
+        switch (message.type) {
+          case "DEMO_PING":
+            return status();
+          case "DEMO_JOIN":
+            model.joined = true;
+            model.active = true;
+            if (model.mode) model.bridge = "ready";
+            return { ...status(), joined: true, attempts: 1 };
+          case "DEMO_PREPARE":
+            // Prepare reloads the page: the tab drops back to the lobby with a
+            // bridge armed for the next join.
+            model.mode = message.mode;
+            model.bridge = null;
+            model.joined = false;
+            model.active = false;
+            return { ...status(), preparing: true };
+          case "DEMO_CONFIGURE":
+            return { ...status(), applied: true };
+          case "DEMO_LOAD_FIXTURE":
+            model.fixtureLoaded = true;
+            return status();
+          case "DEMO_START":
+            model.stt = "running";
+            return { ...status(), started: true };
+          case "DEMO_PLAY":
+            model.bridge = "complete";
+            return status();
+          case "DEMO_STOP":
+            model.stt = "stopped";
+            return status();
+          case "DEMO_LEAVE":
+            return { ...status(), left: true };
+          default:
+            return { ok: true };
+        }
+      },
+    });
+    expect(harness.alarmListeners).toHaveLength(1);
+    harness.alarmListeners[0]({ name: "usefulnote-development-reload" });
+
+    const deadline = Date.now() + 80_000;
+    while (
+      Date.now() < deadline &&
+      !reports.some((report) => ["complete", "failed"].includes(report.phase))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    expect(reports.map((report) => report.phase)).toEqual([
+      "claimed",
+      "meeting_created",
+      "tabs_ready",
+      "joined",
+      "prepared",
+      "started",
+      "playing",
+      "playback_complete",
+      "stopped",
+      "complete",
+    ]);
+    expect(reports.every((report) => report.commandId === command.commandId)).toBe(true);
+    expect(reports[1].detail).toMatchObject({ meetingCode: "abc-defg-hij", created: true });
+    // One tab for the new meeting (speaker) and one background tab for the listener,
+    // after two refused attempts that were retried.
+    expect(harness.createdTabs).toHaveLength(2);
+    expect(harness.chrome.tabs.create).toHaveBeenCalledTimes(4);
+    expect(harness.createdTabs[0].url).toBe("https://meet.google.com/new");
+    expect(harness.createdTabs[1]).toMatchObject({
+      url: "https://meet.google.com/abc-defg-hij",
+      active: false,
+    });
+    const final = reports.at(-1);
+    expect(final.evidence).toMatchObject({
+      meetingCode: "abc-defg-hij",
+      speakerTabId: 900,
+      listenerTabId: 901,
+      taskKind: "safe_local_tools",
+      fixtureId: "un276-natural-spending-v1",
+    });
+    expect(Array.isArray(final.evidence.communications)).toBe(true);
+    // Both tabs were told to leave the call at the end.
+    const leaves = harness.tabMessages.filter((entry) => entry.message.type === "DEMO_LEAVE");
+    expect(leaves.map((entry) => entry.tabId).sort()).toEqual([900, 901]);
+    // The listener tab is fronted before John posts and before Stop.
+    expect(harness.chrome.windows.update).toHaveBeenCalled();
+    // The speaker was prepared with the fixture hash; the listener without one.
+    const prepares = harness.tabMessages.filter((entry) => entry.message.type === "DEMO_PREPARE");
+    expect(
+      prepares.map((entry) => [
+        entry.tabId,
+        entry.message.mode,
+        typeof entry.message.expectedSha256,
+      ]),
+    ).toEqual([
+      [900, "speaker", "string"],
+      [901, "listener", "undefined"],
+    ]);
+  }, 90_000);
+
+  it("reports a demo failure with the phase and reason when a tab never joins", async () => {
+    const reports = [];
+    let commandServed = false;
+    const fetchMock = vi.fn(async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes("extension-reload-target")) {
+        return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+      }
+      if (target.includes("demo-command")) {
+        if (commandServed) return { ok: true, status: 204, json: async () => null };
+        commandServed = true;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            commandId: "demo-cmd-00000002",
+            type: "run_demo",
+            taskKind: "safe_local_tools",
+            fixtureId: "un276-natural-spending-v1",
+            engineSetting: "openai-live-delegated",
+            meetingCode: "abc-defg-hij",
+            playbackGraceMs: 0,
+            stopTimeoutMs: 30_000,
+          }),
+        };
+      }
+      if (target.includes("demo-report")) {
+        reports.push(JSON.parse(init.body));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    const harness = createHarness({
+      fetch: fetchMock,
+      alarms: true,
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "DEMO_JOIN"
+          ? { ok: true, joined: false, attempts: 3, error: "join_timeout" }
+          : { ok: true, active: false, inMeeting: false, sttStatus: "stopped", bridge: null },
+    });
+    harness.alarmListeners[0]({ name: "usefulnote-development-reload" });
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline && !reports.some((report) => report.phase === "failed")) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    const failed = reports.find((report) => report.phase === "failed");
+    expect(failed).toBeTruthy();
+    expect(failed.detail).toMatchObject({ reason: "join_failed", phase: "tabs_ready" });
+    expect(failed.detail.last).toMatchObject({ joined: false, error: "join_timeout" });
+    // No new meeting was created because a code was supplied.
+    expect(harness.createdTabs.map((tab) => tab.url)).toEqual([
+      "https://meet.google.com/abc-defg-hij",
+      "https://meet.google.com/abc-defg-hij",
+    ]);
+  }, 70_000);
 
   it("delivers a verified safe-local search result without requiring a mutation timestamp", async () => {
     const harness = createHarness({

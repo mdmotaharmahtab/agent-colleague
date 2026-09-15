@@ -161,6 +161,104 @@ function createHarness(body, options = {}) {
   };
 }
 
+describe("one-action demo handlers", () => {
+  it("reports the tab's status without being in a meeting", async () => {
+    const harness = createHarness("<div>lobby</div>");
+    const status = await harness.dispatch({ type: "DEMO_PING" });
+    expect(status).toMatchObject({
+      ok: true,
+      meetingCode: "abc-defg-hij",
+      inMeeting: false,
+      active: false,
+      sttStatus: "stopped",
+      bridge: null,
+    });
+    expect(typeof status.sourceMarker).toBe("string");
+  });
+
+  it("mutes, clicks Meet's own join button, and confirms once the call controls appear", async () => {
+    const harness = createHarness(
+      '<button aria-label="Turn off microphone">mic</button>' +
+        '<button aria-label="Turn off camera">cam</button>' +
+        '<button id="switch">Switch here</button>' +
+        '<button id="join">Join now</button>',
+    );
+    const document = harness.dom.window.document;
+    const clicks = [];
+    document.querySelector('[aria-label="Turn off microphone"]').addEventListener("click", (event) => {
+      clicks.push("mic");
+      event.currentTarget.setAttribute("aria-label", "Turn on microphone");
+    });
+    document.querySelector('[aria-label="Turn off camera"]').addEventListener("click", (event) => {
+      clicks.push("cam");
+      event.currentTarget.setAttribute("aria-label", "Turn on camera");
+    });
+    document.getElementById("switch").addEventListener("click", () => clicks.push("switch"));
+    document.getElementById("join").addEventListener("click", () => {
+      clicks.push("join");
+      const leave = document.createElement("button");
+      leave.setAttribute("aria-label", "Leave call");
+      leave.textContent = "Leave";
+      document.body.appendChild(leave);
+    });
+    const result = await harness.dispatch({
+      type: "DEMO_JOIN",
+      mute: ["microphone", "camera"],
+      timeoutMs: 10_000,
+    });
+    expect(result).toMatchObject({ ok: true, joined: true, attempts: 1, inMeeting: true });
+    expect(clicks).toEqual(["mic", "cam", "join"]);
+  });
+
+  it("matches Meet's join button even when its text carries an icon ligature, and never picks Switch here", async () => {
+    const harness = createHarness(
+      '<button id="switch">swap_horiz Switch here</button>' +
+        '<button id="join">add_to_queue Join here too</button>',
+    );
+    const document = harness.dom.window.document;
+    const clicks = [];
+    document.getElementById("switch").addEventListener("click", () => clicks.push("switch"));
+    document.getElementById("join").addEventListener("click", () => {
+      clicks.push("join");
+      const leave = document.createElement("button");
+      leave.setAttribute("aria-label", "Leave call");
+      leave.textContent = "Leave";
+      document.body.appendChild(leave);
+    });
+    const result = await harness.dispatch({ type: "DEMO_JOIN", mute: [], timeoutMs: 10_000 });
+    expect(result).toMatchObject({ ok: true, joined: true, attempts: 1 });
+    expect(clicks).toEqual(["join"]);
+  });
+
+  it("refuses to prepare with a precise reason while the development controls stay hidden", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>');
+    await harness.dispatch({ type: "DEMO_PING" });
+    // No selection fields: this test is about the hidden controls, not the
+    // option lists (which the fake page does not populate).
+    const result = await harness.dispatch({ type: "DEMO_PREPARE", timeoutMs: 1_500 });
+    expect(result).toMatchObject({ ok: false, error: "dev_controls_unavailable" });
+    expect(result.revealAttempts).toBeGreaterThanOrEqual(1);
+  }, 15_000);
+
+  it("gives up joining with a clear reason when no join button ever appears", async () => {
+    const harness = createHarness("<div>Waiting for the host</div>");
+    const result = await harness.dispatch({ type: "DEMO_JOIN", mute: [], timeoutMs: 5_000 });
+    expect(result).toMatchObject({ ok: true, joined: false, attempts: 0, error: "join_timeout" });
+  }, 15_000);
+
+  it("leaves the call through Meet's own button", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>');
+    const document = harness.dom.window.document;
+    let left = false;
+    document.querySelector('[aria-label="Leave call"]').addEventListener("click", () => {
+      left = true;
+    });
+    const result = await harness.dispatch({ type: "DEMO_LEAVE" });
+    expect(result).toMatchObject({ ok: true, left: true });
+    expect(left).toBe(true);
+  });
+});
+
 describe("content-script meeting lifecycle", () => {
   it("keeps a code-shaped Meet lobby inactive", async () => {
     const harness = createHarness('<button aria-label="Ask to join">Ask to join</button>');

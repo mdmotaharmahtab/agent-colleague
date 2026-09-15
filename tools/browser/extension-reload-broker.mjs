@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import process from "node:process";
@@ -95,6 +95,361 @@ const NAMED_APPROVED_FIXTURES = Object.freeze({
 });
 const MAX_FIXTURE_BYTES = 24 * 1024 * 1024;
 
+// ---------------------------------------------------------------------------
+// UN-281 one-action demo command channel.
+//
+// The runner script queues exactly one demo command; the extension polls for
+// it, claims it, and reports each phase back. Everything is in memory and
+// bounded: the broker is long-lived but must never accumulate unbounded state.
+// ---------------------------------------------------------------------------
+
+export const DEMO_COMMAND_PATH = "/v1/demo-command";
+export const DEMO_REPORT_PATH = "/v1/demo-report";
+export const DEMO_STATUS_PATH_PREFIX = "/v1/demo-status/";
+export const DEMO_CURRENT_PATH = "/v1/demo-current";
+export const DEMO_COMMAND_TYPE = "run_demo";
+
+export const DEMO_PHASES = Object.freeze([
+  "claimed",
+  "meeting_created",
+  "tabs_ready",
+  "joined",
+  "prepared",
+  "started",
+  "playing",
+  "playback_complete",
+  "stopped",
+  "complete",
+  "failed",
+]);
+export const DEMO_FINAL_PHASES = Object.freeze(["complete", "failed"]);
+
+// An unclaimed command is abandoned if the extension never polls for it.
+export const DEMO_CLAIM_TIMEOUT_MS = 10 * 60 * 1000;
+// A claimed command that stops reporting must not wedge the single-command slot.
+export const DEMO_REPORT_SILENCE_TIMEOUT_MS = 30 * 60 * 1000;
+
+export const MAX_DEMO_BODY_BYTES = 192 * 1024;
+export const MAX_DEMO_DETAIL_BYTES = 8 * 1024;
+export const MAX_DEMO_EVIDENCE_BYTES = 64 * 1024;
+export const MAX_DEMO_REPORTS = 128;
+export const MAX_DEMO_COMMANDS_RETAINED = 16;
+
+const DEMO_BOUNDED_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const DEMO_MEETING_CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+const DEMO_NUMBER_BOUNDS = Object.freeze({
+  playbackGraceMs: { min: 0, max: 600_000, fallback: 20_000 },
+  stopTimeoutMs: { min: 1_000, max: 1_800_000, fallback: 300_000 },
+});
+const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+class DemoRequestError extends Error {
+  constructor(statusCode, error) {
+    super(error);
+    this.statusCode = statusCode;
+    this.error = error;
+  }
+}
+
+function plainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function boundedObjectOrNull(value, maxBytes, error) {
+  if (value === undefined || value === null) return null;
+  if (!plainObject(value)) throw new DemoRequestError(400, error);
+  let serialized;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    throw new DemoRequestError(400, error);
+  }
+  if (typeof serialized !== "string" || Buffer.byteLength(serialized) > maxBytes) {
+    throw new DemoRequestError(400, error);
+  }
+  return JSON.parse(serialized);
+}
+
+function boundedNumber(value, key) {
+  const bounds = DEMO_NUMBER_BOUNDS[key];
+  if (value === undefined || value === null) return bounds.fallback;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new DemoRequestError(400, `invalid_${key}`);
+  }
+  const rounded = Math.round(value);
+  if (rounded < bounds.min || rounded > bounds.max) {
+    throw new DemoRequestError(400, `invalid_${key}`);
+  }
+  return rounded;
+}
+
+function boundedId(value, key) {
+  if (typeof value !== "string" || !DEMO_BOUNDED_ID_RE.test(value)) {
+    throw new DemoRequestError(400, `invalid_${key}`);
+  }
+  return value;
+}
+
+function isoTimestamp(value, key) {
+  if (typeof value !== "string" || value.length > 32 || Number.isNaN(Date.parse(value))) {
+    throw new DemoRequestError(400, `invalid_${key}`);
+  }
+  return value;
+}
+
+export function publicDemoCommand(command) {
+  return {
+    commandId: command.commandId,
+    type: DEMO_COMMAND_TYPE,
+    requestedAt: command.requestedAt,
+    taskKind: command.taskKind,
+    fixtureId: command.fixtureId,
+    engineSetting: command.engineSetting,
+    meetingCode: command.meetingCode,
+    playbackGraceMs: command.playbackGraceMs,
+    stopTimeoutMs: command.stopTimeoutMs,
+    claimedAt: command.claimedAt,
+    finalPhase: command.finalPhase,
+  };
+}
+
+export function createDemoCommandStore(options = {}) {
+  const now = options.now || (() => Date.now());
+  const newCommandId = options.newCommandId || (() => randomUUID());
+  const claimTimeoutMs = options.claimTimeoutMs ?? DEMO_CLAIM_TIMEOUT_MS;
+  const silenceTimeoutMs = options.reportSilenceTimeoutMs ?? DEMO_REPORT_SILENCE_TIMEOUT_MS;
+  /** @type {Array<object>} newest last, bounded by MAX_DEMO_COMMANDS_RETAINED */
+  const commands = [];
+
+  function finalize(command, phase, reason, at) {
+    command.finalPhase = phase;
+    command.reports.push({
+      phase,
+      at: new Date(at).toISOString(),
+      detail: { reason },
+      recordedAt: new Date(at).toISOString(),
+      source: "broker",
+    });
+    command.lastActivityAt = at;
+  }
+
+  function sweep() {
+    const at = now();
+    for (const command of commands) {
+      if (command.finalPhase) continue;
+      if (!command.claimedAt && at - command.requestedAtMs >= claimTimeoutMs) {
+        finalize(command, "failed", "not_claimed", at);
+      } else if (command.claimedAt && at - command.lastActivityAt >= silenceTimeoutMs) {
+        finalize(command, "failed", "abandoned", at);
+      }
+    }
+  }
+
+  function active() {
+    return commands.find((command) => !command.finalPhase) || null;
+  }
+
+  return {
+    submit(body) {
+      sweep();
+      if (!plainObject(body)) throw new DemoRequestError(400, "invalid_body");
+      if (active()) throw new DemoRequestError(409, "demo_command_active");
+      const meetingCode = body.meetingCode;
+      if (
+        meetingCode !== null &&
+        meetingCode !== undefined &&
+        (typeof meetingCode !== "string" || !DEMO_MEETING_CODE_RE.test(meetingCode))
+      ) {
+        throw new DemoRequestError(400, "invalid_meetingCode");
+      }
+      const at = now();
+      const command = {
+        commandId: newCommandId(),
+        requestedAt: new Date(at).toISOString(),
+        requestedAtMs: at,
+        taskKind: boundedId(body.taskKind, "taskKind"),
+        fixtureId: boundedId(body.fixtureId, "fixtureId"),
+        engineSetting: boundedId(body.engineSetting, "engineSetting"),
+        meetingCode: typeof meetingCode === "string" ? meetingCode : null,
+        playbackGraceMs: boundedNumber(body.playbackGraceMs, "playbackGraceMs"),
+        stopTimeoutMs: boundedNumber(body.stopTimeoutMs, "stopTimeoutMs"),
+        claimedAt: null,
+        finalPhase: null,
+        lastActivityAt: at,
+        reports: [],
+      };
+      commands.push(command);
+      while (commands.length > MAX_DEMO_COMMANDS_RETAINED) commands.shift();
+      return { commandId: command.commandId, requestedAt: command.requestedAt };
+    },
+
+    // Pending means: submitted, not yet claimed, not finalized.
+    pending() {
+      sweep();
+      const command = active();
+      if (!command || command.claimedAt) return null;
+      return publicDemoCommand(command);
+    },
+
+    report(body) {
+      sweep();
+      if (!plainObject(body)) throw new DemoRequestError(400, "invalid_body");
+      if (typeof body.commandId !== "string" || body.commandId.length > 128) {
+        throw new DemoRequestError(400, "invalid_commandId");
+      }
+      const command = commands.find((entry) => entry.commandId === body.commandId);
+      if (!command) throw new DemoRequestError(404, "unknown_command");
+      if (command.finalPhase) throw new DemoRequestError(409, "command_already_final");
+      if (typeof body.phase !== "string" || !DEMO_PHASES.includes(body.phase)) {
+        throw new DemoRequestError(400, "invalid_phase");
+      }
+      const at = isoTimestamp(body.at, "at");
+      const isFinal = DEMO_FINAL_PHASES.includes(body.phase);
+      const detail = boundedObjectOrNull(body.detail, MAX_DEMO_DETAIL_BYTES, "invalid_detail");
+      if (body.evidence !== undefined && body.evidence !== null && !isFinal) {
+        throw new DemoRequestError(400, "evidence_not_allowed");
+      }
+      const evidence = boundedObjectOrNull(
+        body.evidence,
+        MAX_DEMO_EVIDENCE_BYTES,
+        "invalid_evidence",
+      );
+      if (!isFinal && command.reports.length >= MAX_DEMO_REPORTS) {
+        throw new DemoRequestError(409, "too_many_reports");
+      }
+      const recordedAtMs = now();
+      const entry = {
+        phase: body.phase,
+        at,
+        detail,
+        evidence,
+        recordedAt: new Date(recordedAtMs).toISOString(),
+        source: "extension",
+      };
+      command.reports.push(entry);
+      command.lastActivityAt = recordedAtMs;
+      if (body.phase === "claimed" && !command.claimedAt) command.claimedAt = at;
+      if (isFinal) command.finalPhase = body.phase;
+      return { ok: true };
+    },
+
+    // Read-only view of the command that currently owns the single slot, so an
+    // operator who lost the commandId can still see whether a run is in flight.
+    current() {
+      sweep();
+      const command = active() || commands.at(-1) || null;
+      return command ? publicDemoCommand(command) : null;
+    },
+
+    status(commandId) {
+      sweep();
+      const command = commands.find((entry) => entry.commandId === commandId);
+      if (!command) return null;
+      const reports = command.reports.map((entry) => ({ ...entry }));
+      const final = reports.filter((entry) => DEMO_FINAL_PHASES.includes(entry.phase)).at(-1);
+      return {
+        command: publicDemoCommand(command),
+        reports,
+        final: final ? { ...final } : null,
+      };
+    },
+  };
+}
+
+function isLoopbackRequest(request) {
+  const address = request.socket?.remoteAddress;
+  return address === undefined || LOOPBACK_ADDRESSES.has(address);
+}
+
+async function readBoundedJsonBody(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_DEMO_BODY_BYTES) throw new DemoRequestError(413, "payload_too_large");
+    chunks.push(chunk);
+  }
+  if (size === 0) throw new DemoRequestError(400, "invalid_body");
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new DemoRequestError(400, "invalid_json");
+  }
+}
+
+function sendDemoError(response, error) {
+  const statusCode = error instanceof DemoRequestError ? error.statusCode : 500;
+  const code = error instanceof DemoRequestError ? error.error : "internal_error";
+  sendJson(response, statusCode, { schemaVersion: 1, ok: false, error: code });
+}
+
+// Returns true when the request was a demo-channel request and has been handled.
+async function handleDemoRequest(request, response, demo) {
+  // Match on the parsed pathname so "/v1/demo-command?x=1" is still a demo
+  // request instead of falling through to the fixture/marker handler.
+  let url;
+  try {
+    url = new URL(request.url || "/", "http://127.0.0.1").pathname;
+  } catch {
+    return false;
+  }
+  const isDemoPath =
+    url === DEMO_COMMAND_PATH ||
+    url === DEMO_REPORT_PATH ||
+    url === DEMO_CURRENT_PATH ||
+    url.startsWith(DEMO_STATUS_PATH_PREFIX);
+  if (!isDemoPath) return false;
+  if (!isLoopbackRequest(request)) {
+    sendJson(response, 403, { schemaVersion: 1, ok: false, error: "loopback_only" });
+    return true;
+  }
+  try {
+    if (url === DEMO_COMMAND_PATH && request.method === "POST") {
+      sendJson(response, 201, {
+        schemaVersion: 1,
+        ok: true,
+        ...demo.submit(await readBoundedJsonBody(request)),
+      });
+      return true;
+    }
+    if (url === DEMO_COMMAND_PATH && request.method === "GET") {
+      const command = demo.pending();
+      if (!command) {
+        response.writeHead(204, { "cache-control": "no-store" });
+        response.end();
+        return true;
+      }
+      sendJson(response, 200, { schemaVersion: 1, ok: true, ...command });
+      return true;
+    }
+    if (url === DEMO_REPORT_PATH && request.method === "POST") {
+      demo.report(await readBoundedJsonBody(request));
+      sendJson(response, 200, { schemaVersion: 1, ok: true });
+      return true;
+    }
+    if (url === DEMO_CURRENT_PATH && request.method === "GET") {
+      const command = demo.current();
+      sendJson(response, 200, { schemaVersion: 1, ok: true, command });
+      return true;
+    }
+    if (url.startsWith(DEMO_STATUS_PATH_PREFIX) && request.method === "GET") {
+      const commandId = decodeURIComponent(url.slice(DEMO_STATUS_PATH_PREFIX.length));
+      const status = commandId ? demo.status(commandId) : null;
+      if (!status) {
+        sendJson(response, 404, { schemaVersion: 1, ok: false, error: "unknown_command" });
+        return true;
+      }
+      sendJson(response, 200, { schemaVersion: 1, ok: true, ...status });
+      return true;
+    }
+    sendJson(response, 405, { schemaVersion: 1, ok: false, error: "method_not_allowed" });
+    return true;
+  } catch (error) {
+    sendDemoError(response, error);
+    return true;
+  }
+}
+
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const markerImplementationUrl = new URL(
   "../../scripts/extension-reload-marker.mjs",
@@ -158,8 +513,10 @@ async function approvedFixture(root, { relativePath, expectedSha256, readFixture
 
 export function createExtensionReloadBroker(options = {}) {
   const root = resolve(options.projectRoot || projectRoot);
-  return createServer((request, response) => {
+  const demo = options.demoCommandStore || createDemoCommandStore(options);
+  const server = createServer((request, response) => {
     void (async () => {
+      if (await handleDemoRequest(request, response, demo)) return;
       if (request.method !== "GET") {
         sendJson(response, 405, { schemaVersion: 1, ok: false, error: "method_not_allowed" });
         return;
@@ -223,6 +580,8 @@ export function createExtensionReloadBroker(options = {}) {
       }
     })();
   });
+  server.usefulnoteDemoCommandStore = demo;
+  return server;
 }
 
 export async function startExtensionReloadBroker(options = {}) {
@@ -248,7 +607,8 @@ const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   const server = await startExtensionReloadBroker();
   process.stdout.write(
-    `UsefulNote extension reload broker listening on http://${EXTENSION_RELOAD_BROKER_HOST}:${EXTENSION_RELOAD_BROKER_PORT}${EXTENSION_RELOAD_BROKER_PATH}\n`,
+    `UsefulNote extension reload broker listening on http://${EXTENSION_RELOAD_BROKER_HOST}:${EXTENSION_RELOAD_BROKER_PORT}${EXTENSION_RELOAD_BROKER_PATH}\n` +
+      `UN-281 demo channel: ${DEMO_COMMAND_PATH} (POST/GET), ${DEMO_REPORT_PATH} (POST), ${DEMO_STATUS_PATH_PREFIX}<commandId> (GET)\n`,
   );
   let stopping = false;
   const stop = async (signal) => {

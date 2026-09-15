@@ -11,9 +11,16 @@ import {
   APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH,
   APPROVED_UN276_NATURAL_SPENDING_FIXTURE_SHA256,
   APPROVED_UN276_SPENDING_FIXTURE_PATH,
+  DEMO_COMMAND_PATH,
+  DEMO_CURRENT_PATH,
+  DEMO_PHASES,
+  DEMO_REPORT_PATH,
+  DEMO_STATUS_PATH_PREFIX,
   EXTENSION_RELOAD_BROKER_HOST,
   EXTENSION_RELOAD_BROKER_PATH,
   EXTENSION_RELOAD_BROKER_PORT,
+  MAX_DEMO_DETAIL_BYTES,
+  MAX_DEMO_EVIDENCE_BYTES,
   startExtensionReloadBroker,
 } from "../../tools/browser/extension-reload-broker.mjs";
 
@@ -366,6 +373,372 @@ test("broker exposes every rendered activation fixture only on its approved fixe
         byFilename.get(override.relativePath.split("/").at(-1)),
       );
     }
+  } finally {
+    await closeServer(server);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// UN-281 demo command channel
+// ---------------------------------------------------------------------------
+
+function demoCommandBody(overrides = {}) {
+  return {
+    taskKind: "safe_local_tools",
+    fixtureId: "un276-natural-spending-v1",
+    engineSetting: "openai-live-delegated",
+    meetingCode: null,
+    playbackGraceMs: 20000,
+    stopTimeoutMs: 300000,
+    ...overrides,
+  };
+}
+
+async function postJson(server, path, body) {
+  const response = await fetch(urlFor(server, path), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, payload: await response.json() };
+}
+
+async function getJson(server, path) {
+  const response = await fetch(urlFor(server, path));
+  return {
+    status: response.status,
+    payload: response.status === 204 ? null : await response.json(),
+  };
+}
+
+test("demo channel accepts one bounded command and reports it to the poller", async () => {
+  let identifier = 0;
+  const server = await startExtensionReloadBroker({
+    port: 0,
+    now: () => Date.parse("2026-09-15T00:00:00.000Z"),
+    newCommandId: () => `command-${++identifier}`,
+  });
+  try {
+    assert.equal(DEMO_COMMAND_PATH, "/v1/demo-command");
+    assert.equal((await getJson(server, DEMO_COMMAND_PATH)).status, 204);
+
+    const created = await postJson(
+      server,
+      DEMO_COMMAND_PATH,
+      demoCommandBody({ meetingCode: "abc-defg-hij" }),
+    );
+    assert.equal(created.status, 201);
+    assert.equal(created.payload.commandId, "command-1");
+    assert.equal(created.payload.requestedAt, "2026-09-15T00:00:00.000Z");
+
+    const pending = await getJson(server, DEMO_COMMAND_PATH);
+    assert.equal(pending.status, 200);
+    assert.equal(pending.payload.type, "run_demo");
+    assert.equal(pending.payload.commandId, "command-1");
+    assert.equal(pending.payload.meetingCode, "abc-defg-hij");
+    assert.equal(pending.payload.fixtureId, "un276-natural-spending-v1");
+    assert.equal(pending.payload.engineSetting, "openai-live-delegated");
+    assert.equal(pending.payload.playbackGraceMs, 20000);
+    assert.equal(pending.payload.stopTimeoutMs, 300000);
+
+    // A second command is refused while the first is unfinished.
+    const second = await postJson(server, DEMO_COMMAND_PATH, demoCommandBody());
+    assert.equal(second.status, 409);
+    assert.equal(second.payload.error, "demo_command_active");
+
+    // Claiming removes it from the poll queue.
+    const claimed = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-1",
+      phase: "claimed",
+      at: "2026-09-15T00:00:05.000Z",
+    });
+    assert.equal(claimed.status, 200);
+    assert.deepEqual(claimed.payload, { schemaVersion: 1, ok: true });
+    assert.equal((await getJson(server, DEMO_COMMAND_PATH)).status, 204);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("demo channel rejects out-of-bounds command fields", async () => {
+  const server = await startExtensionReloadBroker({ port: 0 });
+  try {
+    const cases = [
+      [demoCommandBody({ taskKind: "not valid!" }), "invalid_taskKind"],
+      [demoCommandBody({ fixtureId: "x".repeat(65) }), "invalid_fixtureId"],
+      [demoCommandBody({ engineSetting: 7 }), "invalid_engineSetting"],
+      [demoCommandBody({ meetingCode: "ABC-DEFG-HIJ" }), "invalid_meetingCode"],
+      [demoCommandBody({ meetingCode: "abcdefghij" }), "invalid_meetingCode"],
+      [demoCommandBody({ playbackGraceMs: -1 }), "invalid_playbackGraceMs"],
+      [demoCommandBody({ stopTimeoutMs: 9000000 }), "invalid_stopTimeoutMs"],
+    ];
+    for (const [body, error] of cases) {
+      const response = await postJson(server, DEMO_COMMAND_PATH, body);
+      assert.equal(response.status, 400, `${error} should be rejected`);
+      assert.equal(response.payload.error, error);
+    }
+    // No rejected command occupies the single slot.
+    assert.equal((await postJson(server, DEMO_COMMAND_PATH, demoCommandBody())).status, 201);
+    assert.equal((await getJson(server, DEMO_COMMAND_PATH)).payload.meetingCode, null);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("demo channel expires an unclaimed command after ten minutes", async () => {
+  let clock = Date.parse("2026-09-15T00:00:00.000Z");
+  let identifier = 0;
+  const server = await startExtensionReloadBroker({
+    port: 0,
+    now: () => clock,
+    newCommandId: () => `command-${++identifier}`,
+  });
+  try {
+    await postJson(server, DEMO_COMMAND_PATH, demoCommandBody());
+    clock += 9 * 60 * 1000;
+    assert.equal((await getJson(server, DEMO_COMMAND_PATH)).status, 200);
+
+    clock += 2 * 60 * 1000;
+    assert.equal((await getJson(server, DEMO_COMMAND_PATH)).status, 204);
+    const status = await getJson(server, `${DEMO_STATUS_PATH_PREFIX}command-1`);
+    assert.equal(status.status, 200);
+    assert.equal(status.payload.final.phase, "failed");
+    assert.equal(status.payload.final.detail.reason, "not_claimed");
+    assert.equal(status.payload.command.finalPhase, "failed");
+
+    // The slot is free again.
+    const next = await postJson(server, DEMO_COMMAND_PATH, demoCommandBody());
+    assert.equal(next.status, 201);
+    assert.equal(next.payload.commandId, "command-2");
+
+    // Reports for an expired command are refused.
+    const late = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-1",
+      phase: "claimed",
+      at: new Date(clock).toISOString(),
+    });
+    assert.equal(late.status, 409);
+    assert.equal(late.payload.error, "command_already_final");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("demo channel keeps report order, bounds payloads, and closes on a final phase", async () => {
+  const server = await startExtensionReloadBroker({
+    port: 0,
+    newCommandId: () => "command-order",
+  });
+  try {
+    await postJson(server, DEMO_COMMAND_PATH, demoCommandBody());
+    const phases = [
+      "claimed",
+      "meeting_created",
+      "tabs_ready",
+      "joined",
+      "prepared",
+      "started",
+      "playing",
+      "playback_complete",
+      "stopped",
+    ];
+    let second = 0;
+    for (const phase of phases) {
+      const response = await postJson(server, DEMO_REPORT_PATH, {
+        commandId: "command-order",
+        phase,
+        at: new Date(Date.parse("2026-09-15T00:00:00.000Z") + ++second * 1000).toISOString(),
+        detail: { note: phase },
+      });
+      assert.equal(response.status, 200, `${phase} should be accepted`);
+    }
+
+    assert.deepEqual(DEMO_PHASES.slice(0, 9), phases);
+
+    const unknownPhase = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-order",
+      phase: "teleported",
+      at: "2026-09-15T00:00:20.000Z",
+    });
+    assert.equal(unknownPhase.status, 400);
+    assert.equal(unknownPhase.payload.error, "invalid_phase");
+
+    const unknownCommand = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-nope",
+      phase: "claimed",
+      at: "2026-09-15T00:00:20.000Z",
+    });
+    assert.equal(unknownCommand.status, 404);
+    assert.equal(unknownCommand.payload.error, "unknown_command");
+
+    const badTime = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-order",
+      phase: "playing",
+      at: "not-a-time",
+    });
+    assert.equal(badTime.status, 400);
+    assert.equal(badTime.payload.error, "invalid_at");
+
+    const earlyEvidence = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-order",
+      phase: "playing",
+      at: "2026-09-15T00:00:21.000Z",
+      evidence: { meetingCode: "abc-defg-hij" },
+    });
+    assert.equal(earlyEvidence.status, 400);
+    assert.equal(earlyEvidence.payload.error, "evidence_not_allowed");
+
+    const hugeDetail = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-order",
+      phase: "playing",
+      at: "2026-09-15T00:00:22.000Z",
+      detail: { blob: "x".repeat(MAX_DEMO_DETAIL_BYTES + 1) },
+    });
+    assert.equal(hugeDetail.status, 400);
+    assert.equal(hugeDetail.payload.error, "invalid_detail");
+
+    const hugeEvidence = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-order",
+      phase: "complete",
+      at: "2026-09-15T00:00:23.000Z",
+      evidence: { blob: "x".repeat(MAX_DEMO_EVIDENCE_BYTES + 1) },
+    });
+    assert.equal(hugeEvidence.status, 400);
+    assert.equal(hugeEvidence.payload.error, "invalid_evidence");
+
+    const complete = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-order",
+      phase: "complete",
+      at: "2026-09-15T00:00:24.000Z",
+      evidence: {
+        meetingCode: "abc-defg-hij",
+        chatMessages: [{ at: "2026-09-15T00:00:10.000Z", text: "hello", status: "delivered" }],
+        workbook: { path: ".local/evidence/demo.xlsx", sha256: "a".repeat(64) },
+      },
+    });
+    assert.equal(complete.status, 200);
+
+    const after = await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-order",
+      phase: "stopped",
+      at: "2026-09-15T00:00:25.000Z",
+    });
+    assert.equal(after.status, 409);
+    assert.equal(after.payload.error, "command_already_final");
+
+    const status = await getJson(server, `${DEMO_STATUS_PATH_PREFIX}command-order`);
+    assert.equal(status.status, 200);
+    assert.deepEqual(
+      status.payload.reports.map((entry) => entry.phase),
+      [...phases, "complete"],
+    );
+    assert.equal(status.payload.final.phase, "complete");
+    assert.equal(status.payload.final.evidence.workbook.path, ".local/evidence/demo.xlsx");
+    assert.equal(status.payload.command.claimedAt, "2026-09-15T00:00:01.000Z");
+
+    const missing = await getJson(server, `${DEMO_STATUS_PATH_PREFIX}command-missing`);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.payload.error, "unknown_command");
+
+    // A finished command frees the slot for the next run.
+    assert.equal((await postJson(server, DEMO_COMMAND_PATH, demoCommandBody())).status, 201);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("demo channel refuses the wrong method and unparsable bodies", async () => {
+  const server = await startExtensionReloadBroker({ port: 0 });
+  try {
+    const wrongMethod = await fetch(urlFor(server, DEMO_REPORT_PATH));
+    assert.equal(wrongMethod.status, 405);
+    assert.equal((await wrongMethod.json()).error, "method_not_allowed");
+
+    const badJson = await fetch(urlFor(server, DEMO_COMMAND_PATH), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{not json",
+    });
+    assert.equal(badJson.status, 400);
+    assert.equal((await badJson.json()).error, "invalid_json");
+
+    const empty = await fetch(urlFor(server, DEMO_COMMAND_PATH), { method: "POST" });
+    assert.equal(empty.status, 400);
+    assert.equal((await empty.json()).error, "invalid_body");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("demo routes match on the pathname so a query string is not mistaken for a fixture", async () => {
+  const server = await startExtensionReloadBroker({
+    port: 0,
+    newCommandId: () => "command-query",
+  });
+  try {
+    const emptyQueue = await getJson(server, `${DEMO_COMMAND_PATH}?from=extension`);
+    assert.equal(emptyQueue.status, 204);
+
+    assert.equal(
+      (await postJson(server, `${DEMO_COMMAND_PATH}?v=1`, demoCommandBody())).status,
+      201,
+    );
+    const queued = await getJson(server, `${DEMO_COMMAND_PATH}?from=extension`);
+    assert.equal(queued.status, 200);
+    assert.equal(queued.payload.commandId, "command-query");
+
+    const reported = await postJson(server, `${DEMO_REPORT_PATH}?attempt=1`, {
+      commandId: "command-query",
+      phase: "claimed",
+      at: "2026-09-15T00:00:01.000Z",
+      detail: { sourceMarker: `sha256:${"d".repeat(64)}` },
+    });
+    assert.equal(reported.status, 200);
+
+    const status = await getJson(server, `${DEMO_STATUS_PATH_PREFIX}command-query?verbose=1`);
+    assert.equal(status.status, 200);
+    assert.equal(status.payload.reports[0].detail.sourceMarker, `sha256:${"d".repeat(64)}`);
+
+    // A wrong method on a demo path with a query string still answers 405,
+    // never the fixture handler's 404.
+    const wrongMethod = await fetch(urlFor(server, `${DEMO_REPORT_PATH}?attempt=2`), {
+      method: "PUT",
+      body: "{}",
+    });
+    assert.equal(wrongMethod.status, 405);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("the current-command view lets an operator see an in-flight run without the id", async () => {
+  const server = await startExtensionReloadBroker({ port: 0, newCommandId: () => "command-live" });
+  try {
+    const idle = await getJson(server, DEMO_CURRENT_PATH);
+    assert.equal(idle.status, 200);
+    assert.equal(idle.payload.command, null);
+
+    await postJson(server, DEMO_COMMAND_PATH, demoCommandBody());
+    await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-live",
+      phase: "claimed",
+      at: "2026-09-15T00:00:01.000Z",
+    });
+    // Claimed means GET /v1/demo-command is empty, but a run is still in flight.
+    assert.equal((await getJson(server, DEMO_COMMAND_PATH)).status, 204);
+    const running = await getJson(server, DEMO_CURRENT_PATH);
+    assert.equal(running.payload.command.commandId, "command-live");
+    assert.equal(running.payload.command.claimedAt, "2026-09-15T00:00:01.000Z");
+    assert.equal(running.payload.command.finalPhase, null);
+
+    await postJson(server, DEMO_REPORT_PATH, {
+      commandId: "command-live",
+      phase: "failed",
+      at: "2026-09-15T00:00:09.000Z",
+      detail: { reason: "meeting_not_found" },
+    });
+    const done = await getJson(server, DEMO_CURRENT_PATH);
+    assert.equal(done.payload.command.finalPhase, "failed");
   } finally {
     await closeServer(server);
   }

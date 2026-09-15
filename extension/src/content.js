@@ -41,7 +41,7 @@
   const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
   const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "bb0a1f25c051710b6f1618a7bf9885bb059625638630d41ad0f2e641ed7b9459";
+    "sha256:" + "bc3e50cabc84bc392207ce49e271867a2b4470ad646844684aed4109f288b33f";
   const DEV_RELOAD_MARKER = "usefulnote-dev-reload-v1";
   const DEV_RELOAD_DIRECTION_IN = "controller-to-content";
   const DEV_RELOAD_DIRECTION_OUT = "content-to-controller";
@@ -1993,9 +1993,224 @@
     }
   }
 
+  // --- One-action demo run (UN-281) -------------------------------------
+  // The background orchestrator drives this tab through the same controls a
+  // person would use: mute, join, prepare, configure, load, start, play, stop,
+  // leave. Nothing here bypasses Meet; it clicks Meet's own buttons.
+  const DEMO_JOIN_LABELS = [/^join here too$/i, /^join now$/i, /^ask to join$/i];
+
+  function demoSleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function demoVisible(el) {
+    return Boolean(
+      el &&
+        el.nodeType === 1 &&
+        !el.hidden &&
+        !el.hasAttribute("hidden") &&
+        el.getAttribute("aria-hidden") !== "true" &&
+        !el.disabled,
+    );
+  }
+
+  function demoButtons() {
+    return [...document.querySelectorAll('button, [role="button"]')].filter(demoVisible);
+  }
+
+  function demoButtonText(el) {
+    // Meet renders icon ligatures ("add_to_queue") inside the button text.
+    return (el.innerText || el.textContent || "")
+      .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function findDemoAriaButton(pattern) {
+    return demoButtons().find((el) => pattern.test(el.getAttribute("aria-label") || "")) || null;
+  }
+
+  function findDemoJoinButton() {
+    const buttons = demoButtons();
+    for (const pattern of DEMO_JOIN_LABELS) {
+      const match = buttons.find((el) => pattern.test(demoButtonText(el)));
+      if (match) return match;
+    }
+    return null;
+  }
+
+  function demoStatus(extra = {}) {
+    return {
+      ok: true,
+      sourceMarker: SOURCE_MARKER,
+      active,
+      meetingCode: currentMeetingCode(),
+      inMeeting: Meet.isInMeeting(document),
+      sttStatus,
+      bridge: bridgePage
+        ? {
+            mode: bridgePage.mode,
+            state: bridgePage.state,
+            fixtureLoaded: bridgePage.fixtureLoaded === true,
+            error: bridgePage.error || null,
+          }
+        : null,
+      fixtureStatus: (document.getElementById(DEV_FIXTURE_STATUS_ID)?.textContent || "").slice(
+        0,
+        200,
+      ),
+      ...extra,
+    };
+  }
+
+  function applyDemoSelections(message) {
+    const setSelect = (id, value) => {
+      if (typeof value !== "string") return true;
+      const el = document.getElementById(id);
+      if (!el) return false;
+      el.value = value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return el.value === value;
+    };
+    const results = [
+      setSelect(ENGINE_ID, message.engineSetting),
+      setSelect(TASK_KIND_ID, message.taskKind),
+      setSelect(ACTION_FIXTURE_ID, message.fixtureId),
+      setSelect(DEV_FIXTURE_MODE_ID, message.mode),
+    ];
+    const sha = document.getElementById(DEV_FIXTURE_SHA_ID);
+    if (sha && typeof message.expectedSha256 === "string") {
+      sha.value = message.expectedSha256;
+      sha.dispatchEvent(new Event("input", { bubbles: true }));
+      sha.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    updateFixtureControls();
+    return results.every(Boolean);
+  }
+
+  async function demoJoin(message) {
+    const wantMute = new Set(Array.isArray(message.mute) ? message.mute : []);
+    const timeoutMs = Math.min(Math.max(Number(message.timeoutMs) || 75_000, 5_000), 180_000);
+    const deadline = Date.now() + timeoutMs;
+    let attempts = 0;
+    let lastClickAt = 0;
+    while (Date.now() < deadline) {
+      if (Meet.isInMeeting(document)) return demoStatus({ joined: true, attempts });
+      for (const control of ["microphone", "camera"]) {
+        if (!wantMute.has(control)) continue;
+        const button = findDemoAriaButton(new RegExp(`^turn off ${control}`, "i"));
+        if (button) {
+          button.click();
+          await demoSleep(300);
+        }
+      }
+      const join = findDemoJoinButton();
+      if (join && Date.now() - lastClickAt > 15_000) {
+        join.click();
+        attempts += 1;
+        lastClickAt = Date.now();
+      }
+      await demoSleep(1_000);
+    }
+    return demoStatus({
+      joined: Meet.isInMeeting(document),
+      attempts,
+      error: "join_timeout",
+      visibleButtons: demoButtons()
+        .map((el) => demoButtonText(el) || el.getAttribute("aria-label") || "")
+        .filter(Boolean)
+        .slice(0, 16),
+    });
+  }
+
+  async function handleDemoMessage(message) {
+    switch (message.type) {
+      case "DEMO_PING":
+        return demoStatus();
+      case "DEMO_JOIN":
+        return demoJoin(message);
+      case "DEMO_CONFIGURE":
+        return demoStatus({ applied: applyDemoSelections(message) });
+      case "DEMO_PREPARE": {
+        const applied = applyDemoSelections(message);
+        if (!applied) return demoStatus({ ok: false, error: "demo_selection_failed" });
+        // The development controls appear only after the background confirms
+        // a development install (first demo run failed by preparing too early).
+        const prepareWaitMs = Math.min(Math.max(Number(message.timeoutMs) || 20_000, 500), 60_000);
+        const deadline = Date.now() + prepareWaitMs;
+        let control = document.getElementById(DEV_RELOAD_CONTROL_ID);
+        let revealAttempts = 0;
+        while ((!active || !control || control.hidden) && Date.now() < deadline) {
+          if (active && control?.hidden && revealAttempts < 4) {
+            // The controls are revealed once at panel mount; ask again in case
+            // that first status request raced the join.
+            revealAttempts += 1;
+            await revealVisibleDevReload(
+              control,
+              document.getElementById(DEV_RELOAD_INPUT_ID),
+              document.getElementById(DEV_RELOAD_BUTTON_ID),
+            );
+          }
+          await demoSleep(500);
+          control = document.getElementById(DEV_RELOAD_CONTROL_ID);
+        }
+        if (!active || !control || control.hidden) {
+          return demoStatus({
+            ok: false,
+            error: "dev_controls_unavailable",
+            revealAttempts,
+            controlPresent: Boolean(control),
+          });
+        }
+        if (bridgePage && bridgePage.state !== "cleaned") {
+          return demoStatus({ ok: false, error: "bridge_already_active" });
+        }
+        if (["starting", "running", "stopping"].includes(sttStatus)) {
+          return demoStatus({ ok: false, error: "session_busy" });
+        }
+        // Respond first: prepare reloads the page and would drop the reply.
+        setTimeout(() => prepareVisibleFixture(), 50);
+        return demoStatus({ preparing: true });
+      }
+      case "DEMO_LOAD_FIXTURE":
+        await loadRepositoryFixture();
+        return demoStatus();
+      case "DEMO_START": {
+        const result = await startConfiguredStt({
+          engineSetting: message.engineSetting,
+          taskKind: message.taskKind,
+          fixtureId: message.fixtureId,
+        });
+        return demoStatus({ started: result?.ok === true, error: result?.error || null });
+      }
+      case "DEMO_PLAY":
+        await playLoadedFixture();
+        return demoStatus();
+      case "DEMO_STOP":
+        await stopConfiguredStt();
+        return demoStatus();
+      case "DEMO_LEAVE": {
+        const leave = findDemoAriaButton(/leave call/i);
+        if (leave) leave.click();
+        await demoSleep(500);
+        return demoStatus({ left: Boolean(leave) });
+      }
+      default:
+        return { ok: false, error: "demo_unknown_message" };
+    }
+  }
+
   function handleMessage(message, _sender, sendResponse) {
     if (!message || typeof message.type !== "string") {
       return false;
+    }
+    if (message.type.startsWith("DEMO_")) {
+      handleDemoMessage(message)
+        .then(sendResponse)
+        .catch((error) =>
+          sendResponse({ ok: false, error: String(error?.message || error).slice(0, 120) }),
+        );
+      return true;
     }
     if (message.type === "GET_STATUS") {
       syncPresence();
