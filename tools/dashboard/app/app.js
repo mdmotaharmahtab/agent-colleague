@@ -167,6 +167,8 @@ function render() {
         catalogue: portal.catalogue,
         editing: sub === "edit" && id ? id : null,
         errors: state.formErrors,
+        seats: Array.isArray(portal.seats) ? portal.seats : [],
+        seatsAvailable: portal.seatsAvailable !== false,
       });
   } else if (page === "customize") {
     const portal = state.portal || EMPTY_PORTAL;
@@ -297,6 +299,21 @@ el.main.addEventListener("input", (event) => {
 
 // Portal actions: save a teammate, remove a teammate, remove a meeting record.
 el.main.addEventListener("submit", async (event) => {
+  // UN-285: "Bring into meeting" asks the helper to open the teammate's own seat.
+  const seatForm = event.target.closest("form[data-form='seat']");
+  if (seatForm) {
+    event.preventDefault();
+    const alias = seatForm.dataset.alias;
+    const meetingCode = new FormData(seatForm).get("meetingCode");
+    const result = await postJson(`/api/teammates/${encodeURIComponent(alias)}/seat`, {
+      action: "join",
+      meetingCode: String(meetingCode || "").trim(),
+    });
+    state.formErrors = result.ok ? [] : result.errors;
+    await loadPortal().catch(() => {});
+    render();
+    return;
+  }
   const form = event.target.closest("form[data-form='teammate']");
   if (!form) return;
   event.preventDefault();
@@ -304,6 +321,7 @@ el.main.addEventListener("submit", async (event) => {
   const result = await postJson("/api/teammates", {
     previousAlias: form.dataset.previousAlias || undefined,
     alias: data.get("alias"),
+    accountName: data.get("accountName"),
     role: data.get("role"),
     description: data.get("description"),
     color: data.get("color"),
@@ -327,6 +345,14 @@ el.main.addEventListener("click", async (event) => {
     if (!window.confirm(`Remove teammate ${alias}? Meeting records that mention them stay.`))
       return;
     const result = await postJson(`/api/teammates/${encodeURIComponent(alias)}/remove`, {});
+    state.formErrors = result.ok ? [] : result.errors;
+    await loadPortal().catch(() => {});
+    render();
+  } else if (action.dataset.action === "seat-leave" || action.dataset.action === "seat-refresh") {
+    const alias = action.dataset.alias;
+    const result = await postJson(`/api/teammates/${encodeURIComponent(alias)}/seat`, {
+      action: action.dataset.action === "seat-leave" ? "leave" : "refresh",
+    });
     state.formErrors = result.ok ? [] : result.errors;
     await loadPortal().catch(() => {});
     render();

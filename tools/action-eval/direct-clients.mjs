@@ -1532,7 +1532,15 @@ async function createSocketClient(routeId, options) {
     const reason = redact(String(rawReason), secrets);
     notifyTranscriptWaiters();
     emitter.emit("close", { code, reason, intentional: closing });
-    rejectReady(new Error("Provider socket closed before session readiness"));
+    // The close code and (redacted) reason are the only clue when the provider
+    // refuses a session, so they travel with the error.
+    rejectReady(
+      new Error(
+        `Provider socket closed before session readiness (close ${code ?? "unknown"}${
+          reason ? `: ${reason.slice(0, 200)}` : ""
+        })`,
+      ),
+    );
     physicalCloseResolve({ code, reason });
     for (const remove of removers.splice(0)) remove();
   }

@@ -106,6 +106,9 @@ function createHarness(options = {}) {
           if (options.getLocal) return options.getLocal(fields);
           return Object.fromEntries(fields.map((field) => [field, localStore[field]]));
         }),
+        set: vi.fn(async (value) => {
+          Object.assign(localStore, clone(value));
+        }),
       },
       session: {
         get: vi.fn(async (fields) =>
@@ -158,6 +161,12 @@ function createHarness(options = {}) {
         tabStates.set(id, clone(tab));
         createdTabs.push(clone(createProperties));
         return clone(tab);
+      }),
+      query: vi.fn(async (info = {}) => {
+        const pattern = typeof info.url === "string" ? info.url.replace(/\*$/, "") : null;
+        return [...tabStates.values()]
+          .filter((tab) => !pattern || String(tab.url || "").startsWith(pattern))
+          .map((tab) => clone(tab));
       }),
       get: vi.fn(async (tabId) => {
         if (!tabStates.has(tabId)) throw new Error("tab not found");
@@ -5262,4 +5271,170 @@ describe("background STT lifecycle", () => {
     stopping.resolve({ ok: true, sessionId: "un276-session" });
     await expect(stopped).resolves.toMatchObject({ ok: true, session: { status: "stopped" } });
   });
+});
+
+describe("lobby admissions (UN-285)", () => {
+  it("admits only teammates that the dashboard brought in and that are still asking", async () => {
+    let brokerUp = true;
+    const fetchMock = vi.fn(async (url) => {
+      if (!brokerUp) throw new Error("offline");
+      return String(url).includes("/v1/seat-requests")
+        ? {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              asking: [{ alias: "john", meetingCode: "abc-defg-hij", accountName: "Alex Morgan" }],
+            }),
+          }
+        : { ok: true, status: 204, json: async () => null };
+    });
+    const harness = createHarness({ fetch: fetchMock });
+    const decision = await harness.dispatch({
+      type: "LOBBY_REQUEST",
+      // A signed-in seat knocks under its account name: the alias matches as a whole
+      // word, or the recorded account name matches exactly.
+      names: ["John", "John UsefulNote", "Alex Morgan", "Johnny", "Mallory", ""],
+    });
+    expect(decision).toEqual({
+      ok: true,
+      admit: ["John", "John UsefulNote", "Alex Morgan"],
+    });
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/v1/seat-requests"))).toBe(
+      true,
+    );
+    brokerUp = false;
+    expect(await harness.dispatch({ type: "LOBBY_REQUEST", names: ["John"] })).toEqual({
+      ok: true,
+      admit: [],
+    });
+    expect(await harness.dispatch({ type: "LOBBY_REQUEST", names: [] })).toEqual({
+      ok: true,
+      admit: [],
+    });
+  });
+
+  it("remembers which seat this plugin install is, and refuses names that are not seat slugs", async () => {
+    const harness = createHarness();
+    expect(await harness.dispatch({ type: "SEAT_IDENTITY_SET", seat: "Bad Seat!" })).toEqual({
+      ok: false,
+      error: "invalid_seat",
+    });
+    expect(await harness.dispatch({ type: "SEAT_IDENTITY_SET", seat: "John" })).toEqual({
+      ok: true,
+      seat: "john",
+    });
+    expect(harness.chrome.storage.local.set).toHaveBeenCalledWith({ seatIdentity: "john" });
+  });
+
+  it("runs the teammate's session from its own seat: waits to be let in, starts, stops when the seat is leaving", async () => {
+    const reports = [];
+    let served = false;
+    let leaving = false;
+    const fetchMock = vi.fn(async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes("extension-reload-target")) {
+        return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+      }
+      if (target.includes("demo-command")) {
+        // The seat asks for its own commands only.
+        expect(target).toContain("seat=john");
+        if (served) return { ok: true, status: 204, json: async () => null };
+        served = true;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            type: "run_seat_session",
+            seat: "john",
+            commandId: "seat-cmd-1",
+            engineSetting: "openai-live-delegated",
+            taskKind: "safe_local_tools",
+            fixtureId: null,
+            meetingCode: "abc-defg-hij",
+          }),
+        };
+      }
+      if (target.includes("seat-requests")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            asking: [],
+            leaving: leaving ? [{ alias: "John", meetingCode: "abc-defg-hij" }] : [],
+          }),
+        };
+      }
+      if (target.includes("demo-report")) {
+        reports.push(JSON.parse(init.body));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    const model = { pings: 0, stt: "stopped", active: false };
+    const harness = createHarness({
+      fetch: fetchMock,
+      alarms: true,
+      localStore: { seatIdentity: "john" },
+      handleTabMessage: async (tabId, message) => {
+        expect(tabId).toBe(42);
+        const status = () => ({
+          ok: true,
+          sourceMarker: "sha256:test",
+          active: model.active,
+          meetingCode: "abc-defg-hij",
+          // The host lets the seat in on the second look.
+          inMeeting: model.pings >= 2,
+          sttStatus: model.stt,
+          // The seat's listening bridge was armed on its identity page and is
+          // live once the meeting page has loaded (S4).
+          bridge: model.pings >= 2 ? { state: "ready", mode: "listener" } : null,
+          fixtureStatus: "",
+          lobbyAdmitted: [],
+        });
+        switch (message.type) {
+          case "DEMO_PING":
+            model.pings += 1;
+            if (model.pings >= 2) model.active = true;
+            return status();
+          case "DEMO_CONFIGURE":
+            expect(message.fixtureId).toBeUndefined();
+            return { ...status(), applied: true };
+          case "DEMO_START":
+            expect(message.fixtureId).toBeNull();
+            model.stt = "running";
+            // The dashboard takes the seat out shortly after the session starts.
+            setTimeout(() => {
+              leaving = true;
+            }, 500);
+            return { ...status(), started: true };
+          case "DEMO_STOP":
+            model.stt = "stopped";
+            return status();
+          case "DEMO_LEAVE":
+            return { ...status(), left: true };
+          default:
+            return { ok: true };
+        }
+      },
+    });
+    harness.alarmListeners[0]({ name: "usefulnote-development-reload" });
+    await vi.waitFor(() => expect(reports.map((report) => report.phase)).toContain("complete"), {
+      timeout: 40_000,
+      interval: 200,
+    });
+    expect(reports.map((report) => report.phase)).toEqual([
+      "claimed",
+      "tabs_ready",
+      "joined",
+      "prepared",
+      "started",
+      "stopped",
+      "complete",
+    ]);
+    expect(reports[0].detail).toMatchObject({ seat: "john", meetingCode: "abc-defg-hij" });
+    expect(reports.at(-1).detail.reason).toBe("leaving");
+    expect(model.stt).toBe("stopped");
+  }, 45_000);
 });

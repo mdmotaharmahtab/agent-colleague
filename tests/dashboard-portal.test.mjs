@@ -10,6 +10,7 @@ import { after, before, describe, it } from "node:test";
 import { handlePortalRequest } from "../tools/dashboard/api-portal.mjs";
 import {
   renderCustomizePage,
+  renderSeatControl,
   renderSettingsPage,
   renderTeammateForm,
   renderTeammatesPage,
@@ -490,5 +491,112 @@ describe("portal pages", () => {
     );
     assert.match(html, /data-directory="live-1" disabled/);
     assert.equal(html.includes("sk-"), false);
+  });
+});
+
+describe("teammate seats through the portal (UN-285 S1)", () => {
+  it("renders the seat control for every state and escapes the alias", () => {
+    const teammate = { alias: "Eric <b>", role: "analyst", tools: [], color: "amber", meetings: 0 };
+    const idle = renderSeatControl(teammate, null);
+    assert.match(idle, /data-form="seat" data-alias="Eric &lt;b&gt;"/);
+    assert.match(idle, /Bring into meeting/);
+    const asking = renderSeatControl(teammate, {
+      alias: "Eric <b>",
+      status: "asking",
+      meetingCode: "abc-defg-hij",
+    });
+    assert.match(asking, /asking to join/);
+    assert.match(asking, /data-action="seat-leave"/);
+    assert.equal(asking.includes("Bring into meeting"), false);
+    const failed = renderSeatControl(teammate, {
+      alias: "Eric <b>",
+      status: "failed",
+      lastError: "start: Chrome not found",
+    });
+    assert.match(failed, /could not join: start: Chrome not found/);
+    assert.equal(renderSeatControl(teammate, null, { available: false }), "");
+    const page = renderTeammatesPage({
+      teammates: [teammate],
+      catalogue: TOOL_CATALOGUE,
+      seats: [{ alias: "eric <b>", status: "in_meeting", meetingCode: "abc-defg-hij" }],
+    });
+    assert.match(page, /in the meeting/);
+  });
+
+  it("drives the seat manager from the API and reports when seats are unavailable", async () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), "un285-api-"));
+    const calls = [];
+    const fakeSeats = {
+      list: () => [{ alias: "John", status: "asking", meetingCode: "abc-defg-hij" }],
+      join: async (input) => {
+        calls.push(["join", input]);
+        return input.meetingCode === "abc-defg-hij"
+          ? { ok: true, seat: { alias: input.alias, status: "asking" } }
+          : { ok: false, errors: ["meetingCode: use the xxx-xxxx-xxx form from the Meet link."] };
+      },
+      leave: async (alias) => {
+        calls.push(["leave", alias]);
+        return { ok: true, seat: { alias, status: "stopped" } };
+      },
+      refresh: async (alias) => {
+        calls.push(["refresh", alias]);
+        return { ok: true, seat: { alias, status: "in_meeting" } };
+      },
+    };
+    const make = (seats) =>
+      createServer(async (request, response) => {
+        const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+        const handled = await handlePortalRequest(request, response, {
+          pathname,
+          projectRoot,
+          meetingsRoot: "meetings",
+          portalRoot: "dashboard",
+          records: () => [],
+          seats,
+        });
+        if (!handled) {
+          response.writeHead(404);
+          response.end();
+        }
+      });
+    const withSeats = make(fakeSeats);
+    await new Promise((done) => withSeats.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${withSeats.address().port}`;
+    try {
+      const snapshot = await (await fetch(`${url}/api/portal`)).json();
+      assert.equal(snapshot.seatsAvailable, true);
+      assert.equal(snapshot.seats[0].alias, "John");
+      const post = (body) =>
+        fetch(`${url}/api/teammates/John/seat`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      assert.equal((await post({ action: "join", meetingCode: "abc-defg-hij" })).status, 200);
+      assert.equal((await post({ action: "join", meetingCode: "nope" })).status, 400);
+      assert.equal((await post({ action: "leave" })).status, 200);
+      assert.equal((await post({ action: "refresh" })).status, 200);
+      assert.equal((await post({ action: "dance" })).status, 400);
+      assert.deepEqual(
+        calls.map((c) => c[0]),
+        ["join", "join", "leave", "refresh"],
+      );
+    } finally {
+      withSeats.close();
+    }
+    const without = make(null);
+    await new Promise((done) => without.listen(0, "127.0.0.1", done));
+    try {
+      const base = `http://127.0.0.1:${without.address().port}`;
+      assert.equal((await (await fetch(`${base}/api/portal`)).json()).seatsAvailable, false);
+      const refused = await fetch(`${base}/api/teammates/John/seat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "join", meetingCode: "abc-defg-hij" }),
+      });
+      assert.equal(refused.status, 501);
+    } finally {
+      without.close();
+    }
   });
 });

@@ -21,6 +21,10 @@ import {
   EXTENSION_RELOAD_BROKER_PORT,
   MAX_DEMO_DETAIL_BYTES,
   MAX_DEMO_EVIDENCE_BYTES,
+  SEAT_REQUESTS_PATH,
+  SEAT_SESSION_COMMAND_TYPE,
+  createDemoCommandStore,
+  readSeatRequests,
   startExtensionReloadBroker,
 } from "../../tools/browser/extension-reload-broker.mjs";
 
@@ -740,6 +744,82 @@ test("the current-command view lets an operator see an in-flight run without the
     });
     const done = await getJson(server, DEMO_CURRENT_PATH);
     assert.equal(done.payload.command.finalPhase, "failed");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("seat requests name only teammates that are still asking, read from the seats file", async () => {
+  const seatsFile = JSON.stringify({
+    schemaVersion: 1,
+    updatedAt: "2026-09-20T05:00:00.000Z",
+    seats: [
+      { alias: "John", status: "asking", meetingCode: "abc-defg-hij" },
+      { alias: "Eric", status: "failed", meetingCode: "abc-defg-hij" },
+      { alias: "Zed", status: "in_meeting", meetingCode: "abc-defg-hij" },
+    ],
+  });
+  const fromFile = await readSeatRequests("C:/anywhere", async () => seatsFile);
+  assert.deepEqual(fromFile, {
+    updatedAt: "2026-09-20T05:00:00.000Z",
+    asking: [{ alias: "John", meetingCode: "abc-defg-hij", accountName: null }],
+    leaving: [],
+  });
+  const missing = await readSeatRequests("C:/anywhere", async () => {
+    throw new Error("ENOENT");
+  });
+  assert.deepEqual(missing, { updatedAt: null, asking: [], leaving: [] });
+
+  // Commands can be addressed to one seat; each addressee has its own slot.
+  const store = createDemoCommandStore({ newCommandId: () => `cmd-${Math.random()}` });
+  const base = { taskKind: "safe_local_tools", engineSetting: "openai-live-delegated" };
+  const owner = store.submit({ ...base, fixtureId: "un276-natural-spending-v1" });
+  const seat = store.submit({
+    ...base,
+    type: SEAT_SESSION_COMMAND_TYPE,
+    seat: "john",
+    meetingCode: "abc-defg-hij",
+  });
+  assert.notEqual(owner.commandId, seat.commandId);
+  assert.equal(store.pending().commandId, owner.commandId);
+  assert.equal(store.pending("john").commandId, seat.commandId);
+  assert.equal(store.pending("john").fixtureId, null);
+  assert.equal(store.pending("john").type, SEAT_SESSION_COMMAND_TYPE);
+  assert.equal(store.pending("eric"), null);
+  assert.throws(() => store.submit({ ...base, seat: "Bad Seat!" }), /invalid_seat/);
+  assert.throws(() => store.submit({ ...base, type: "dance" }), /invalid_type/);
+  assert.throws(() => store.submit({ ...base, type: SEAT_SESSION_COMMAND_TYPE }), /invalid_seat/);
+  assert.throws(() => store.submit({ ...base, seat: "john" }), /demo_command_active/);
+  // A seat that joins again replaces the session its earlier window left
+  // unfinished; the owner's slot never does.
+  const again = store.submit({
+    ...base,
+    type: SEAT_SESSION_COMMAND_TYPE,
+    seat: "john",
+    meetingCode: "abc-defg-hij",
+    supersede: true,
+  });
+  assert.notEqual(again.commandId, seat.commandId);
+  assert.equal(store.pending("john").commandId, again.commandId);
+  assert.throws(
+    () => store.submit({ ...base, fixtureId: "un276-natural-spending-v1", supersede: true }),
+    /demo_command_active/,
+  );
+
+  const server = await startExtensionReloadBroker({
+    port: 0,
+    inspectMarker() {
+      return { matches: true, marker: VALID_MARKER, embeddedMarkers: {} };
+    },
+  });
+  try {
+    const response = await fetch(urlFor(server, SEAT_REQUESTS_PATH));
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.ok, true);
+    assert.ok(Array.isArray(payload.asking));
+    const refused = await fetch(urlFor(server, SEAT_REQUESTS_PATH), { method: "POST" });
+    assert.equal(refused.status, 405);
   } finally {
     await closeServer(server);
   }

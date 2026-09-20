@@ -146,6 +146,7 @@ export function createDashboardServer({
   root = DEFAULT_MEETING_RECORD_ROOT,
   projectRoot = PROJECT_ROOT,
   settings = null,
+  seats = null,
 } = {}) {
   const options = { root, projectRoot };
   void settings;
@@ -165,6 +166,7 @@ export function createDashboardServer({
       records: () => listMeetingRecords(options),
       // Read per request so a plugin update shows without a restart (R20).
       extensionVersion: readExtensionVersion(projectRoot),
+      seats,
     });
     if (handled) return undefined;
     if (request.method !== "GET") {

@@ -109,6 +109,7 @@ function createHarness(body, options = {}) {
     location: pageLocation,
     sessionStorage: dom.window.sessionStorage,
     crypto: options.crypto || globalThis.crypto,
+    URLSearchParams,
     Uint8Array,
     btoa: dom.window.btoa.bind(dom.window),
     atob: dom.window.atob.bind(dom.window),
@@ -1265,6 +1266,126 @@ describe("content-script meeting lifecycle", () => {
     );
     const relayed = harness.sentMessages.find((message) => message.type === "STT_CAPTIONS");
     expect(relayed.lines.map((line) => line.text)).toEqual(["John, start a tracker."]);
+  });
+
+  it("admits a knocking teammate only when the background confirms it (UN-285)", async () => {
+    const decisions = [];
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      settings: { engine: "openai-live-delegated" },
+      handleRuntime(message) {
+        if (message.type === "LOBBY_REQUEST") {
+          decisions.push(message.names);
+          return { ok: true, admit: ["John"] };
+        }
+        if (message.type === "STT_GET_OWNED_STATE") {
+          return {
+            status: "stopped",
+            running: false,
+            action: null,
+            providers: {},
+            transcripts: {},
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const clicks = [];
+    const knock = (name) => {
+      const box = doc.createElement("div");
+      box.setAttribute("role", "dialog");
+      // Meet puts the name in its own element beside the "wants to join" text.
+      box.innerHTML = `<div><span><b>${name}</b><span> wants to join this call</span></span></div><div><button>Deny entry</button><button>Admit</button></div>`;
+      for (const button of box.querySelectorAll("button")) {
+        button.addEventListener("click", () => clicks.push(`${name}:${button.textContent}`));
+      }
+      doc.body.append(box);
+    };
+    knock("John");
+    knock("Mallory");
+    await vi.waitFor(() => expect(clicks).toEqual(["John:Admit"]), { timeout: 5000 });
+    expect(decisions[0].sort()).toEqual(["John", "Mallory"]);
+    // The knock is answered once; a second look within the recheck window stays quiet.
+    doc.body.append(doc.createElement("p"));
+    await new Promise((done) => setTimeout(done, 400));
+    expect(clicks).toEqual(["John:Admit"]);
+    const status = await harness.dispatch({ type: "DEMO_PING" });
+    expect(status.lobbyAdmitted.map((entry) => entry.name)).toEqual(["John"]);
+  });
+
+  it("arms the listening bridge for the named meeting when a seat's identity page also names the meeting (UN-285 S4)", () => {
+    const harness = createHarness("", {
+      location: new URL(
+        "https://meet.google.com/?usefulnote-seat=john&usefulnote-meeting=abc-defg-hij&usefulnote-task=safe_local_tools",
+      ),
+      handleRuntime: () => ({ ok: true }),
+    });
+    // (The identity message itself is covered by the background tests.)
+    const armed = JSON.parse(
+      harness.dom.window.sessionStorage.getItem("usefulnote.meetAudioBridge.v1"),
+    );
+    expect(armed).toMatchObject({
+      marker: "usefulnote-meet-audio-activation-v1",
+      mode: "listener",
+      meetingPath: "/abc-defg-hij",
+      taskKind: "safe_local_tools",
+      fixtureId: "un276-spending-model-plan-v1",
+    });
+    expect(armed.expiresAt).toBeGreaterThan(Date.now());
+    // The owner's window carries no seat parameter and arms nothing here.
+    const plain = createHarness("", { handleRuntime: () => ({ ok: true }) });
+    expect(plain.dom.window.sessionStorage.getItem("usefulnote.meetAudioBridge.v1")).toBeNull();
+  });
+
+  it("opens the People panel when Meet only says someone wants to join, and admits from the waiting row (UN-285)", async () => {
+    const decisions = [];
+    const harness = createHarness(
+      // Meet labels the People control only with the participant count, next to the chat button.
+      '<button aria-label="Leave call">Leave</button><div><button aria-label="Meeting details">info</button><button id="people">2</button><button aria-label="Chat with everyone">chat</button></div><div id="panel"></div>',
+      {
+        settings: { engine: "openai-live-delegated" },
+        handleRuntime(message) {
+          if (message.type === "LOBBY_REQUEST") {
+            decisions.push(message.names);
+            return { ok: true, admit: ["Alex Morgan"] };
+          }
+          if (message.type === "STT_GET_OWNED_STATE") {
+            return {
+              status: "stopped",
+              running: false,
+              action: null,
+              providers: {},
+              transcripts: {},
+            };
+          }
+          return { ok: true };
+        },
+      },
+    );
+    const doc = harness.dom.window.document;
+    const clicks = [];
+    // Opening People reveals the waiting rows, as Meet does.
+    doc.getElementById("people").addEventListener("click", () => {
+      clicks.push("people");
+      const panel = doc.getElementById("panel");
+      panel.innerHTML =
+        // Meet keeps each control's tooltip text beside the control; it is not the name.
+        '<div role="listitem"><span>Alex Morgan</span><div><div>More actions</div><button aria-label="More actions">more_vert</button><button>Deny entry</button><button>Admit</button></div></div>' +
+        '<div role="listitem"><span>Mallory</span><button>Deny entry</button><button>Admit</button></div>';
+      for (const row of panel.querySelectorAll('[role="listitem"]')) {
+        const who = row.querySelector("span").textContent;
+        for (const button of row.querySelectorAll("button")) {
+          button.addEventListener("click", () => clicks.push(`${who}:${button.textContent}`));
+        }
+      }
+    });
+    const toast = doc.createElement("div");
+    toast.textContent = "Someone wants to join this call. Use 'People' to admit or deny.";
+    doc.body.append(toast);
+    await vi.waitFor(() => expect(clicks).toEqual(["people", "Alex Morgan:Admit"]), {
+      timeout: 5000,
+    });
+    expect(decisions.flat()).toEqual(expect.arrayContaining(["Mallory", "Alex Morgan"]));
   });
 
   it("starts meeting_summary only after the visible task selector is changed", async () => {

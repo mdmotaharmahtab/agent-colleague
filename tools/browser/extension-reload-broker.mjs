@@ -198,10 +198,17 @@ function isoTimestamp(value, key) {
   return value;
 }
 
+// UN-285: a command may be addressed to one teammate seat (its own plugin
+// install) instead of the owner's window. Seats are named by a short slug.
+export const SEAT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const SEAT_SESSION_COMMAND_TYPE = "run_seat_session";
+const DEMO_COMMAND_TYPES = Object.freeze(["run_demo", SEAT_SESSION_COMMAND_TYPE]);
+
 export function publicDemoCommand(command) {
   return {
     commandId: command.commandId,
-    type: DEMO_COMMAND_TYPE,
+    type: command.type || DEMO_COMMAND_TYPE,
+    seat: command.seat ?? null,
     requestedAt: command.requestedAt,
     taskKind: command.taskKind,
     fixtureId: command.fixtureId,
@@ -246,15 +253,40 @@ export function createDemoCommandStore(options = {}) {
     }
   }
 
-  function active() {
-    return commands.find((command) => !command.finalPhase) || null;
+  // One slot per addressee: the owner's window (seat null) and each teammate
+  // seat may each have one command in flight.
+  function active(seat = null) {
+    return (
+      commands.find((command) => !command.finalPhase && (command.seat ?? null) === seat) || null
+    );
+  }
+
+  function parseSeat(value) {
+    if (value === undefined || value === null || value === "") return null;
+    if (typeof value !== "string" || !SEAT_SLUG_RE.test(value)) {
+      throw new DemoRequestError(400, "invalid_seat");
+    }
+    return value;
   }
 
   return {
     submit(body) {
       sweep();
       if (!plainObject(body)) throw new DemoRequestError(400, "invalid_body");
-      if (active()) throw new DemoRequestError(409, "demo_command_active");
+      const seat = parseSeat(body.seat);
+      const type = body.type === undefined || body.type === null ? DEMO_COMMAND_TYPE : body.type;
+      if (!DEMO_COMMAND_TYPES.includes(type)) throw new DemoRequestError(400, "invalid_type");
+      if (type === SEAT_SESSION_COMMAND_TYPE && !seat) {
+        throw new DemoRequestError(400, "invalid_seat");
+      }
+      const current = active(seat);
+      if (current) {
+        // A teammate seat that joins again has a fresh window; whatever its
+        // earlier window claimed can no longer finish, so the new session
+        // replaces it. The owner's slot stays strict.
+        if (seat && body.supersede === true) finalize(current, "failed", "superseded", now());
+        else throw new DemoRequestError(409, "demo_command_active");
+      }
       const meetingCode = body.meetingCode;
       if (
         meetingCode !== null &&
@@ -266,10 +298,17 @@ export function createDemoCommandStore(options = {}) {
       const at = now();
       const command = {
         commandId: newCommandId(),
+        type,
+        seat,
         requestedAt: new Date(at).toISOString(),
         requestedAtMs: at,
         taskKind: boundedId(body.taskKind, "taskKind"),
-        fixtureId: boundedId(body.fixtureId, "fixtureId"),
+        // A seat session listens to a live meeting; there is no fixture to play.
+        fixtureId:
+          type === SEAT_SESSION_COMMAND_TYPE &&
+          (body.fixtureId === undefined || body.fixtureId === null)
+            ? null
+            : boundedId(body.fixtureId, "fixtureId"),
         engineSetting: boundedId(body.engineSetting, "engineSetting"),
         meetingCode: typeof meetingCode === "string" ? meetingCode : null,
         playbackGraceMs: boundedNumber(body.playbackGraceMs, "playbackGraceMs"),
@@ -284,10 +323,11 @@ export function createDemoCommandStore(options = {}) {
       return { commandId: command.commandId, requestedAt: command.requestedAt };
     },
 
-    // Pending means: submitted, not yet claimed, not finalized.
-    pending() {
+    // Pending means: submitted, not yet claimed, not finalized, and addressed
+    // to the asking window (the owner's, or one teammate seat).
+    pending(seat = null) {
       sweep();
-      const command = active();
+      const command = active(parseSeat(seat));
       if (!command || command.claimedAt) return null;
       return publicDemoCommand(command);
     },
@@ -384,6 +424,57 @@ function sendDemoError(response, error) {
   sendJson(response, statusCode, { schemaVersion: 1, ok: false, error: code });
 }
 
+// UN-285: which teammates are asking to join a meeting from their own seat.
+// The helper program writes `.local/dashboard/seats.json`; the owner's plugin
+// asks here before admitting a knocking guest, so only names the owner brought
+// in through the dashboard are ever let in. Loopback only, read only.
+export const SEAT_REQUESTS_PATH = "/v1/seat-requests";
+const SEATS_FILE_RELATIVE = ".local/dashboard/seats.json";
+
+export async function readSeatRequests(root = projectRoot, read = readFile) {
+  try {
+    const value = JSON.parse(await read(resolve(root, SEATS_FILE_RELATIVE), "utf8"));
+    const seats = Array.isArray(value?.seats) ? value.seats : [];
+    const named = (status) =>
+      seats
+        .filter((seat) => seat?.status === status && typeof seat.alias === "string")
+        .map((seat) => ({
+          alias: seat.alias,
+          meetingCode: seat.meetingCode ?? null,
+          // The Google account name the seat knocks under, when it differs from the alias.
+          accountName: typeof seat.accountName === "string" ? seat.accountName : null,
+        }));
+    return {
+      updatedAt: typeof value?.updatedAt === "string" ? value.updatedAt : null,
+      asking: named("asking"),
+      // A seat session running inside a teammate window stops when its seat is leaving.
+      leaving: named("leaving"),
+    };
+  } catch {
+    return { updatedAt: null, asking: [], leaving: [] };
+  }
+}
+
+async function handleSeatRequests(request, response) {
+  let url;
+  try {
+    url = new URL(request.url || "/", "http://127.0.0.1").pathname;
+  } catch {
+    return false;
+  }
+  if (url !== SEAT_REQUESTS_PATH) return false;
+  if (!isLoopbackRequest(request)) {
+    sendJson(response, 403, { schemaVersion: 1, ok: false, error: "loopback_only" });
+    return true;
+  }
+  if (request.method !== "GET") {
+    sendJson(response, 405, { schemaVersion: 1, ok: false, error: "method_not_allowed" });
+    return true;
+  }
+  sendJson(response, 200, { schemaVersion: 1, ok: true, ...(await readSeatRequests()) });
+  return true;
+}
+
 // Returns true when the request was a demo-channel request and has been handled.
 async function handleDemoRequest(request, response, demo) {
   // Match on the parsed pathname so "/v1/demo-command?x=1" is still a demo
@@ -414,7 +505,9 @@ async function handleDemoRequest(request, response, demo) {
       return true;
     }
     if (url === DEMO_COMMAND_PATH && request.method === "GET") {
-      const command = demo.pending();
+      // A seat window asks with ?seat=<slug>; the owner's window asks bare.
+      const seat = new URL(request.url || "/", "http://127.0.0.1").searchParams.get("seat");
+      const command = demo.pending(seat || null);
       if (!command) {
         response.writeHead(204, { "cache-control": "no-store" });
         response.end();
@@ -518,6 +611,7 @@ export function createExtensionReloadBroker(options = {}) {
   const server = createServer((request, response) => {
     void (async () => {
       if (await handleDemoRequest(request, response, demo)) return;
+      if (await handleSeatRequests(request, response)) return;
       if (request.method !== "GET") {
         sendJson(response, 405, { schemaVersion: 1, ok: false, error: "method_not_allowed" });
         return;

@@ -786,3 +786,27 @@ code,
 .list-row.teammate-row {
   grid-template-columns: 36px minmax(0, 1fr) 90px auto;
 }
+
+/* Teammate seats (UN-285): bring a teammate into a meeting from its own window. */
+.seat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.seat input {
+  width: 150px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+}
+.seat .hint {
+  color: var(--ink-mute);
+  font-size: 12px;
+}

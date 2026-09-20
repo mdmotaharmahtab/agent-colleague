@@ -16,6 +16,7 @@ import {
 import {
   DEFAULT_PORTAL_ROOT,
   portalSnapshot,
+  readTeammates,
   removeTeammate,
   trashMeetingRecord,
   upsertTeammate,
@@ -98,10 +99,16 @@ export async function handlePortalRequest(
     portalRoot = DEFAULT_PORTAL_ROOT,
     records = () => [],
     extensionVersion = null,
+    seats = null,
   } = {},
 ) {
   const options = { projectRoot, meetingsRoot, portalRoot };
-  const snapshot = () => portalSnapshot({ ...options, records: records(), extensionVersion });
+  const snapshot = () => ({
+    ...portalSnapshot({ ...options, records: records(), extensionVersion }),
+    // UN-285: which teammates currently sit in a meeting from their own window.
+    seats: seats ? seats.list() : [],
+    seatsAvailable: Boolean(seats),
+  });
 
   if (request.method === "GET" && pathname === "/api/portal") {
     json(response, 200, snapshot());
@@ -109,8 +116,11 @@ export async function handlePortalRequest(
   }
   if (request.method !== "POST") return false;
   const teammateRemove = pathname.match(/^\/api\/teammates\/([^/]+)\/remove$/);
+  const teammateSeat = pathname.match(/^\/api\/teammates\/([^/]+)\/seat$/);
   const meetingRemove = pathname.match(/^\/api\/meetings\/([^/]+)\/remove$/);
-  if (pathname !== "/api/teammates" && !teammateRemove && !meetingRemove) return false;
+  if (pathname !== "/api/teammates" && !teammateRemove && !teammateSeat && !meetingRemove) {
+    return false;
+  }
 
   if (!originAllowed(request)) {
     json(response, 403, {
@@ -128,6 +138,38 @@ export async function handlePortalRequest(
   }
   if (pathname === "/api/teammates") {
     const result = upsertTeammate(body, { projectRoot, root: portalRoot });
+    json(response, result.ok ? 200 : 400, result.ok ? { ...result, portal: snapshot() } : result);
+    return true;
+  }
+  if (teammateSeat) {
+    // UN-285 S1: bring a teammate into a meeting from its own seat, or take it out.
+    const alias = safeDecode(teammateSeat[1]);
+    if (alias === null) {
+      json(response, 404, { ok: false, errors: ["alias: not a valid name."] });
+      return true;
+    }
+    if (!seats) {
+      json(response, 501, {
+        ok: false,
+        errors: ["seats: this helper was started without teammate seats."],
+      });
+      return true;
+    }
+    const action = String(body?.action || "");
+    let result;
+    if (action === "join") {
+      // The seat knocks under its Google account's name; tell the door-opener.
+      const teammate = readTeammates({ projectRoot, root: portalRoot }).find(
+        (entry) => entry.alias.toLowerCase() === alias.toLowerCase(),
+      );
+      result = await seats.join({
+        alias,
+        meetingCode: body?.meetingCode,
+        accountName: teammate?.accountName || null,
+      });
+    } else if (action === "leave") result = await seats.leave(alias);
+    else if (action === "refresh") result = await seats.refresh(alias);
+    else result = { ok: false, errors: ["action: one of join, leave, refresh."] };
     json(response, result.ok ? 200 : 400, result.ok ? { ...result, portal: snapshot() } : result);
     return true;
   }

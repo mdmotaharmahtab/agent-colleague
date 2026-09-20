@@ -123,6 +123,9 @@ export function validateTeammate(input, { existingAliases = [] } = {}) {
   const errors = [];
   const source = input && typeof input === "object" ? input : {};
   const alias = String(source.alias ?? "").trim();
+  // The name the teammate's Google account shows in Meet, when it differs
+  // from the alias (UN-285: John joins from a UsefulNote-owned account).
+  const accountName = String(source.accountName ?? "").trim();
   const role = String(source.role ?? "").trim();
   const description = String(source.description ?? "").trim();
   const color = String(source.color ?? "green").trim();
@@ -135,6 +138,7 @@ export function validateTeammate(input, { existingAliases = [] } = {}) {
     errors.push(`alias: "${alias}" is reserved by the dashboard; pick another name.`);
   if (!role || role.length > MAX_ROLE)
     errors.push(`role: required, at most ${MAX_ROLE} characters.`);
+  if (accountName.length > 80) errors.push("accountName: at most 80 characters.");
   if (description.length > MAX_DESCRIPTION)
     errors.push(`description: at most ${MAX_DESCRIPTION} characters.`);
   if (!COLORS.includes(color)) errors.push(`color: one of ${COLORS.join(", ")}.`);
@@ -150,7 +154,7 @@ export function validateTeammate(input, { existingAliases = [] } = {}) {
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
-    value: { alias, role, description, tools: [...new Set(tools)], color },
+    value: { alias, role, description, tools: [...new Set(tools)], color, accountName },
   };
 }
 
@@ -187,6 +191,7 @@ function normalizeSaved(entry) {
     ...entry,
     id: typeof entry.id === "string" && entry.id ? entry.id : `tm-${entry.alias.toLowerCase()}`,
     role: typeof entry.role === "string" ? entry.role : "",
+    accountName: typeof entry.accountName === "string" ? entry.accountName : "",
     description: typeof entry.description === "string" ? entry.description : "",
     color: COLORS.includes(entry.color) ? entry.color : "blue",
     tools: Array.isArray(entry.tools)

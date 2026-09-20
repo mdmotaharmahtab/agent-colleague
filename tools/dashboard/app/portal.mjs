@@ -19,13 +19,58 @@ function toolLabel(id) {
   return String(id).replace(/_/g, " ");
 }
 
+const SEAT_LABELS = {
+  starting: "opening its window…",
+  navigating: "opening the meeting…",
+  asking: "asking to join",
+  in_meeting: "in the meeting",
+  leaving: "leaving…",
+  stopped: "left",
+  failed: "could not join",
+};
+
+/** The "bring into meeting" control for one teammate (UN-285 S1). */
+export function renderSeatControl(teammate, seat, { available = true } = {}) {
+  if (!available) return "";
+  const alias = esc(teammate.alias);
+  const busy =
+    seat && ["starting", "navigating", "asking", "in_meeting", "leaving"].includes(seat.status);
+  if (busy) {
+    return `<div class="seat" data-seat="${alias}">
+      <span class="badge${seat.status === "in_meeting" ? "" : " role"}">${esc(SEAT_LABELS[seat.status] || seat.status)}</span>
+      <span class="hint">meeting <code>${esc(seat.meetingCode || "")}</code>${
+        seat.session?.phase
+          ? ` · session ${esc(String(seat.session.phase).replace(/_/g, " "))}`
+          : ""
+      }</span>
+      <button class="btn ghost" data-action="seat-refresh" data-alias="${alias}">Check</button>
+      <button class="btn ghost" data-action="seat-leave" data-alias="${alias}">Take out of meeting</button>
+    </div>`;
+  }
+  const last =
+    seat?.status === "failed"
+      ? `<span class="hint">${esc(SEAT_LABELS.failed)}: ${esc(seat.lastError || "")}</span>`
+      : seat?.status === "stopped"
+        ? `<span class="hint">left meeting <code>${esc(seat.meetingCode || "")}</code></span>`
+        : "";
+  return `<form class="seat" data-form="seat" data-alias="${alias}">
+      <input name="meetingCode" placeholder="abc-defg-hij" pattern="[a-z]{3}-[a-z]{4}-[a-z]{3}" title="The code from the Meet link" required />
+      <button class="btn" type="submit">Bring into meeting</button>
+      ${last}
+    </form>`;
+}
+
 /** Teammates: the list, and an inline form when `editing` names one (or "new"). */
 export function renderTeammatesPage({
   teammates = [],
   catalogue = [],
   editing = null,
   errors = [],
+  seats = [],
+  seatsAvailable = true,
 } = {}) {
+  const seatFor = (t) =>
+    seats.find((s) => String(s.alias).toLowerCase() === String(t.alias).toLowerCase()) || null;
   const rows = teammates
     .map(
       (t) => `<div class="list-row teammate-row" data-alias="${esc(t.alias)}">
@@ -40,6 +85,7 @@ export function renderTeammatesPage({
             ? t.tools.map((id) => `<code>${esc(toolLabel(id))}</code>`).join(", ")
             : "none"
         }</div>
+        ${renderSeatControl(t, seatFor(t), { available: seatsAvailable })}
       </span>
       <span class="use">${Number(t.meetings) || 0} meeting${t.meetings === 1 ? "" : "s"}</span>
       <span class="actions">
@@ -93,6 +139,7 @@ export function renderTeammateForm({ teammate = null, catalogue = [], errors = [
       <h3>${isNew ? "New teammate" : `Edit ${esc(t.alias)}`}</h3>
       ${errors.length ? `<div class="form-errors">${errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : ""}
       <div class="field"><label for="tm-alias">Name</label><div><input id="tm-alias" name="alias" value="${esc(t.alias)}" maxlength="40" placeholder="Eric"${t.builtIn ? " readonly" : ""} required /><div class="hint">How this teammate appears in Meet chat and in the record.</div></div></div>
+      <div class="field"><label for="tm-account">Name in Meet</label><div><input id="tm-account" name="accountName" value="${esc(t.accountName || "")}" maxlength="80" placeholder="same as the name above" /><div class="hint">Only if the Google account this teammate joins with shows a different name. The door-opener admits that name.</div></div></div>
       <div class="field"><label for="tm-role">Role</label><div><input id="tm-role" name="role" value="${esc(t.role)}" maxlength="60" placeholder="financial analyst" required /><div class="hint">One short phrase: what this teammate is for.</div></div></div>
       <div class="field"><label for="tm-description">Working style</label><div><textarea id="tm-description" name="description" rows="3" maxlength="400" placeholder="Keeps the numbers straight, questions assumptions, confirms every figure it writes.">${esc(t.description)}</textarea><div class="hint">Plain words. This shapes how the teammate behaves; it is not a script.</div></div></div>
       <div class="field"><label>Allowed tools</label><div class="tool-picks">${picks}</div></div>

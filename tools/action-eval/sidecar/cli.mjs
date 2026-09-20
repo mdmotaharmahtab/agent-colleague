@@ -761,6 +761,8 @@ export async function startActionSidecarCli() {
           `${JSON.stringify({
             stage: "sidecar_session_error",
             code: envelope.code || "sidecar_error",
+            // Already redacted of route secrets by the controller.
+            message: typeof envelope.message === "string" ? envelope.message.slice(0, 512) : null,
             fatal: envelope.fatal === true,
           })}\n`,
         );
@@ -780,7 +782,19 @@ export async function startActionSidecarCli() {
   if (process.env.USEFULNOTE_DASHBOARD !== "0") {
     try {
       const { startDashboardServer } = await import("../../dashboard/server.mjs");
-      dashboard = await startDashboardServer();
+      // UN-285: teammate seats (a teammate's own browser window) are driven from
+      // the dashboard's Teammates page through this helper.
+      const { createSeatManager } = await import("./teammate-seats.mjs");
+      // A teammate seat's own listening session normally runs on the default
+      // engine; USEFULNOTE_SEAT_ENGINE picks another route (for example to try a
+      // different provider).
+      dashboard = await startDashboardServer({
+        seats: createSeatManager(
+          process.env.USEFULNOTE_SEAT_ENGINE
+            ? { engineSetting: process.env.USEFULNOTE_SEAT_ENGINE }
+            : {},
+        ),
+      });
       process.stdout.write(`UsefulNote dashboard at ${dashboard.url}\n`);
     } catch (error) {
       process.stdout.write(

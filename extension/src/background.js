@@ -57,6 +57,9 @@ const DEV_GENERAL_MEETING_FIXTURE_URL =
   "http://127.0.0.1:43128/v1/approved-general-meeting-fixture.wav";
 const DEMO_COMMAND_URL = "http://127.0.0.1:43128/v1/demo-command";
 const DEMO_REPORT_URL = "http://127.0.0.1:43128/v1/demo-report";
+// UN-285: teammates the owner brought into a meeting from the dashboard, now
+// knocking from their own seat. Only those names are ever admitted.
+const SEAT_REQUESTS_URL = "http://127.0.0.1:43128/v1/seat-requests";
 const DEMO_COMMAND_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 const DEMO_MEET_NEW_URL = "https://meet.google.com/new";
 const DEMO_TAB_MESSAGE_TIMEOUT_MS = 15_000;
@@ -448,7 +451,7 @@ const BRIDGE_STATES = new Set([
 const TERMINAL_BRIDGE_STATES = new Set(["complete", "error", "cleaned"]);
 const ACTIVE_AUDIO_CHECK_STATUSES = new Set(["starting", "running", "stopping"]);
 const SOURCE_MARKER =
-  "sha256:" + "d6413f0ce38d883ed1ace91d20f5652bd7f7700bc0ebd941a6c154147a413ca7";
+  "sha256:" + "29cd2adeab5c03f2db54b73729f2fe856ab8e964c8684e61a2f59a52110b5f45";
 const SOURCE_MARKER_RE = /^sha256:[a-f0-9]{64}$/;
 const DEV_RELOAD_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const DEV_RELOAD_ACTIVATION_TTL_MS = 8000;
@@ -1450,10 +1453,56 @@ function validDemoCommand(command) {
 
 const DEMO_BROKER_TIMEOUT_MS = 3_000;
 
+// UN-285 S3: a plugin install inside a teammate's own window knows which seat
+// it is (set once by the seat's first page load); it then asks the broker only
+// for commands addressed to that seat. The owner's window has no seat.
+const SEAT_IDENTITY_STORAGE_KEY = "seatIdentity";
+const SEAT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+let seatIdentityCache = undefined;
+
+async function seatIdentity() {
+  if (seatIdentityCache !== undefined) return seatIdentityCache;
+  try {
+    const data = await chrome.storage.local.get([SEAT_IDENTITY_STORAGE_KEY]);
+    const value = data?.[SEAT_IDENTITY_STORAGE_KEY];
+    seatIdentityCache = typeof value === "string" && SEAT_SLUG_RE.test(value) ? value : null;
+  } catch {
+    seatIdentityCache = null;
+  }
+  return seatIdentityCache;
+}
+
+async function setSeatIdentity(message) {
+  const seat = typeof message?.seat === "string" ? message.seat.trim().toLowerCase() : "";
+  if (!SEAT_SLUG_RE.test(seat)) return { ok: false, error: "invalid_seat" };
+  try {
+    await chrome.storage.local.set({ [SEAT_IDENTITY_STORAGE_KEY]: seat });
+    seatIdentityCache = seat;
+    return { ok: true, seat };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
+function seatSlug(alias) {
+  return String(alias ?? "")
+    .normalize("NFKD")
+    .replace(/[^\x20-\x7e]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+}
+
+async function demoCommandUrl() {
+  const seat = await seatIdentity();
+  return seat ? `${DEMO_COMMAND_URL}?seat=${encodeURIComponent(seat)}` : DEMO_COMMAND_URL;
+}
+
 async function fetchDemoCommand() {
   try {
     const response = await withTimeout(
-      fetch(DEMO_COMMAND_URL, {
+      fetch(await demoCommandUrl(), {
         method: "GET",
         cache: "no-store",
         credentials: "omit",
@@ -1464,9 +1513,78 @@ async function fetchDemoCommand() {
     );
     if (response?.status !== 200) return null;
     const command = await response.json();
-    return validDemoCommand(command) ? command : null;
+    return validDemoCommand(command) || validSeatCommand(command) ? command : null;
   } catch {
     return null;
+  }
+}
+
+// A seat session: listen and talk in a live meeting from a teammate's own
+// window. No fixture, the meeting already exists, and the window is already
+// asking to join (or in) it.
+function validSeatCommand(command) {
+  return Boolean(
+    command &&
+    typeof command === "object" &&
+    command.type === "run_seat_session" &&
+    DEMO_COMMAND_ID_RE.test(command.commandId || "") &&
+    typeof command.seat === "string" &&
+    SEAT_SLUG_RE.test(command.seat) &&
+    ACTION_ROUTES.has(command.engineSetting) &&
+    ACTION_TASK_KINDS.has(command.taskKind) &&
+    typeof command.meetingCode === "string" &&
+    Meet.getMeetingCode(`https://meet.google.com/${command.meetingCode}`) === command.meetingCode,
+  );
+}
+
+// UN-285 S2: the owner's Meet tab saw "<name> wants to join". Admit only names
+// the dashboard brought in through their own seat and that are still asking;
+// everyone else stays in the lobby for the owner to decide. No broker (or a
+// broker that does not answer) means nobody is admitted automatically.
+async function decideLobbyAdmissions(message) {
+  const requested = Array.isArray(message?.names)
+    ? message.names.filter((name) => typeof name === "string" && name.trim()).slice(0, 20)
+    : [];
+  if (!requested.length) return { ok: true, admit: [] };
+  try {
+    const response = await withTimeout(
+      fetch(SEAT_REQUESTS_URL, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "omit",
+        headers: { Accept: "application/json" },
+      }),
+      DEMO_BROKER_TIMEOUT_MS,
+      "seat_broker_timeout",
+    );
+    if (response?.status !== 200) return { ok: true, admit: [] };
+    const payload = await response.json();
+    // A signed-in seat knocks under its Google account name. Match the alias
+    // as a whole word of the knock ("John UsefulNote"), or the exact account
+    // name the dashboard recorded for the teammate ("Alex Morgan").
+    const asking = (Array.isArray(payload?.asking) ? payload.asking : [])
+      .map((seat) => ({
+        alias: String(seat?.alias || "")
+          .trim()
+          .toLowerCase(),
+        accountName: String(seat?.accountName || "")
+          .trim()
+          .toLowerCase(),
+      }))
+      .filter((seat) => seat.alias);
+    const matches = (knock, seat) => {
+      const lower = knock.trim().toLowerCase();
+      const words = lower.split(/\s+/).filter(Boolean);
+      return (
+        lower === seat.alias ||
+        words.includes(seat.alias) ||
+        (seat.accountName !== "" && lower === seat.accountName)
+      );
+    };
+    const admit = requested.filter((name) => asking.some((seat) => matches(name, seat)));
+    return { ok: true, admit };
+  } catch {
+    return { ok: true, admit: [] };
   }
 }
 
@@ -1565,7 +1683,73 @@ async function createDemoTab(url, active, windowId = undefined) {
     "create_tab",
   );
   if (!Number.isSafeInteger(tab?.id)) throw new Error("demo_tab_create_failed");
+  await rememberDemoTab(tab.id);
   return tab;
+}
+
+// Tabs the demo opened are remembered so a later run can close leftovers. A
+// run that failed before joining used to leave two Meet tabs parked on the
+// pre-join page, and a fresh pair beside them then sat at "Getting ready…".
+const DEMO_TABS_STORAGE_KEY = "demoTabs";
+
+async function rememberDemoTab(tabId) {
+  try {
+    const data = await chrome.storage.session.get([DEMO_TABS_STORAGE_KEY]);
+    const ids = Array.isArray(data?.[DEMO_TABS_STORAGE_KEY]) ? data[DEMO_TABS_STORAGE_KEY] : [];
+    if (!ids.includes(tabId)) ids.push(tabId);
+    await chrome.storage.session.set({ [DEMO_TABS_STORAGE_KEY]: ids.slice(-8) });
+  } catch {
+    // Best effort only.
+  }
+}
+
+async function closeDemoTabs(tabIds) {
+  const closed = [];
+  for (const tabId of tabIds) {
+    if (!Number.isSafeInteger(tabId) || typeof chrome.tabs?.remove !== "function") continue;
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (!String(tab?.url || "").startsWith("https://meet.google.com/")) continue;
+      await chrome.tabs.remove(tabId);
+      closed.push(tabId);
+    } catch {
+      // Already gone or not ours any more.
+    }
+  }
+  try {
+    await chrome.storage.session.set({ [DEMO_TABS_STORAGE_KEY]: [] });
+  } catch {
+    // Best effort only.
+  }
+  return closed;
+}
+
+async function closeStaleDemoTabs() {
+  const ids = new Set();
+  try {
+    const data = await chrome.storage.session.get([DEMO_TABS_STORAGE_KEY]);
+    for (const id of Array.isArray(data?.[DEMO_TABS_STORAGE_KEY])
+      ? data[DEMO_TABS_STORAGE_KEY]
+      : [])
+      ids.add(id);
+  } catch {
+    // Nothing remembered.
+  }
+  // Meet tabs parked outside a call (pre-join, or "you left") are leftovers of
+  // earlier runs; a tab that is inside a call is never touched.
+  try {
+    if (typeof chrome.tabs?.query === "function") {
+      for (const tab of await chrome.tabs.query({ url: "https://meet.google.com/*" })) {
+        if (!Number.isSafeInteger(tab?.id) || ids.has(tab.id)) continue;
+        if (!Meet.getMeetingCode(tab.url || "")) continue;
+        const status = await demoTabMessage(tab.id, { type: "DEMO_PING" }, 3_000);
+        if (status && status.inMeeting === false && status.sttStatus !== "running") ids.add(tab.id);
+      }
+    }
+  } catch {
+    // Best effort only.
+  }
+  return ids.size ? closeDemoTabs([...ids]) : [];
 }
 
 async function resolveDemoMeeting(command) {
@@ -1714,7 +1898,27 @@ async function collectDemoEvidence(context) {
           }
         : null,
     counters: session?.action?.counters || null,
+    // UN-285 diagnostic: what the host tab saw of knocking guests.
+    lobby: await lobbyEvidence(context),
   };
+}
+
+async function lobbyEvidence(context) {
+  const out = {};
+  for (const [role, tabId] of [
+    ["listener", context?.listenerTabId],
+    ["speaker", context?.speakerTabId],
+  ]) {
+    if (!Number.isSafeInteger(tabId)) continue;
+    const status = await demoTabMessage(tabId, { type: "DEMO_PING" }, 3_000);
+    if (!status) continue;
+    out[role] = {
+      scan: status.lobbyScan ?? null,
+      history: status.lobbyKnockHistory ?? [],
+      admitted: status.lobbyAdmitted ?? [],
+    };
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 async function runDemo(command) {
@@ -1744,7 +1948,8 @@ async function runDemo(command) {
     }
   };
   try {
-    await report("claimed", { sourceMarker: SOURCE_MARKER });
+    const closedStale = await closeStaleDemoTabs();
+    await report("claimed", { sourceMarker: SOURCE_MARKER, closedStaleTabs: closedStale });
     const meeting = await resolveDemoMeeting(command);
     context.meetingCode = meeting.code;
     await report("meeting_created", { meetingCode: meeting.code, created: meeting.created });
@@ -1847,6 +2052,8 @@ async function runDemo(command) {
 
     const evidence = await collectDemoEvidence(context);
     await leaveAll();
+    await demoSleep(1_500);
+    await closeDemoTabs([tabs.listener, tabs.speaker]);
     await demoReport(commandId, "complete", { delivered: evidence.delivered }, evidence);
     return { ok: true };
   } catch (error) {
@@ -1878,6 +2085,176 @@ async function runDemo(command) {
       evidence = null;
     }
     await leaveAll();
+    // Tabs that never joined must not linger on the pre-join page: a fresh
+    // pair beside them is what left later runs stuck at "Getting ready…".
+    await demoSleep(1_500);
+    detail.closedTabs = await closeDemoTabs([tabs.listener, tabs.speaker]);
+    await demoReport(commandId, "failed", detail, evidence);
+    return { ok: false, error: detail.reason };
+  }
+}
+
+// UN-285 S3: the teammate's own window runs the teammate's session. The seat
+// window is already asking to join (or inside) the meeting; once the host lets
+// it in, start listening and talking there, and stop when the dashboard takes
+// the seat out, the meeting ends, or the session itself stops.
+const SEAT_ADMISSION_TIMEOUT_MS = 10 * 60_000;
+const SEAT_SESSION_MAX_MS = 3 * 60 * 60_000;
+const SEAT_POLL_MS = 5_000;
+
+async function seatLeavingRequested(seat) {
+  try {
+    const response = await withTimeout(
+      fetch(SEAT_REQUESTS_URL, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "omit",
+        headers: { Accept: "application/json" },
+      }),
+      DEMO_BROKER_TIMEOUT_MS,
+      "seat_broker_timeout",
+    );
+    if (response?.status !== 200) return false;
+    const payload = await response.json();
+    return (Array.isArray(payload?.leaving) ? payload.leaving : []).some(
+      (entry) => seatSlug(entry?.alias) === seat,
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function runSeatSession(command) {
+  const { commandId, engineSetting, taskKind, meetingCode, seat } = command;
+  const context = {
+    commandId,
+    engineSetting,
+    taskKind,
+    fixtureId: null,
+    meetingCode,
+    seat,
+    speakerTabId: null,
+    listenerTabId: null,
+    startedAt: new Date(now()).toISOString(),
+    playedAt: undefined,
+    stoppedAt: null,
+  };
+  const report = (phase, detail) => {
+    demoRun = { ...demoRun, phase };
+    return demoReport(commandId, phase, detail);
+  };
+  let tabId = null;
+  let started = false;
+  try {
+    await report("claimed", { sourceMarker: SOURCE_MARKER, seat, meetingCode });
+    const findDeadline = now() + 60_000;
+    while (now() < findDeadline && tabId === null) {
+      const tabs = await chrome.tabs.query({ url: "https://meet.google.com/*" });
+      const match = tabs.find((tab) => Meet.getMeetingCode(tab.url || "") === meetingCode);
+      if (Number.isSafeInteger(match?.id)) tabId = match.id;
+      else await demoSleep(2_000);
+    }
+    if (tabId === null) throw new Error("seat_tab_missing");
+    context.listenerTabId = tabId;
+    await report("tabs_ready", { listenerTabId: tabId });
+    const admitted = await waitDemoTab(
+      tabId,
+      (status) => status.inMeeting === true,
+      SEAT_ADMISSION_TIMEOUT_MS,
+      "admission",
+    );
+    await report("joined", { meetingCode, lobbyAdmitted: admitted?.lobbyAdmitted ?? null });
+    await waitDemoTab(tabId, (status) => status.active === true, 30_000, "panel_active");
+    // The seat's audio bridge was armed on its identity page before the
+    // meeting opened (content.js); listening cannot start until it is ready.
+    await waitDemoTab(tabId, (status) => status.bridge?.state === "ready", 45_000, "bridge_ready");
+    const configured = await demoTabMessage(tabId, {
+      type: "DEMO_CONFIGURE",
+      engineSetting,
+      taskKind,
+    });
+    if (configured?.applied !== true) {
+      const error = new Error("configure_failed");
+      error.detail = configured;
+      throw error;
+    }
+    await report("prepared", { engineSetting, taskKind });
+    const startResult = await demoTabMessage(
+      tabId,
+      { type: "DEMO_START", engineSetting, taskKind, fixtureId: null },
+      90_000,
+    );
+    if (startResult?.started !== true) {
+      const error = new Error("start_failed");
+      error.detail = startResult;
+      throw error;
+    }
+    started = true;
+    context.playedAt = new Date(now()).toISOString();
+    await waitDemoTab(
+      tabId,
+      (status) => status.sttStatus === "running",
+      45_000,
+      "listener_running",
+    );
+    await report("started", { engineSetting, taskKind });
+    const sessionDeadline = now() + SEAT_SESSION_MAX_MS;
+    let reason = "time_limit";
+    while (now() < sessionDeadline) {
+      await demoSleep(SEAT_POLL_MS);
+      const status = await demoTabMessage(tabId, { type: "DEMO_PING" }, 5_000);
+      if (!status) {
+        reason = "tab_lost";
+        break;
+      }
+      if (status.inMeeting === false) {
+        reason = "meeting_left";
+        break;
+      }
+      if (!["running", "starting"].includes(status.sttStatus)) {
+        reason = `session_${status.sttStatus}`;
+        break;
+      }
+      if (await seatLeavingRequested(seat)) {
+        reason = "leaving";
+        break;
+      }
+    }
+    context.stoppedAt = new Date(now()).toISOString();
+    if (reason !== "tab_lost") {
+      await demoTabMessage(tabId, { type: "DEMO_STOP" }, 60_000);
+      try {
+        await waitDemoTab(
+          tabId,
+          (status) => ["stopped", "error"].includes(status.sttStatus),
+          120_000,
+          "session_stop",
+        );
+      } catch {
+        // Stop is best effort once the meeting is gone.
+      }
+    }
+    await report("stopped", { stoppedAt: context.stoppedAt, reason });
+    const evidence = await collectDemoEvidence(context);
+    if (reason !== "tab_lost") await demoTabMessage(tabId, { type: "DEMO_LEAVE" }, 5_000);
+    await demoReport(commandId, "complete", { delivered: evidence.delivered, reason }, evidence);
+    return { ok: true };
+  } catch (error) {
+    const detail = {
+      reason: String(error?.message || error).slice(0, 120),
+      phase: demoRun?.phase || null,
+      last: error?.detail ? JSON.parse(JSON.stringify(error.detail)) : null,
+      seat,
+    };
+    if (started && tabId !== null) {
+      await demoTabMessage(tabId, { type: "DEMO_STOP" }, 30_000);
+    }
+    let evidence = null;
+    try {
+      evidence = await collectDemoEvidence(context);
+    } catch {
+      evidence = null;
+    }
     await demoReport(commandId, "failed", detail, evidence);
     return { ok: false, error: detail.reason };
   }
@@ -1912,10 +2289,13 @@ async function runDemoPoll() {
   if (!command) return { status: "no_command" };
   if (demoRun) return { status: "busy" };
   demoRun = { commandId: command.commandId, phase: "claimed", startedAt: now() };
-  void runDemo(command).finally(() => {
+  // A seat window only ever receives seat sessions; the owner's window only
+  // receives demos. The broker addresses them, this is the last check.
+  const runner = command.type === "run_seat_session" ? runSeatSession : runDemo;
+  void runner(command).finally(() => {
     demoRun = null;
   });
-  return { status: "claimed", commandId: command.commandId };
+  return { status: "claimed", commandId: command.commandId, type: command.type };
 }
 
 function pollDemoCommand() {
@@ -5026,6 +5406,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     operation = ensureRecovered().then(() => applyTranscript(message));
   if (message.type === "STT_CAPTIONS")
     operation = ensureRecovered().then(() => relayPageCaptions(message, sender));
+  if (message.type === "LOBBY_REQUEST") operation = decideLobbyAdmissions(message);
+  if (message.type === "SEAT_IDENTITY_SET") operation = setSeatIdentity(message);
   if (message.type === "ACTION_RELAY_EVENT")
     operation = ensureRecovered().then(() => applyActionRelayEvent(message));
   if (message.type === "STT_SESSION_FAILED")

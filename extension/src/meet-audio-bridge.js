@@ -9,7 +9,7 @@
   const ACTIVATION_MARKER = "usefulnote-meet-audio-activation-v1";
   const MESSAGE_MARKER = "usefulnote-meet-audio-bridge-v1";
   const SOURCE_MARKER =
-    "sha256:" + "d6413f0ce38d883ed1ace91d20f5652bd7f7700bc0ebd941a6c154147a413ca7";
+    "sha256:" + "29cd2adeab5c03f2db54b73729f2fe856ab8e964c8684e61a2f59a52110b5f45";
   const GLOBAL_NAME = "__usefulNoteMeetAudioBridge";
   const MAX_ACTIVATION_AHEAD_MS = 15 * 60 * 1000;
   const MAX_DURATION_MS = 5 * 60 * 1000;

@@ -1170,11 +1170,19 @@ export async function inspectProcessIdentity(pid) {
   }
   if (pid === process.pid && selfProcessIdentity) return { ...selfProcessIdentity };
   if (process.platform === "win32") {
+    // Output is "<process name>|<start ticks>", or "<process name>|start_time_unavailable"
+    // when Windows hides the start time (protected system processes such as
+    // security agents). A recorded PID can be reused by such a process after
+    // our own process exits; the name tells the two apart.
     const script = [
       "$ErrorActionPreference = 'Stop'",
       "$target = Get-Process -Id ([int]$env:USEFULNOTE_INSPECT_PID) -ErrorAction SilentlyContinue",
       "if ($null -eq $target) { [Console]::Out.Write('process_absent'); exit 0 }",
-      "[Console]::Out.Write($target.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture))",
+      "$name = [string]$target.ProcessName",
+      "$start = $null",
+      "try { $start = $target.StartTime } catch { $start = $null }",
+      "if ($null -eq $start) { [Console]::Out.Write($name + '|start_time_unavailable'); exit 0 }",
+      "[Console]::Out.Write($name + '|' + $start.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture))",
     ].join("; ");
     const command = windowsPowerShellPath();
     const attempts = processIdentityAttempts();
@@ -1198,10 +1206,21 @@ export async function inspectProcessIdentity(pid) {
         );
         const value = stdout.trim();
         if (value === "process_absent") return { pid, alive: false, reason: "process_absent" };
-        if (!/^\d+$/.test(value)) {
+        const separator = value.lastIndexOf("|");
+        const processName = separator >= 0 ? value.slice(0, separator) : "";
+        const ticks = separator >= 0 ? value.slice(separator + 1) : value;
+        if (ticks === "start_time_unavailable") {
+          // Only our own kinds of process (the Node host, Chrome) can be the
+          // recorded one; anything else holding the PID is a later program.
+          if (/^(node|chrome|msedge)$/i.test(processName)) {
+            return { pid, alive: null, reason: "start_time_unavailable", processName };
+          }
+          return { pid, alive: false, reason: "pid_reused_by_other_program", processName };
+        }
+        if (!/^\d+$/.test(ticks)) {
           return { pid, alive: null, reason: "unparseable_process_identity" };
         }
-        return rememberSelfProcessIdentity({ pid, alive: true, startTicks: value });
+        return rememberSelfProcessIdentity({ pid, alive: true, startTicks: ticks });
       } catch (error) {
         reason = classifyProcessIdentityFailure(error);
         if (reason === "process_identity_tool_missing") break;

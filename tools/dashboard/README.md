@@ -39,5 +39,13 @@ Things worth knowing:
   whole server answers only to `127.0.0.1` / `localhost` hosts.
 - Removing a teammate appends it to `.local/dashboard/teammates.json.removed.jsonl`
   first, so nothing is lost; John is built in and cannot be removed or renamed.
-- Every teammate has a stable `id` (John is `tm-john`); the next milestone uses
-  it to say which teammate joins which meeting, so renaming keeps history.
+- Every teammate has a stable `id` (John is `tm-john`); it says
+  which teammate joins which meeting, so renaming keeps history.
+- "Bring into meeting" (Teammates page) asks the helper to open a browser
+  window of the teammate's own (a project-local Chrome profile under
+  `.local/browser/usefulnote-seat-<name>/`), type the teammate's name into
+  Meet's guest box, and ask to join. Your extension, hosting the meeting,
+  admits only names that were brought in this way. The seat state lives in
+  `.local/dashboard/seats.json`; the code is
+  `tools/action-eval/sidecar/teammate-seats.mjs` plus three small operations in
+  `tools/browser/operate.mjs` (`join-as-guest`, `meet-status`, `leave`).

@@ -291,11 +291,34 @@
     return _firstVisibleMatch(doc, CHAT_TOGGLE_SELECTORS);
   }
 
+  // The waiting room shows a red hang-up control too; a guest who is asking to
+  // join is not in the call until the host lets them in (UN-285).
+  const WAITING_ROOM_TEXT_RE =
+    /please wait until a meeting host brings you into the call|asking to join|when someone lets you in|someone will let you in soon|waiting for the host to let you in/i;
+
+  function _hasVisibleWaitingRoomState(doc) {
+    if (!doc.body || typeof doc.createTreeWalker !== "function") return false;
+    const walker = doc.createTreeWalker(doc.body, 4 /* SHOW_TEXT */);
+    let node;
+    let seen = 0;
+    while ((node = walker.nextNode()) && seen < 3000) {
+      seen += 1;
+      const text = node.textContent || "";
+      if (text.length < 12 || !WAITING_ROOM_TEXT_RE.test(text)) continue;
+      const parent = node.parentElement;
+      if (parent && (typeof _isVisibleElement !== "function" || _isVisibleElement(parent))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function isInMeeting(doc) {
     if (!doc || _hasVisiblePostCallState(doc)) {
       return false;
     }
-    return Boolean(_firstVisibleMatch(doc, IN_CALL_SELECTORS));
+    if (!_firstVisibleMatch(doc, IN_CALL_SELECTORS)) return false;
+    return !_hasVisibleWaitingRoomState(doc);
   }
 
   function _setInputValue(el, text) {
