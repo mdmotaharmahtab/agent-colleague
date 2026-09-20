@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import {
   MEETING_RECORD_SCHEMA_VERSION,
   createMeetingRecorder,
+  isSafeDirectoryName,
   listMeetingRecords,
   mergeTranscript,
   normalizeCaptionLines,
@@ -122,6 +123,7 @@ describe("caption refinement", () => {
       { atMs: 1_000, speaker: "Maya", text: "Now that's off the March deck." },
     ]);
     recorder.appendCaptions([{ atMs: 4_000, speaker: "Priya", text: "Mm." }]);
+    // The page resends Maya's line (shorter echo) after Priya spoke: still one line.
     recorder.appendCaptions([{ atMs: 1_000, speaker: "Maya", text: "Now that's off" }]);
     const record = recorder.finalize({ snapshot: null });
     assert.deepEqual(
@@ -129,9 +131,93 @@ describe("caption refinement", () => {
       [
         ["Maya", "Now that's off the March deck."],
         ["Priya", "Mm."],
-        ["Maya", "Now that's off"],
       ],
     );
+    // events.jsonl logs exactly the lines that changed the transcript (R2).
+    const logged = readFileSync(join(recorder.directory, "events.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.kind === "captions")
+      .map((entry) => entry.lines.map((line) => line.text));
+    assert.deepEqual(logged, [["Now that's"], ["Now that's off the March deck."], ["Mm."]]);
+  });
+
+  it("collapses Meet's re-punctuated growth of one long utterance into one line", () => {
+    // Seen live in run 13: "Now!" → "Now that's off." → "Now that's off the Mar." → …
+    const projectRoot = mkdtempSync(join(tmpdir(), "un283-grow-"));
+    const recorder = recorderIn(projectRoot);
+    const steps = [
+      "Now!",
+      "Now that's off.",
+      "Now that's off the Mar.",
+      "Now that's off the March deck.",
+      "Now that's off the March deck we.",
+      "Now that's off the March deck. We can't walk in with two models.",
+    ];
+    for (const text of steps) {
+      recorder.appendCaptions([{ atMs: 1_000, speaker: "Sam Rivera", text }]);
+    }
+    // A genuinely new short utterance that happens to start the same way stays separate
+    // once someone else has spoken in between and it is not an extension of the last line.
+    recorder.appendCaptions([{ atMs: 9_000, speaker: "Priya", text: "Right." }]);
+    recorder.appendCaptions([{ atMs: 10_000, speaker: "Sam Rivera", text: "Now, next item." }]);
+    const record = recorder.finalize({ snapshot: null });
+    assert.deepEqual(
+      record.transcript.captions.map((line) => line.text),
+      [steps.at(-1), "Right.", "Now, next item."],
+    );
+  });
+
+  it("keeps one provider line when the completed transcript repeats the assembled deltas", () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), "un283-provider-"));
+    let clock = 1_800_000_000_000;
+    const recorder = recorderIn(projectRoot, { now: () => (clock += 100) });
+    recorder.noteSourceAudioStarted(0);
+    recorder.appendProviderTranscript({ text: "Base platform is", isFinal: false, startMs: 100 });
+    recorder.appendProviderTranscript({
+      text: " one twenty a month.",
+      isFinal: false,
+      startMs: 900,
+    });
+    clock += 5_000; // the completed transcript lands after the 2 s gap
+    recorder.appendProviderTranscript({
+      text: "Base platform is one twenty a month.",
+      isFinal: true,
+      startMs: 100,
+    });
+    const record = recorder.finalize({ snapshot: null });
+    assert.deepEqual(
+      record.transcript.provider.map((line) => line.text),
+      ["Base platform is one twenty a month."],
+    );
+  });
+
+  it("writes live flushes atomically with the time of the last write and takes a free directory name", async () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), "un283-flush-"));
+    let flushes = 0;
+    const first = recorderIn(projectRoot, {
+      flushIntervalMs: 5,
+      snapshot: () => {
+        flushes += 1;
+        return { counters: { toolCalls: flushes }, communications: [], capability: null };
+      },
+    });
+    first.appendProviderTranscript({ text: "hello", isFinal: true, startMs: 0 });
+    await new Promise((done) => setTimeout(done, 60));
+    const live = JSON.parse(readFileSync(join(first.directory, "record.json"), "utf8"));
+    assert.equal(live.status, "recording");
+    assert.equal(typeof live.updatedAtMs, "number");
+    assert.equal(existsSync(join(first.directory, "record.json.tmp")), false);
+    assert.ok(flushes >= 1);
+    // A second recorder with the same identity must not clobber or go silent (R7).
+    const second = recorderIn(projectRoot);
+    second.appendEvent({ type: "event", atMs: 1 });
+    assert.equal(second.directoryName, `${first.directoryName}-1`);
+    assert.equal(existsSync(join(second.directory, "record.json")), true);
+    const aborted = first.finalize({ snapshot: null, reason: "aborted" });
+    assert.equal(aborted.status, "aborted");
+    assert.equal(first.summary().failures, 0);
   });
 });
 
@@ -276,6 +362,11 @@ describe("createMeetingRecorder", () => {
       readMeetingRecord({ root: "meetings", projectRoot, directoryName: "../etc" }),
       null,
     );
+    // Dot-only names would step out of the meetings folder (review R10).
+    assert.equal(readMeetingRecord({ root: "meetings", projectRoot, directoryName: ".." }), null);
+    assert.equal(isSafeDirectoryName(".."), false);
+    assert.equal(isSafeDirectoryName("."), false);
+    assert.equal(isSafeDirectoryName(recorder.directoryName), true);
   });
 
   it("survives an unwritable root without throwing and reports the failure", () => {

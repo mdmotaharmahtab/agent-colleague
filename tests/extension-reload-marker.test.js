@@ -25,6 +25,37 @@ describe("extension reload source marker", () => {
     expect(new Set(Object.values(result.embeddedMarkers))).toEqual(new Set([result.marker]));
   });
 
+  it("gives a CRLF checkout and an LF checkout the same marker", () => {
+    const entries = SOURCE_MARKER_FILES.map((sourcePath) => ({
+      path: sourcePath,
+      bytes: readFileSync(new URL(`../${sourcePath}`, import.meta.url)),
+    }));
+    const toLf = (bytes) => Buffer.from(bytes.toString("utf8").replaceAll("\r\n", "\n"), "utf8");
+    const lf = entries.map((entry) =>
+      entry.path.endsWith(".png") ? entry : { ...entry, bytes: toLf(entry.bytes) },
+    );
+    const crlf = lf.map((entry) =>
+      entry.path.endsWith(".png")
+        ? entry
+        : { ...entry, bytes: Buffer.from(entry.bytes.toString("utf8").replaceAll("\n", "\r\n")) },
+    );
+
+    expect(crlf.some((entry) => entry.bytes.includes("\r".charCodeAt(0)))).toBe(true);
+    expect(markerFromEntries(crlf).marker).toBe(markerFromEntries(lf).marker);
+    expect(markerFromEntries(crlf).embeddedMarkers).toEqual(markerFromEntries(lf).embeddedMarkers);
+  });
+
+  it("keeps binary sources byte-exact rather than rewriting their carriage returns", () => {
+    const icon = {
+      path: "extension/icons/icon-16.png",
+      bytes: readFileSync(new URL("../extension/icons/icon-16.png", import.meta.url)),
+    };
+    const normalized = normalizeMarkerBytes(icon.bytes, icon.path);
+
+    expect(normalized.embeddedMarker).toBeNull();
+    expect(Buffer.compare(normalized.bytes, icon.bytes)).toBe(0);
+  });
+
   it("changes when a markerless runtime source byte changes", () => {
     const entries = SOURCE_MARKER_FILES.map((sourcePath) => ({
       path: sourcePath,

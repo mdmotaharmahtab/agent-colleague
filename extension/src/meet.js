@@ -127,6 +127,16 @@
 
   // Collect the human-readable text of an element, skipping control/icon
   // subtrees and collapsing whitespace (so speaker + text join with a space).
+  // A caption row's leading part is a speaker name when it is short, has at
+  // most five words, and carries no sentence punctuation (review R9).
+  function _looksLikeSpeakerName(text) {
+    if (typeof text !== "string") return false;
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length > 80) return false;
+    if (/[.!?,;:]$/.test(trimmed)) return false;
+    return trimmed.split(/\s+/).length <= 5;
+  }
+
   function _visibleText(el) {
     let out = "";
     const nodes = el.childNodes || [];
@@ -469,7 +479,10 @@
         .filter(Boolean);
       const line = parts.join(" ").replace(/\s+/g, " ").trim();
       if (!line) continue;
-      if (parts.length >= 2 && parts[0].length <= 80) {
+      // The first part is a speaker name only when it reads like one: short,
+      // few words, no sentence punctuation. A row split into two text nodes
+      // ("Yeah." / "we can't ship that") is speech, not a name (review R9).
+      if (parts.length >= 2 && _looksLikeSpeakerName(parts[0])) {
         entries.push({ speaker: parts[0], text: parts.slice(1).join(" ").trim(), line });
       } else {
         entries.push({ speaker: null, text: line, line });

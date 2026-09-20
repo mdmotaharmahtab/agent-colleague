@@ -1179,6 +1179,92 @@ describe("content-script meeting lifecycle", () => {
       ["Priya", "Usage is twenty a user."],
     ]);
     expect(relayed.lines.every((line) => Number.isFinite(line.atMs) && line.atMs > 0)).toBe(true);
+
+    // Stop: the held-back last line travels before the stop request (review R4).
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(
+      () =>
+        expect(
+          harness.sentMessages.some(
+            (message) =>
+              message.type === "STT_CAPTIONS" &&
+              message.lines.some((line) => line.text === "Per active user, not per"),
+          ),
+        ).toBe(true),
+      { timeout: 5000 },
+    );
+    const types = harness.sentMessages.map((message) => message.type);
+    const lastCaptions = types.lastIndexOf("STT_CAPTIONS");
+    const stopIndex = types.indexOf("STT_STOP_OWNED");
+    expect(stopIndex === -1 || lastCaptions < stopIndex).toBe(true);
+  });
+
+  it("leaves captions that were on screen before Start out of the meeting record (UN-283)", async () => {
+    const harness = createHarness(
+      '<button aria-label="Leave call">Leave</button><div id="captions" role="region" aria-label="Captions">' +
+        "<div><span>Maya</span><span>Did everyone find parking?</span></div>" +
+        "<div><span>Priya</span><span>Eventually.</span></div>" +
+        "</div>",
+      {
+        settings: { engine: "openai-live-delegated" },
+        handleRuntime(message) {
+          if (message.type === "STT_GET_OWNED_STATE") {
+            return {
+              sessionId: null,
+              status: "stopped",
+              running: false,
+              engines: [],
+              transcripts: {},
+              providers: {},
+              mode: null,
+              action: null,
+            };
+          }
+          if (message.type === "STT_START_CONFIGURED") {
+            return {
+              ok: true,
+              session: {
+                sessionId: message.payload.sessionId,
+                status: "running",
+                running: true,
+                mode: "action",
+                engines: [],
+                transcripts: {},
+                providers: {},
+                action: {
+                  routeId: "openai-live-delegated",
+                  taskKind: message.payload.taskKind,
+                  fixtureId: message.payload.fixtureId,
+                  events: [],
+                  communications: [],
+                },
+              },
+            };
+          }
+          return { ok: true };
+        },
+      },
+    );
+    const doc = harness.dom.window.document;
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(() =>
+      expect(doc.getElementById("usefulnote-stt-panel").getAttribute("data-usefulnote-mode")).toBe(
+        "action",
+      ),
+    );
+    const region = doc.getElementById("captions");
+    region.insertAdjacentHTML(
+      "beforeend",
+      "<div><span>Maya</span><span>John, start a tracker.</span></div>" +
+        "<div><span>Priya</span><span>Usage is twenty a</span></div>",
+    );
+    await vi.waitFor(
+      () =>
+        expect(harness.sentMessages.some((message) => message.type === "STT_CAPTIONS")).toBe(true),
+      { timeout: 5000 },
+    );
+    const relayed = harness.sentMessages.find((message) => message.type === "STT_CAPTIONS");
+    expect(relayed.lines.map((line) => line.text)).toEqual(["John, start a tracker."]);
   });
 
   it("starts meeting_summary only after the visible task selector is changed", async () => {

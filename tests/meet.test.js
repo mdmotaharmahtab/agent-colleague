@@ -411,6 +411,8 @@ describe("extractCaptionEntries", () => {
           <div><img alt=""><span>Alice</span><span>hello team, John start a tracker</span></div>
           <div><i class="material-symbols" aria-hidden="true">mic</i><span>Bob</span><span>hi there</span></div>
           <div><span>only one text child</span></div>
+          <div><span>Yeah.</span><span>we can't ship that</span></div>
+          <div><span>Sam Rivera</span><span>agreed</span></div>
           <button aria-label="Jump to the bottom">Jump to the bottom</button>
         </div>
       </body></html>
@@ -423,6 +425,9 @@ describe("extractCaptionEntries", () => {
       },
       { speaker: "Bob", text: "hi there", line: "Bob hi there" },
       { speaker: null, text: "only one text child", line: "only one text child" },
+      // A sentence split across two nodes is speech, not a speaker name (review R9).
+      { speaker: null, text: "Yeah. we can't ship that", line: "Yeah. we can't ship that" },
+      { speaker: "Sam Rivera", text: "agreed", line: "Sam Rivera agreed" },
     ]);
     // The joined line matches what extractCaptions produces, so the merger sees the same strings.
     expect(Meet.extractCaptions(dom.window.document)).toEqual(

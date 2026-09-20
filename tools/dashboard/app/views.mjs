@@ -36,6 +36,7 @@ export function formatDuration(ms) {
 }
 
 export function formatDay(iso, today = new Date()) {
+  if (typeof iso !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "Unknown day";
   const date = new Date(`${iso}T00:00:00`);
   const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const diffDays = Math.round((startOfToday - date) / 86_400_000);
@@ -64,6 +65,9 @@ function avatar(participant) {
   }">${esc(initials(participant.name))}</span>`;
 }
 
+/** A live record not rewritten for this long counts as interrupted (helper flushes every ~2 s). */
+export const STALE_RECORDING_MS = 60_000;
+
 /**
  * Fill in any collection a record may lack (a header-only record written at the
  * start of a meeting, or an older schema) so every view can rely on arrays.
@@ -71,9 +75,15 @@ function avatar(participant) {
 export function normalizeRecord(record) {
   const r = record && typeof record === "object" ? record : {};
   const transcript = r.transcript && typeof r.transcript === "object" ? r.transcript : {};
+  // A "recording" record the helper stopped rewriting is a meeting whose
+  // helper died mid-call; show it as interrupted, not live forever (review R12).
+  const stale =
+    r.status === "recording" &&
+    Number.isFinite(r.updatedAtMs) &&
+    Date.now() - r.updatedAtMs > STALE_RECORDING_MS;
   return {
     ...r,
-    status: r.status || "unknown",
+    status: stale ? "interrupted" : r.status || "unknown",
     meeting: {
       code: null,
       date: null,
@@ -130,7 +140,7 @@ export function renderSidebar({ page, teammates = [], live = 0 }) {
     ${teammates
       .map(
         (t) =>
-          `<a class="nav-teammate" href="#/teammates/${esc(t.alias)}">${avatar({ name: t.alias, kind: "teammate", role: t.role })}<span>${esc(
+          `<a class="nav-teammate" href="#/teammates/${esc(encodeURIComponent(t.alias))}">${avatar({ name: t.alias, kind: "teammate", role: t.role })}<span>${esc(
             t.alias,
           )}</span><span class="badge role">${esc(t.role)}</span></a>`,
       )
@@ -219,6 +229,8 @@ export function renderMeetingRow(record, selected) {
       <span class="title">
         <span class="name">${esc(m.code || "Meeting")}${live ? ' <span class="live-pill">live</span>' : ""}${
           record.status === "aborted" ? ' <span class="badge role">ended early</span>' : ""
+        }${
+          record.status === "interrupted" ? ' <span class="badge role">helper stopped</span>' : ""
         }</span>
         <span class="did">${esc(record.teammate?.alias || "Teammate")}: ${esc(summarizeTeammateWork(record))}</span>
       </span>
@@ -470,69 +482,4 @@ export function renderArtifactsPage(records) {
     }`;
 }
 
-export function renderTeammates(teammates, records) {
-  return `
-    <h1 class="page-title">Teammates</h1>
-    <p class="page-sub">AI colleagues who can join your meetings. Creating a specialist and choosing who joins each meeting arrives in the next milestone.</p>
-    <div class="placeholder-note">Mock: the list is real shape, placeholder content. Only John exists today.</div>
-    ${teammates
-      .map(
-        (t) => `<div class="list-row">
-      <span class="glyph">${esc(initials(t.alias))}</span>
-      <span><div class="name">${esc(t.alias)} <span class="badge role">${esc(t.role)}</span>${t.placeholder ? ' <span class="badge role">placeholder</span>' : ""}</div><div class="desc">${esc(
-        t.description,
-      )} · tools: ${esc(t.tools.join(", "))}</div></span>
-      <span class="use">${records.filter((r) => r.teammate?.alias === t.alias).length || t.meetings} meetings</span>
-      <span><button class="btn" disabled>Edit</button></span>
-    </div>`,
-      )
-      .join("")}
-    <div style="margin-top:16px"><button class="btn primary" disabled>+ New teammate</button></div>`;
-}
-
-export function renderCustomize(data, { tab = "skills", scope = "yours" } = {}) {
-  const rows = (data[tab] || []).filter((row) => (scope === "yours" ? row.added : true));
-  return `
-    <h1 class="page-title">Customize</h1>
-    <p class="page-sub">What your teammates can do. Skills are ways of working; connectors reach other tools; plugins bundle both.</p>
-    <div class="placeholder-note">Mock: rows are placeholders. The tool ecosystem milestone fills this page with real adapters.</div>
-    <div class="toolbar">
-      ${["skills", "connectors", "plugins"].map((id) => `<a class="chip${tab === id ? " active" : ""}" href="#/customize/${id}/${scope}">${id[0].toUpperCase()}${id.slice(1)}</a>`).join("")}
-      <span style="width:1px;height:20px;background:var(--line)"></span>
-      ${["yours", "discover"].map((id) => `<a class="chip${scope === id ? " active" : ""}" href="#/customize/${tab}/${id}">${id[0].toUpperCase()}${id.slice(1)}</a>`).join("")}
-      <span class="grow"></span>
-      <input class="search" placeholder="Search…" />
-    </div>
-    ${
-      rows.length
-        ? rows
-            .map(
-              (row) => `<div class="list-row">
-      <span class="glyph">✦</span>
-      <span><div class="name">${esc(row.name)} <span class="by">by ${esc(row.by)}</span></div><div class="desc">${esc(row.desc)}</div></span>
-      <span class="use">${row.users ? `${row.users} meetings` : ""}</span>
-      <span><button class="btn${row.added ? "" : " primary"}" disabled>${row.added ? "Added" : "Add"}</button></span>
-    </div>`,
-            )
-            .join("")
-        : '<div class="empty">Nothing here yet.</div>'
-    }`;
-}
-
-export function renderSettings({ providers = [], storage = {} } = {}) {
-  const field = (label, value, hint = "") =>
-    `<div class="field"><label>${esc(label)}</label><div><div class="value">${value}</div>${hint ? `<div class="hint">${esc(hint)}</div>` : ""}</div></div>`;
-  return `
-    <h1 class="page-title">Settings</h1>
-    <p class="page-sub">Local to this machine. Keys are never shown here; only whether one is configured.</p>
-    <div class="placeholder-note">Mock: values are placeholders; nothing is editable yet.</div>
-    <div class="form">
-      <h3 style="margin:18px 0 6px;font-weight:600">Providers</h3>
-      ${providers.map((p) => field(p.name, `<span class="badge${p.configured ? "" : " role"}">${p.configured ? "configured" : "not configured"}</span> <span class="hint">${esc(p.model || "")}</span>`)).join("")}
-      <h3 style="margin:18px 0 6px;font-weight:600">Meeting records</h3>
-      ${field("Stored at", `<code>${esc(storage.root || ".local/meetings/")}</code>`, "On this machine only. Never committed.")}
-      ${field("Keep for", `${esc(storage.retention || "Forever")}`, "Delete individual meetings from their page.")}
-      ${field("Chat prefix", `<code>🤖 UsefulNote:</code>`, "How a teammate's messages are marked in Meet chat.")}
-      <div class="field"><label>Danger zone</label><div><button class="btn" disabled>Delete all meeting records…</button></div></div>
-    </div>`;
-}
+// Teammates, Customize, and Settings moved to portal.mjs (UN-284).

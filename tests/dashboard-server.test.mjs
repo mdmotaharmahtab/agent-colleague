@@ -1,6 +1,7 @@
 // The dashboard server: static files, read-only meetings API, and the live stream.
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { get as httpGet, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -53,6 +54,68 @@ describe("dashboard server", () => {
   });
 
   after(() => server?.close());
+
+  it("refuses dot-only meeting names and requests from a foreign host (review R10)", async () => {
+    assert.equal((await fetch(`${url}api/meetings/..`)).status, 404);
+    assert.equal((await fetch(`${url}api/meetings/../events`)).status, 404);
+    assert.equal((await fetch(`${url}api/meetings/.`)).status, 404);
+    // fetch() drops a custom Host header, so ask over the plain HTTP client.
+    const statusWithHost = (host) =>
+      new Promise((resolvePromise, reject) => {
+        const { port } = new URL(url);
+        httpGet(
+          { host: "127.0.0.1", port, path: "/api/meetings", headers: { host } },
+          (response) => {
+            response.resume();
+            response.on("end", () => resolvePromise(response.statusCode));
+          },
+        ).on("error", reject);
+      });
+    assert.equal(await statusWithHost("evil.example"), 403);
+    assert.equal(await statusWithHost("evil.example:43129"), 403);
+    assert.equal(await statusWithHost("localhost:43129"), 200);
+    assert.equal(await statusWithHost("127.0.0.1"), 200);
+    // The Host rule also covers writes, and a bad escape in a meeting path is a plain 404.
+    const foreignPost = await new Promise((resolvePromise, reject) => {
+      const { port } = new URL(url);
+      const request = httpRequest(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/api/teammates",
+          method: "POST",
+          headers: { host: "evil.example", "content-type": "application/json" },
+        },
+        (response) => {
+          response.resume();
+          response.on("end", () => resolvePromise(response.statusCode));
+        },
+      );
+      request.on("error", reject);
+      request.end('{"alias":"Mallory","role":"x"}');
+    });
+    assert.equal(foreignPost, 403);
+    assert.equal((await fetch(`${url}api/meetings/%zz`)).status, 404);
+  });
+
+  it("serves the portal and accepts a teammate save from its own page (UN-284)", async () => {
+    const portal = await (await fetch(`${url}api/portal`)).json();
+    assert.equal(portal.teammates[0].alias, "John");
+    assert.ok(Array.isArray(portal.customize.skills));
+    assert.equal(portal.settings.storage.meetings, 1);
+    const saved = await fetch(`${url}api/teammates`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ alias: "Eric", role: "financial analyst", tools: ["write_rows"] }),
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(
+      (await saved.json()).teammates.map((t) => t.alias),
+      ["John", "Eric"],
+    );
+    // Other POSTs are still refused: the server is read-only outside the portal.
+    assert.equal((await fetch(`${url}api/meetings`, { method: "POST" })).status, 405);
+  });
 
   it("serves the app shell and refuses paths outside the app folder", async () => {
     const index = await fetch(url);

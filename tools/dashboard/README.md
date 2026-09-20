@@ -23,5 +23,21 @@ Then open <http://127.0.0.1:43129/> for real meeting records (read from
 | `app/views.mjs`     | Pure functions that turn a meeting record into HTML. No DOM, no fetch, so Node tests can run them.                                         |
 | `app/mock-data.mjs` | Placeholder records shaped exactly like the helper's `record.json`, so real data drops in without changing the views.                      |
 | `app/styles.css`    | The look: dark, quiet, text-first; one accent colour; humans blue, teammates green.                                                        |
+| `app/portal.mjs`    | Pure page functions for Teammates, Customize, and Settings (the portal).                                                                   |
+| `store.mjs`         | Portal data on disk: teammates (`.local/dashboard/teammates.json`), the tool catalogue, provider presence, storage totals, trash moves.    |
+| `api-portal.mjs`    | The only writes the server accepts: JSON POSTs from the dashboard's own pages to save or remove a teammate, or move a meeting to trash.    |
 
-Tests: `node --test tests/dashboard-views.test.mjs tests/dashboard-server.test.mjs`.
+Tests: `node --test tests/dashboard-views.test.mjs tests/dashboard-server.test.mjs tests/dashboard-portal.test.mjs`.
+
+Things worth knowing:
+
+- Keys are never read, only checked for presence (the file exists and is not
+  empty), so no secret can reach the page.
+- Nothing is deleted. "Remove" moves a meeting folder to `.local/meetings-trash/`;
+  empty that folder yourself when you are sure.
+- Writes are refused unless they come from the dashboard's own origin, and the
+  whole server answers only to `127.0.0.1` / `localhost` hosts.
+- Removing a teammate appends it to `.local/dashboard/teammates.json.removed.jsonl`
+  first, so nothing is lost; John is built in and cannot be removed or renamed.
+- Every teammate has a stable `id` (John is `tm-john`); the next milestone uses
+  it to say which teammate joins which meeting, so renaming keeps history.

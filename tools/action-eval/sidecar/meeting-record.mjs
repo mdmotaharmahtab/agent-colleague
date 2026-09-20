@@ -12,7 +12,14 @@
 // The recorder never throws into the controller: every write is wrapped, and a
 // failure is remembered in `failures` and surfaced in the record.
 
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 
 export const MEETING_RECORD_SCHEMA_VERSION = 1;
@@ -27,6 +34,8 @@ const MAX_PROVIDER_SEGMENTS = 40_000;
 const MAX_EVENT_LINE_BYTES = 64 * 1024;
 const DEFAULT_FLUSH_INTERVAL_MS = 2000;
 const PROVIDER_FILL_WINDOW_MS = 4000;
+// How many recent caption lines a refined caption may reach back over.
+const CAPTION_REFINE_LOOKBACK = 8;
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -223,10 +232,13 @@ export function createMeetingRecorder({
   if (typeof sessionId !== "string" || !sessionId) throw new TypeError("sessionId is required");
   const startedAt = Number.isFinite(startedAtMs) ? startedAtMs : now();
   const code = MEETING_CODE_RE.test(meetingCode || "") ? meetingCode : null;
-  const directoryName = `${compactIso(startedAt)}-${code || "no-meeting"}-${safeDirectoryPart(runId).slice(-24)}`;
-  const directory = resolve(projectRoot, root, directoryName);
-  const eventsPath = join(directory, "events.jsonl");
-  const recordPath = join(directory, "record.json");
+  const baseDirectoryName = `${compactIso(startedAt)}-${code || "no-meeting"}-${safeDirectoryPart(runId).slice(-24)}`;
+  // `let`: when another session already owns this name the recorder falls back
+  // to a suffixed directory instead of silently recording nothing (review R7).
+  let directoryName = baseDirectoryName;
+  let directory = resolve(projectRoot, root, directoryName);
+  let eventsPath = join(directory, "events.jsonl");
+  let recordPath = join(directory, "record.json");
   const failures = [];
   const captions = [];
   const providerSegments = [];
@@ -267,9 +279,14 @@ export function createMeetingRecorder({
   }
 
   function header(status = "recording") {
+    const writtenAtMs = now();
     return {
       schemaVersion: MEETING_RECORD_SCHEMA_VERSION,
       status,
+      // When this file was last written; a "recording" record that stops being
+      // rewritten is a helper that died mid-meeting (review R12).
+      updatedAt: new Date(writtenAtMs).toISOString(),
+      updatedAtMs: writtenAtMs,
       meeting: {
         code,
         // The calendar day the meeting really happened, in this machine's local time.
@@ -304,13 +321,35 @@ export function createMeetingRecorder({
     if (ready) return true;
     return (
       guard("create", () => {
-        mkdirSync(directory, { recursive: true });
-        writeFileSync(recordPath, `${JSON.stringify(header(), null, 2)}\n`, { flag: "wx" });
+        for (let attempt = 0; ; attempt++) {
+          mkdirSync(directory, { recursive: true });
+          try {
+            writeFileSync(recordPath, `${JSON.stringify(header(), null, 2)}\n`, { flag: "wx" });
+            break;
+          } catch (error) {
+            // Another session already owns this directory name: take the next
+            // suffix rather than recording nothing (review R7).
+            if (error?.code !== "EEXIST" || attempt >= 3) throw error;
+            directoryName = `${baseDirectoryName}-${attempt + 1}`;
+            directory = resolve(projectRoot, root, directoryName);
+            eventsPath = join(directory, "events.jsonl");
+            recordPath = join(directory, "record.json");
+          }
+        }
         writeFileSync(eventsPath, "", { flag: "a" });
         ready = true;
         return true;
       }) === true
     );
+  }
+
+  // Readers (the dashboard) may open record.json at any moment; write the new
+  // version beside it and rename so they never see a half-written file (R6).
+  function writeRecordFile(record) {
+    const temporary = `${recordPath}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`);
+    renameSync(temporary, recordPath);
+    return true;
   }
 
   function scheduleFlush() {
@@ -324,13 +363,10 @@ export function createMeetingRecorder({
       } catch {
         value = null;
       }
-      guard("flush", () => {
-        writeFileSync(
-          recordPath,
-          `${JSON.stringify(buildRecord({ snapshot: value, status: "recording" }), null, 2)}\n`,
-        );
-        return true;
-      });
+      // A session may have heard speech before any envelope created the
+      // directory; make sure it exists before the first live flush.
+      if (!ensureReady()) return;
+      guard("flush", () => writeRecordFile(buildRecord({ snapshot: value, status: "recording" })));
     }, flushIntervalMs);
     if (typeof flushTimer.unref === "function") flushTimer.unref();
   }
@@ -374,28 +410,53 @@ export function createMeetingRecorder({
     return appendJsonl({ kind: "inbound", atMs: now(), type, message: rest });
   }
 
+  // Meet refines a caption in place while the person keeps talking ("Now
+  // that's" → "Now that's off the March deck."), and the page may resend the
+  // refined line after other people have spoken. Find the recent line of the
+  // same speaker that this one refines, if any (review R1).
+  function findRefinedCaption(line) {
+    // Meet also re-punctuates as it refines ("Now!" → "Now that's off." →
+    // "Now that's off the March deck"), so compare words, not characters
+    // (seen live in a test meeting: 83 growth steps of one line).
+    const words = normalizeWords(line.text);
+    if (!words) return null;
+    const stop = Math.max(0, captions.length - CAPTION_REFINE_LOOKBACK);
+    let sameSpeakerSeen = 0;
+    for (let index = captions.length - 1; index >= stop; index--) {
+      const candidate = captions[index];
+      if (candidate.speaker !== line.speaker) continue;
+      sameSpeakerSeen += 1;
+      const known = normalizeWords(candidate.text);
+      const extendsKnown = words.startsWith(known);
+      const shortensKnown = known.startsWith(words);
+      // The speaker's latest line: any prefix relation is a refinement. An
+      // older line of theirs: only a longer version counts, because a short
+      // new line that merely starts the same way is a new utterance.
+      if (extendsKnown || (sameSpeakerSeen === 1 && shortensKnown)) return candidate;
+    }
+    return null;
+  }
+
   function appendCaptions(lines) {
     if (!Array.isArray(lines) || !lines.length) return 0;
-    let accepted = 0;
+    const acceptedLines = [];
     for (const line of lines) {
-      const previous = captions[captions.length - 1];
-      if (previous && previous.speaker === line.speaker) {
-        if (previous.text === line.text) continue;
-        // Meet refines a caption while the person keeps talking ("Now that's",
-        // "Now that's off the March deck."). Keep the longer version in place.
-        if (line.text.startsWith(previous.text) || previous.text.startsWith(line.text)) {
-          if (line.text.length > previous.text.length) previous.text = line.text;
-          accepted += 1;
-          continue;
-        }
+      const refined = findRefinedCaption(line);
+      if (refined) {
+        // Keep the longer version in place; a repeat or a shorter echo adds nothing.
+        if (line.text.length <= refined.text.length) continue;
+        refined.text = line.text;
+        acceptedLines.push({ ...line });
+        continue;
       }
       if (captionCount >= MAX_CAPTIONS_TOTAL) break;
       captions.push({ ...line });
       captionCount += 1;
-      accepted += 1;
+      acceptedLines.push({ ...line });
     }
-    if (accepted) appendJsonl({ kind: "captions", atMs: now(), lines: lines.slice(0, accepted) });
-    return accepted;
+    // Log exactly the lines that changed the transcript (review R2).
+    if (acceptedLines.length) appendJsonl({ kind: "captions", atMs: now(), lines: acceptedLines });
+    return acceptedLines.length;
   }
 
   function appendProviderTranscript(segment) {
@@ -454,10 +515,28 @@ export function createMeetingRecorder({
       }
     }
     if (current) lines.push(current);
+    // A "completed" transcript that lands after the 2 s gap repeats the text
+    // already assembled from deltas; keep one copy, the longer (review R8).
+    const distinct = [];
+    for (const line of lines) {
+      const previous = distinct[distinct.length - 1];
+      const previousText = previous?.text.trim() ?? null;
+      const text = line.text.trim();
+      if (
+        previous &&
+        (previousText === text || text.startsWith(previousText) || previousText.startsWith(text))
+      ) {
+        if (text.length > previousText.length) previous.text = line.text;
+        previous.lastAtMs = line.lastAtMs;
+        previous.isFinal ||= line.isFinal;
+        continue;
+      }
+      distinct.push(line);
+    }
     // Spread each chunk's sentences across its time span so the order is kept
     // and each line has a plausible moment.
     const out = [];
-    for (const { lastAtMs, ...line } of lines) {
+    for (const { lastAtMs, ...line } of distinct) {
       const sentences = splitIntoSentences(line.text);
       const span = Math.max(0, lastAtMs - line.atMs);
       sentences.forEach((sentence, index) => {
@@ -590,7 +669,7 @@ export function createMeetingRecorder({
       drain,
       endedAtMs: now(),
     });
-    guard("finalize", () => writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`));
+    guard("finalize", () => writeRecordFile(record));
     return record;
   }
 
@@ -605,8 +684,12 @@ export function createMeetingRecorder({
   }
 
   return Object.freeze({
-    directory,
-    directoryName,
+    get directory() {
+      return directory;
+    },
+    get directoryName() {
+      return directoryName;
+    },
     appendEvent,
     appendInbound,
     appendCaptions,
@@ -645,14 +728,17 @@ export function listMeetingRecords({
   return records;
 }
 
+/** A meeting directory name the dashboard may open: one path segment, never dots only (review R10). */
+export function isSafeDirectoryName(name) {
+  return typeof name === "string" && /^[A-Za-z0-9._-]{1,120}$/.test(name) && !/^\.+$/.test(name);
+}
+
 export function readMeetingRecord({
   root = DEFAULT_MEETING_RECORD_ROOT,
   projectRoot = process.cwd(),
   directoryName,
 }) {
-  if (typeof directoryName !== "string" || !/^[A-Za-z0-9._-]{1,120}$/.test(directoryName)) {
-    return null;
-  }
+  if (!isSafeDirectoryName(directoryName)) return null;
   try {
     const text = readFileSync(resolve(projectRoot, root, directoryName, "record.json"), "utf8");
     const value = JSON.parse(text);

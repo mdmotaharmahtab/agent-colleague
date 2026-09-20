@@ -1,4 +1,4 @@
-/* global document, window, location, fetch, EventSource, URLSearchParams, setInterval, clearInterval */
+/* global document, window, location, fetch, FormData, EventSource, URLSearchParams, setInterval, clearInterval */
 // UsefulNote dashboard: the small program that runs in the browser.
 //
 // How to read this file:
@@ -15,17 +15,23 @@
 // Nothing here talks to Google Meet or to any AI provider; it only reads
 // records the helper program wrote.
 
+import { renderCustomizePage, renderSettingsPage, renderTeammatesPage } from "./portal.mjs";
 import {
   renderArtifactsPage,
-  renderCustomize,
   renderLibrary,
   renderMeeting,
   renderMeetingPanel,
-  renderSettings,
   renderSidebar,
-  renderTeammates,
   normalizeRecord,
 } from "./views.mjs";
+
+// What the portal pages show when the helper has not answered yet.
+const EMPTY_PORTAL = {
+  teammates: [],
+  catalogue: [],
+  customize: { skills: [], connectors: [], plugins: [] },
+  settings: { providers: [], storage: {}, account: {} },
+};
 
 const params = new URLSearchParams(location.search);
 const MOCK = params.get("mock") === "1";
@@ -33,12 +39,15 @@ const MOCK = params.get("mock") === "1";
 const state = {
   records: [],
   teammates: [],
-  customize: { skills: [], connectors: [], plugins: [] },
-  settings: { providers: [], storage: {} },
+  portal: null, // teammates, tool catalogue, customize rows, settings (from /api/portal)
+  portalError: null, // why the portal could not be refreshed, shown on portal pages only
+  formErrors: [], // plain messages from the last teammate save attempt
+  customizeQuery: "",
   filters: {},
   teammateOnly: false,
   collapsedDays: new Set(),
   live: null, // EventSource for the open live meeting
+  liveDirectory: null, // which meeting that stream follows
   error: null,
 };
 
@@ -53,20 +62,8 @@ async function load() {
   if (MOCK) {
     const mock = await import("./mock-data.mjs");
     state.records = mock.MOCK_MEETINGS;
-    state.teammates = mock.MOCK_TEAMMATES;
-    state.customize = mock.MOCK_CUSTOMIZE;
-    state.settings = {
-      providers: [
-        {
-          name: "OpenAI (live route)",
-          configured: true,
-          model: "gpt-live-1 + gpt-5.5 + gpt-5.6-sol",
-        },
-        { name: "Gemini", configured: false, model: "gemini-3.1-flash-live-preview" },
-        { name: "AssemblyAI", configured: false },
-      ],
-      storage: { root: ".local/meetings/", retention: "Forever" },
-    };
+    state.portal = mock.MOCK_PORTAL;
+    state.teammates = mock.MOCK_PORTAL.teammates;
     return;
   }
   try {
@@ -74,12 +71,44 @@ async function load() {
     if (!response.ok) throw new Error(`meetings API answered ${response.status}`);
     const payload = await response.json();
     state.records = (Array.isArray(payload.meetings) ? payload.meetings : []).map(normalizeRecord);
-    state.teammates = Array.isArray(payload.teammates) ? payload.teammates : [];
-    state.settings = payload.settings || state.settings;
-    state.customize = payload.customize || state.customize;
     state.error = null;
   } catch (error) {
     state.error = String(error?.message || error);
+    return;
+  }
+  // A portal hiccup must not blank the meetings view (review R8): keep the last
+  // portal we had and remember the problem for the portal pages only.
+  try {
+    await loadPortal();
+    state.portalError = null;
+  } catch (error) {
+    state.portalError = String(error?.message || error);
+  }
+}
+
+// The portal (teammates, tools, providers, storage) is small and cheap, so it
+// is fetched whole and replaced whole after every change.
+async function loadPortal() {
+  if (MOCK) return;
+  const response = await fetch("/api/portal", { headers: { accept: "application/json" } });
+  if (!response.ok) throw new Error(`portal API answered ${response.status}`);
+  state.portal = await response.json();
+  state.teammates = Array.isArray(state.portal.teammates) ? state.portal.teammates : [];
+}
+
+// A JSON POST to the helper; answers { ok, errors } the same way for every call.
+async function postJson(path, body) {
+  if (MOCK) return { ok: false, errors: ["Mock mode: changes are not saved."] };
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    const payload = await response.json().catch(() => ({}));
+    return { ok: response.ok && payload.ok !== false, errors: payload.errors || [], payload };
+  } catch (error) {
+    return { ok: false, errors: [String(error?.message || error)] };
   }
 }
 
@@ -91,6 +120,12 @@ function route() {
 
 function findRecord(directoryName) {
   return state.records.find((record) => record.directoryName === directoryName) || null;
+}
+
+function portalNotice() {
+  if (!state.portalError) return "";
+  const text = String(state.portalError).replace(/[<>&"]/g, "");
+  return `<div class="placeholder-note">Showing the last known teammates and settings: the helper did not answer just now (${text}). Reload to try again.</div>`;
 }
 
 function render() {
@@ -122,15 +157,30 @@ function render() {
   }
   stopFollowing();
   if (page === "artifacts") el.main.innerHTML = renderArtifactsPage(state.records);
-  else if (page === "teammates")
-    el.main.innerHTML = renderTeammates(state.teammates, state.records);
-  else if (page === "customize")
-    el.main.innerHTML = renderCustomize(state.customize, {
-      tab: id || "skills",
-      scope: sub || "yours",
-    });
-  else if (page === "settings") el.main.innerHTML = renderSettings(state.settings);
-  else {
+  else if (page === "teammates") {
+    // #/teammates, #/teammates/new/edit, #/teammates/<alias>/edit
+    const portal = state.portal || EMPTY_PORTAL;
+    el.main.innerHTML =
+      portalNotice() +
+      renderTeammatesPage({
+        teammates: portal.teammates,
+        catalogue: portal.catalogue,
+        editing: sub === "edit" && id ? id : null,
+        errors: state.formErrors,
+      });
+  } else if (page === "customize") {
+    const portal = state.portal || EMPTY_PORTAL;
+    el.main.innerHTML =
+      portalNotice() +
+      renderCustomizePage(portal.customize, {
+        tab: id || "skills",
+        scope: sub || "yours",
+        query: state.customizeQuery,
+      });
+  } else if (page === "settings") {
+    const portal = state.portal || EMPTY_PORTAL;
+    el.main.innerHTML = portalNotice() + renderSettingsPage(portal.settings, state.records);
+  } else {
     el.main.innerHTML = renderLibrary({ records: state.records, filters: state.filters });
     for (const day of el.main.querySelectorAll(".day")) {
       if (state.collapsedDays.has(day.dataset.day)) day.classList.add("collapsed");
@@ -144,8 +194,18 @@ function render() {
 // a new caption line every few seconds so the live look can be checked.
 let mockLiveTimer = null;
 function followLive(record) {
+  // Already following this meeting: keep the open stream. Reopening on every
+  // redraw (each notice, each keystroke) tore it down and rebuilt it (review R11).
+  if (
+    record.status === "recording" &&
+    state.liveDirectory === record.directoryName &&
+    (state.live || mockLiveTimer)
+  ) {
+    return;
+  }
   stopFollowing();
   if (record.status !== "recording") return;
+  state.liveDirectory = record.directoryName;
   if (MOCK) {
     let n = 0;
     const speakers = ["Maya", "Priya", "Eli"];
@@ -186,6 +246,7 @@ function followLive(record) {
 }
 
 function stopFollowing() {
+  state.liveDirectory = null;
   if (state.live) {
     state.live.close();
     state.live = null;
@@ -234,7 +295,72 @@ el.main.addEventListener("input", (event) => {
   }
 });
 
-window.addEventListener("hashchange", render);
+// Portal actions: save a teammate, remove a teammate, remove a meeting record.
+el.main.addEventListener("submit", async (event) => {
+  const form = event.target.closest("form[data-form='teammate']");
+  if (!form) return;
+  event.preventDefault();
+  const data = new FormData(form);
+  const result = await postJson("/api/teammates", {
+    previousAlias: form.dataset.previousAlias || undefined,
+    alias: data.get("alias"),
+    role: data.get("role"),
+    description: data.get("description"),
+    color: data.get("color"),
+    tools: data.getAll("tools"),
+  });
+  if (!result.ok) {
+    state.formErrors = result.errors.length ? result.errors : ["Could not save."];
+    render();
+    return;
+  }
+  state.formErrors = [];
+  await loadPortal().catch(() => {});
+  location.hash = "#/teammates";
+  render();
+});
+el.main.addEventListener("click", async (event) => {
+  const action = event.target.closest("[data-action]");
+  if (!action) return;
+  if (action.dataset.action === "remove-teammate") {
+    const alias = action.dataset.alias;
+    if (!window.confirm(`Remove teammate ${alias}? Meeting records that mention them stay.`))
+      return;
+    const result = await postJson(`/api/teammates/${encodeURIComponent(alias)}/remove`, {});
+    state.formErrors = result.ok ? [] : result.errors;
+    await loadPortal().catch(() => {});
+    render();
+  } else if (action.dataset.action === "remove-meeting") {
+    const directory = action.dataset.directory;
+    if (
+      !window.confirm(
+        "Remove this meeting from the library? Its files move to the trash folder; nothing is deleted.",
+      )
+    )
+      return;
+    const result = await postJson(`/api/meetings/${encodeURIComponent(directory)}/remove`, {});
+    if (!result.ok) window.alert(result.errors.join("\n") || "Could not remove the meeting.");
+    await load();
+    render();
+  }
+});
+el.main.addEventListener("input", (event) => {
+  const search = event.target.closest("[data-role='customize-search']");
+  if (!search) return;
+  state.customizeQuery = search.value;
+  const caret = search.selectionStart;
+  render();
+  const again = el.main.querySelector("[data-role='customize-search']");
+  if (again) {
+    again.focus();
+    again.setSelectionRange(caret, caret);
+  }
+});
+
+window.addEventListener("hashchange", () => {
+  state.formErrors = [];
+  render();
+});
 await load();
 render();
 if (!MOCK) {

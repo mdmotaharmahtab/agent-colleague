@@ -45,8 +45,49 @@ function portablePath(value) {
   return value.split(sep).join("/");
 }
 
+// Kept free of imports on purpose: this
+// module is copied on its own into isolated fixtures, and it must keep working with
+// no dependency beyond Node built-ins.
+const BINARY_SOURCE_EXTENSION_RE = /\.(?:png|jpe?g|gif|webp|ico|bmp|woff2?|ttf|otf|wasm|bin)$/i;
+
+function isBinarySourcePath(path) {
+  return BINARY_SOURCE_EXTENSION_RE.test(String(path || ""));
+}
+
+/**
+ * Collapse CRLF and lone CR to LF. CR and LF never appear inside a multi-byte UTF-8
+ * sequence, so operating on bytes is safe for any UTF-8 text.
+ */
+function normalizeLineEndings(bytes) {
+  if (!bytes.includes(0x0d)) return bytes;
+  const out = Buffer.allocUnsafe(bytes.length);
+  let length = 0;
+  for (let index = 0; index < bytes.length; index += 1) {
+    const byte = bytes[index];
+    if (byte === 0x0d) {
+      // CRLF: drop the CR and let the following LF be copied normally.
+      if (bytes[index + 1] === 0x0a) continue;
+      out[length] = 0x0a;
+      length += 1;
+      continue;
+    }
+    out[length] = byte;
+    length += 1;
+  }
+  return out.subarray(0, length);
+}
+
+/**
+ * A Windows checkout stores these sources with CRLF and a Linux checkout with LF,
+ * so the marker must be computed over line-ending-independent bytes; otherwise the
+ * same sources produce two different markers and the extension believes it changed.
+ * Binary sources (the icons) stay byte-exact.
+ */
 export function normalizeMarkerBytes(bytes, sourcePath = "source") {
-  const text = Buffer.from(bytes).toString("utf8");
+  const sourceBytes = isBinarySourcePath(sourcePath)
+    ? Buffer.from(bytes)
+    : normalizeLineEndings(Buffer.from(bytes));
+  const text = sourceBytes.toString("utf8");
   const markers = [...text.matchAll(SOURCE_MARKER_LITERAL_RE)].map((match) => match[2] || match[3]);
   if (markers.length > 1) {
     throw new Error(`${sourcePath}: expected at most one SOURCE_MARKER literal`);
@@ -60,7 +101,7 @@ export function normalizeMarkerBytes(bytes, sourcePath = "source") {
             ),
             "utf8",
           )
-        : Buffer.from(bytes),
+        : sourceBytes,
     embeddedMarker: markers.length === 1 ? `sha256:${markers[0]}` : null,
   };
 }
@@ -87,7 +128,7 @@ export function inspectExtensionReloadMarker(projectRoot) {
   }));
   const result = markerFromEntries(entries);
   return {
-    algorithm: "sha256-framed-normalized-source-marker-v1",
+    algorithm: "sha256-framed-line-ending-independent-source-marker-v2",
     sourceFiles: SOURCE_MARKER_FILES,
     ...result,
     matches:

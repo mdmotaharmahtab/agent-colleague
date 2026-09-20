@@ -9,16 +9,18 @@
 // it is a small helper for one job. No writes, no secrets, no network beyond
 // loopback.
 
-import { createReadStream, existsSync, statSync, watch } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync, watch } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
   DEFAULT_MEETING_RECORD_ROOT,
+  isSafeDirectoryName,
   listMeetingRecords,
   readMeetingRecord,
 } from "../action-eval/sidecar/meeting-record.mjs";
+import { handlePortalRequest, safeDecode } from "./api-portal.mjs";
 
 export const DASHBOARD_HOST = "127.0.0.1";
 export const DASHBOARD_PORT = 43129;
@@ -34,9 +36,23 @@ const CONTENT_TYPES = Object.freeze({
   ".svg": "image/svg+xml",
   ".png": "image/png",
 });
-const DIRECTORY_NAME_RE = /^[A-Za-z0-9._-]{1,120}$/;
+// Only the machine's own browser may read meeting records: a web page that
+// rebinds its hostname to 127.0.0.1 arrives with its own Host header (review R10).
+const ALLOWED_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
 
-/** Teammates known today: derived from records until UN-284 adds a store. */
+/** The plugin's version from its manifest, for the Plugins tab. Never throws. */
+function readExtensionVersion(projectRoot) {
+  try {
+    const manifest = JSON.parse(
+      readFileSync(join(projectRoot, "extension", "manifest.json"), "utf8"),
+    );
+    return typeof manifest.version === "string" ? manifest.version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Teammates seen in records (the Teammates page itself reads the portal store). */
 export function teammatesFromRecords(records) {
   const byAlias = new Map();
   for (const record of records) {
@@ -132,32 +148,55 @@ export function createDashboardServer({
   settings = null,
 } = {}) {
   const options = { root, projectRoot };
-  const server = createServer((request, response) => {
+  void settings;
+  async function handle(request, response) {
     const url = new URL(request.url || "/", `http://${DASHBOARD_HOST}`);
     const pathname = url.pathname;
+    if (!ALLOWED_HOST_RE.test(String(request.headers.host || ""))) {
+      response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      return response.end("The dashboard answers only to this machine's own browser.\n");
+    }
+    // Portal pages (UN-284): teammates, customize, settings. The only writes
+    // this server accepts live there, as JSON POSTs from its own pages.
+    const handled = await handlePortalRequest(request, response, {
+      pathname,
+      projectRoot,
+      meetingsRoot: root,
+      records: () => listMeetingRecords(options),
+      // Read per request so a plugin update shows without a restart (R20).
+      extensionVersion: readExtensionVersion(projectRoot),
+    });
+    if (handled) return undefined;
     if (request.method !== "GET") {
       response.writeHead(405, { allow: "GET" });
       return response.end();
     }
     if (pathname === "/api/meetings") {
       const meetings = listMeetingRecords(options);
-      return json(response, 200, {
-        meetings,
-        teammates: teammatesFromRecords(meetings),
-        settings: settings || { providers: [], storage: { root, retention: "Forever" } },
-        customize: { skills: [], connectors: [], plugins: [] },
-      });
+      return json(response, 200, { meetings, teammates: teammatesFromRecords(meetings) });
     }
     const match = pathname.match(/^\/api\/meetings\/([^/]+)(\/events)?$/);
     if (match) {
-      const directoryName = decodeURIComponent(match[1]);
-      if (!DIRECTORY_NAME_RE.test(directoryName)) return notFound(response);
+      const directoryName = safeDecode(match[1]);
+      if (directoryName === null || !isSafeDirectoryName(directoryName)) return notFound(response);
       if (match[2]) return streamEvents(directoryName, options, response);
       const record = readMeetingRecord({ ...options, directoryName });
       return record ? json(response, 200, { directoryName, ...record }) : notFound(response);
     }
     if (pathname.startsWith("/api/")) return notFound(response);
     return serveStatic(pathname, response);
+  }
+  // The dashboard rides inside the helper program: a bad request must never
+  // become an unhandled rejection that takes John's session down with it (R1).
+  const server = createServer((request, response) => {
+    handle(request, response).catch((error) => {
+      if (!response.headersSent) {
+        response.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+      }
+      response.end(
+        `${JSON.stringify({ ok: false, errors: [String(error?.code || error?.name || "error")] })}\n`,
+      );
+    });
   });
   return server;
 }

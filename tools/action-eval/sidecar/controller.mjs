@@ -3556,7 +3556,10 @@ export function createSessionController(options = {}) {
       else if (common.type === "captions") {
         // Meet caption lines (who said what) relayed by the extension for the
         // meeting record; the model never sees them, so they are never a prompt.
-        requireActiveIdentity(message);
+        // Accepted for the whole recorded session, including while the session
+        // is still starting: the first batch after Start used to be refused as
+        // "not active" and lost (review R3).
+        requireActiveIdentity(message, { allowClosed: true });
         let lines;
         try {
           lines = normalizeCaptionLines(message.lines);

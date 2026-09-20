@@ -376,57 +376,145 @@ export const MOCK_MEETINGS = [
   }),
 ];
 
-export const MOCK_CUSTOMIZE = {
-  skills: [
-    {
-      name: "spreadsheet-tracker",
-      by: "UsefulNote",
-      desc: "Keep a running tracker of decisions and figures as they are said; confirm each save.",
-      users: 3,
-      added: true,
-    },
-    {
-      name: "project-search",
-      by: "UsefulNote",
-      desc: "Find files and lines in the approved project folder, read-only.",
-      users: 3,
-      added: true,
-    },
-    {
-      name: "meeting-summary",
-      by: "UsefulNote",
-      desc: "Draft a grounded recap from the transcript when asked. (placeholder)",
-      users: 0,
-    },
+// Portal (UN-284) sample data: the same shape the helper returns from /api/portal.
+const MOCK_CATALOGUE = [
+  {
+    id: "create_workbook",
+    name: "create workbook",
+    description: "Create an Excel workbook in the outputs folder.",
+    by: "UsefulNote",
+    added: true,
+  },
+  {
+    id: "write_rows",
+    name: "write rows",
+    description: "Append rows to a sheet and confirm what was saved.",
+    by: "UsefulNote",
+    added: true,
+  },
+  {
+    id: "read_range",
+    name: "read range",
+    description: "Read a range back from a workbook to check it.",
+    by: "UsefulNote",
+    added: true,
+  },
+  {
+    id: "list_workbooks",
+    name: "list workbooks",
+    description: "List the workbooks a meeting has produced.",
+    by: "UsefulNote",
+    added: true,
+  },
+  {
+    id: "search_project_files",
+    name: "search project files",
+    description: "Find files and lines in the approved project folder, read-only.",
+    by: "UsefulNote",
+    added: true,
+  },
+  {
+    id: "create_meeting_summary",
+    name: "create meeting summary",
+    description: "Draft a grounded recap: decisions, actions, open items.",
+    by: "UsefulNote",
+    added: false,
+  },
+  {
+    id: "upsert_action_item",
+    name: "upsert action item",
+    description: "Keep one action item with an owner and a due date.",
+    by: "UsefulNote",
+    added: false,
+  },
+  {
+    id: "create_jira_ticket",
+    name: "create jira ticket",
+    description: "Draft a ticket for the tracker (not yet connected).",
+    by: "UsefulNote",
+    added: false,
+  },
+];
+
+export const MOCK_PORTAL = {
+  teammates: [
+    { ...MOCK_TEAMMATES[0], color: "green", builtIn: true },
+    { ...MOCK_TEAMMATES[1], color: "amber", builtIn: false },
   ],
-  connectors: [
-    {
-      name: "Google Meet",
-      by: "UsefulNote",
-      desc: "Listen and speak in Meet through the extension.",
-      users: 3,
-      added: true,
+  catalogue: MOCK_CATALOGUE,
+  customize: {
+    skills: MOCK_CATALOGUE.map((tool) => ({
+      ...tool,
+      users: tool.added ? 3 : 0,
+      used: tool.added,
+    })),
+    connectors: [
+      {
+        id: "google-meet",
+        name: "Google Meet",
+        by: "Google",
+        description: "The meeting itself: captions in, chat out, through the browser plugin.",
+        configured: true,
+        added: true,
+        routes: [],
+      },
+      {
+        id: "openai",
+        name: "OpenAI",
+        by: "OpenAI",
+        description: "Live speech in and out, John's reasoning, and the safe-local tools route.",
+        configured: true,
+        added: true,
+        routes: [
+          "openai-live-delegated",
+          "openai-realtime-direct",
+          "openai-live-transcribe-cascade",
+        ],
+      },
+      {
+        id: "assemblyai",
+        name: "AssemblyAI",
+        by: "AssemblyAI",
+        description: "Alternative transcription route (uses OpenAI for reasoning).",
+        configured: false,
+        added: false,
+        routes: ["assemblyai-cascade"],
+      },
+      {
+        id: "gemini",
+        name: "Google Gemini",
+        by: "Google",
+        description: "Alternative live route.",
+        configured: false,
+        added: false,
+        routes: ["gemini-live-direct"],
+      },
+    ],
+    plugins: [
+      {
+        id: "usefulnote-chrome",
+        name: "UsefulNote for Chrome",
+        by: "UsefulNote",
+        description: "Joins the meeting in your own browser, listens, and posts as John.",
+        version: "0.1.0",
+        added: true,
+      },
+    ],
+  },
+  settings: {
+    providers: [
+      { id: "openai", name: "OpenAI", configured: true },
+      { id: "assemblyai", name: "AssemblyAI", configured: false },
+      { id: "gemini", name: "Google Gemini", configured: false },
+    ],
+    storage: {
+      root: ".local/meetings",
+      trashRoot: ".local/meetings-trash",
+      meetings: 3,
+      trashed: 0,
+      bytes: 412_000,
+      retention: "Forever (until you remove a meeting)",
     },
-    {
-      name: "Jira",
-      by: "placeholder",
-      desc: "Create and update tickets from the meeting. Arrives with the tool ecosystem milestone.",
-      users: 0,
-    },
-    {
-      name: "Slack",
-      by: "placeholder",
-      desc: "Post recaps and follow-ups to a channel.",
-      users: 0,
-    },
-  ],
-  plugins: [
-    {
-      name: "Excel workbook toolset",
-      by: "UsefulNote",
-      desc: "create_workbook, write_rows, read_range, list_workbooks with verified receipts.",
-      users: 3,
-      added: true,
-    },
-  ],
+    account: { mode: "local", label: "Local workspace on this machine", signedIn: false },
+  },
 };

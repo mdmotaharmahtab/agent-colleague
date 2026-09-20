@@ -653,3 +653,136 @@ code,
   color: var(--warn);
   font-size: 13px;
 }
+
+/* Portal pages (UN-284): teammates, customize, settings. */
+.form h3 {
+  margin: 18px 0 6px;
+  font-weight: 600;
+}
+.form input[type="text"],
+.form input:not([type]),
+.form textarea {
+  width: 100%;
+  max-width: 520px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2, transparent);
+  color: inherit;
+  font: inherit;
+}
+.form input[readonly] {
+  opacity: 0.7;
+}
+.form-errors {
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(224, 88, 88, 0.14);
+  color: var(--bad, #e05858);
+  font-size: 13px;
+}
+.teammate-form {
+  max-width: 960px;
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.tool-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  max-width: 100%;
+}
+.tool-pick {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.tool-pick.inert {
+  opacity: 0.75;
+}
+.tool-pick small {
+  color: var(--ink-mute);
+}
+.swatches {
+  display: flex;
+  gap: 8px;
+}
+.swatch-pick input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.swatch {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+.swatch-pick input:checked + .swatch {
+  border-color: var(--ink);
+}
+.swatch-green,
+.glyph.swatch-green {
+  background: #3fb57a;
+}
+.swatch-blue,
+.glyph.swatch-blue {
+  background: #4c8ee6;
+}
+.swatch-amber,
+.glyph.swatch-amber {
+  background: #e0a458;
+}
+.swatch-violet,
+.glyph.swatch-violet {
+  background: #9a6fe0;
+}
+.swatch-rose,
+.glyph.swatch-rose {
+  background: #e06c9a;
+}
+.swatch-teal,
+.glyph.swatch-teal {
+  background: #3fb5b0;
+}
+.glyph[class*="swatch-"] {
+  color: #0f1113;
+  font-weight: 700;
+}
+.list-row .actions {
+  display: flex;
+  gap: 6px;
+}
+.toolbar .divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+}
+.table {
+  width: 100%;
+  max-width: 760px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.table th,
+.table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.table th {
+  color: var(--ink-mute);
+  font-weight: 500;
+}
+.list-row.teammate-row {
+  grid-template-columns: 36px minmax(0, 1fr) 90px auto;
+}

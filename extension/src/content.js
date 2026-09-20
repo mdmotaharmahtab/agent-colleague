@@ -41,7 +41,7 @@
   const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
   const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "72ba714fa3e374e5f4f0b5f2e5910737c420e38d5b2350e6fa07c9bf0447082b";
+    "sha256:" + "d6413f0ce38d883ed1ace91d20f5652bd7f7700bc0ebd941a6c154147a413ca7";
   const DEV_RELOAD_MARKER = "usefulnote-dev-reload-v1";
   const DEV_RELOAD_DIRECTION_IN = "controller-to-content";
   const DEV_RELOAD_DIRECTION_OUT = "content-to-controller";
@@ -273,7 +273,13 @@
   }
 
   function setControlState(status) {
+    const previous = sttStatus;
     sttStatus = status;
+    // A new session starts: captions already on screen are pre-meeting talk
+    // and stay out of the meeting record (review R5).
+    if (status === "starting" && previous !== "starting" && previous !== "running") {
+      seedCaptionRelay();
+    }
     const toggle = document.getElementById(TOGGLE_ID);
     const engine = document.getElementById(ENGINE_ID);
     const taskKind = document.getElementById(TASK_KIND_ID);
@@ -1437,6 +1443,9 @@
 
   async function stopConfiguredStt() {
     if (!active || sttStatus === "stopping") return;
+    // The closing sentence must reach the meeting record before Stop (review R4).
+    await flushCaptionRelay();
+    if (!active || sttStatus === "stopping") return;
     const generation = ++uiGeneration;
     pendingSessionId = null;
     setControlState("stopping");
@@ -1900,9 +1909,36 @@
   // the helper keeps the longer version.
   const relayedCaptionTexts = [];
 
-  async function relayCommittedCaptions() {
+  // Mark every caption already on screen as sent, so a session that starts
+  // mid-conversation records only what is said from now on (review R5).
+  function seedCaptionRelay() {
+    if (captionRelayTimer !== null) {
+      clearTimeout(captionRelayTimer);
+      captionRelayTimer = null;
+    }
+    // Read what Meet shows right now, then mark all of it as already sent.
+    try {
+      processCaptions();
+    } catch {
+      // Best effort: an unreadable caption region just means nothing to seed.
+    }
+    relayedCaptionTexts.length = 0;
+    for (const line of merger.lines()) relayedCaptionTexts.push(line);
+  }
+
+  // Before Stop leaves the page, send everything still unsent, including the
+  // last line that is normally held back as possibly unfinished (review R4).
+  async function flushCaptionRelay() {
+    if (!captionRelayEligible()) return;
+    for (let attempt = 0; attempt < 10 && captionRelayInFlight; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    await relayCommittedCaptions({ includeLast: true });
+  }
+
+  async function relayCommittedCaptions({ includeLast = false } = {}) {
     if (captionRelayInFlight || !captionRelayEligible()) return;
-    const committed = merger.lines().slice(0, -1);
+    const committed = includeLast ? merger.lines() : merger.lines().slice(0, -1);
     const now = Date.now();
     const pending = [];
     for (let index = 0; index < committed.length && pending.length < CAPTION_RELAY_BATCH; index++) {

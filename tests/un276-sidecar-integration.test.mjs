@@ -385,9 +385,12 @@ describe("UN-276 safe-local sidecar integration", () => {
     ]);
     assert.equal(record.transcript.provider.length, 1);
     assert.equal(record.transcript.provider[0].text, "Base platform is one twenty a month.");
+    // The harness clock places the heard line within a few seconds of the
+    // caption, and captions win there (they carry the speaker), so the merged
+    // transcript shows the caption only; the provider text stays in `provider`.
     assert.deepEqual(
       record.transcript.merged.map((line) => line.source),
-      ["captions", "provider"],
+      ["captions"],
     );
     assert.deepEqual(
       record.transcript.teammateSpeech.map((line) => line.text),

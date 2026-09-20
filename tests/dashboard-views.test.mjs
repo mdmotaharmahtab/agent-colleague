@@ -7,13 +7,14 @@ import {
   applyFilters,
   buildActivity,
   esc,
+  formatDay,
   formatDuration,
   groupByDay,
+  normalizeRecord,
   offsetLabel,
   renderLibrary,
   renderMeeting,
   renderSidebar,
-  renderTeammates,
   summarizeTeammateWork,
 } from "../tools/dashboard/app/views.mjs";
 
@@ -23,6 +24,23 @@ describe("dashboard view helpers", () => {
       esc(`<img onerror="x"> & 'q'`),
       "&lt;img onerror=&quot;x&quot;&gt; &amp; &#39;q&#39;",
     );
+  });
+
+  it("labels a missing day and marks a stale live record as interrupted", () => {
+    assert.equal(formatDay(null), "Unknown day");
+    assert.equal(formatDay("not-a-date"), "Unknown day");
+    const stale = normalizeRecord({
+      status: "recording",
+      updatedAtMs: Date.now() - 5 * 60_000,
+      meeting: { code: "abc-defg-hij" },
+    });
+    assert.equal(stale.status, "interrupted");
+    const live = normalizeRecord({ status: "recording", updatedAtMs: Date.now() - 2_000 });
+    assert.equal(live.status, "recording");
+    // Older records without a write time keep their status.
+    assert.equal(normalizeRecord({ status: "recording" }).status, "recording");
+    assert.equal(normalizeRecord({}).meeting.code, null);
+    assert.deepEqual(normalizeRecord({}).transcript.merged, []);
   });
 
   it("formats durations and offsets in plain units", () => {
@@ -101,11 +119,5 @@ describe("dashboard pages", () => {
     assert.match(html, /Eric/);
     assert.match(html, /1 live/);
     assert.match(html, /nav-item active/);
-  });
-
-  it("renders the teammates page as a list keyed by alias", () => {
-    const html = renderTeammates(MOCK_TEAMMATES, MOCK_MEETINGS);
-    assert.match(html, /financial analyst/);
-    assert.match(html, /New teammate/);
   });
 });

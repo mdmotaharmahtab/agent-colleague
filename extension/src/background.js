@@ -448,7 +448,7 @@ const BRIDGE_STATES = new Set([
 const TERMINAL_BRIDGE_STATES = new Set(["complete", "error", "cleaned"]);
 const ACTIVE_AUDIO_CHECK_STATUSES = new Set(["starting", "running", "stopping"]);
 const SOURCE_MARKER =
-  "sha256:" + "72ba714fa3e374e5f4f0b5f2e5910737c420e38d5b2350e6fa07c9bf0447082b";
+  "sha256:" + "d6413f0ce38d883ed1ace91d20f5652bd7f7700bc0ebd941a6c154147a413ca7";
 const SOURCE_MARKER_RE = /^sha256:[a-f0-9]{64}$/;
 const DEV_RELOAD_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const DEV_RELOAD_ACTIVATION_TTL_MS = 8000;
