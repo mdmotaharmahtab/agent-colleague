@@ -1,0 +1,184 @@
+/* global process, console, Buffer, URL, setInterval, clearInterval */
+// The dashboard's web server. Runs on this machine only (127.0.0.1) and does
+// three things: serves the files under app/, answers a read-only JSON API over
+// the meeting records the helper wrote, and streams new events for a meeting
+// that is still recording (server-sent events, so the page updates live).
+//
+// How to read this file: `createDashboardServer` builds a Node http server;
+// `handle` looks at the URL and picks one of the three jobs; everything below
+// it is a small helper for one job. No writes, no secrets, no network beyond
+// loopback.
+
+import { createReadStream, existsSync, statSync, watch } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  DEFAULT_MEETING_RECORD_ROOT,
+  listMeetingRecords,
+  readMeetingRecord,
+} from "../action-eval/sidecar/meeting-record.mjs";
+
+export const DASHBOARD_HOST = "127.0.0.1";
+export const DASHBOARD_PORT = 43129;
+
+const APP_ROOT = resolve(fileURLToPath(new URL("./app/", import.meta.url)));
+const PROJECT_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const CONTENT_TYPES = Object.freeze({
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+});
+const DIRECTORY_NAME_RE = /^[A-Za-z0-9._-]{1,120}$/;
+
+/** Teammates known today: derived from records until UN-284 adds a store. */
+export function teammatesFromRecords(records) {
+  const byAlias = new Map();
+  for (const record of records) {
+    const alias = record.teammate?.alias;
+    if (!alias) continue;
+    const entry = byAlias.get(alias) || {
+      alias,
+      role: record.teammate.role || null,
+      description: "Joins your meetings, keeps the work honest, confirms each save.",
+      tools: [],
+      meetings: 0,
+    };
+    entry.meetings += 1;
+    for (const action of record.actions || []) {
+      if (action.name && !entry.tools.includes(action.name)) entry.tools.push(action.name);
+    }
+    byAlias.set(alias, entry);
+  }
+  return [...byAlias.values()];
+}
+
+function json(response, status, value) {
+  const body = JSON.stringify(value);
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(body),
+  });
+  response.end(body);
+}
+
+function notFound(response) {
+  response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+  response.end("Not found");
+}
+
+function serveStatic(pathname, response) {
+  const relative = pathname === "/" ? "/index.html" : pathname;
+  const target = normalize(join(APP_ROOT, relative));
+  if (!target.startsWith(APP_ROOT) || !existsSync(target) || !statSync(target).isFile()) {
+    return notFound(response);
+  }
+  response.writeHead(200, {
+    "content-type": CONTENT_TYPES[extname(target)] || "application/octet-stream",
+    "cache-control": "no-store",
+  });
+  createReadStream(target).pipe(response);
+}
+
+/**
+ * Stream "an event was appended" notices for one meeting. The page fetches the
+ * refreshed record on each notice, so the stream itself carries no content.
+ */
+function streamEvents(directoryName, options, response) {
+  const eventsPath = resolve(options.projectRoot, options.root, directoryName, "events.jsonl");
+  if (!existsSync(eventsPath)) return notFound(response);
+  response.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-store",
+    connection: "keep-alive",
+  });
+  response.write(`event: hello\ndata: ${JSON.stringify({ directoryName })}\n\n`);
+  let lastSize = statSync(eventsPath).size;
+  let watcher = null;
+  const tick = () => {
+    try {
+      const size = statSync(eventsPath).size;
+      if (size !== lastSize) {
+        lastSize = size;
+        response.write(`data: ${JSON.stringify({ size, at: Date.now() })}\n\n`);
+      }
+    } catch {
+      // The directory may be mid-write; the next tick retries.
+    }
+  };
+  try {
+    watcher = watch(eventsPath, tick);
+  } catch {
+    watcher = null;
+  }
+  const poll = setInterval(tick, 2000);
+  const keepAlive = setInterval(() => response.write(": keep-alive\n\n"), 15_000);
+  response.on("close", () => {
+    clearInterval(poll);
+    clearInterval(keepAlive);
+    watcher?.close();
+  });
+}
+
+export function createDashboardServer({
+  root = DEFAULT_MEETING_RECORD_ROOT,
+  projectRoot = PROJECT_ROOT,
+  settings = null,
+} = {}) {
+  const options = { root, projectRoot };
+  const server = createServer((request, response) => {
+    const url = new URL(request.url || "/", `http://${DASHBOARD_HOST}`);
+    const pathname = url.pathname;
+    if (request.method !== "GET") {
+      response.writeHead(405, { allow: "GET" });
+      return response.end();
+    }
+    if (pathname === "/api/meetings") {
+      const meetings = listMeetingRecords(options);
+      return json(response, 200, {
+        meetings,
+        teammates: teammatesFromRecords(meetings),
+        settings: settings || { providers: [], storage: { root, retention: "Forever" } },
+        customize: { skills: [], connectors: [], plugins: [] },
+      });
+    }
+    const match = pathname.match(/^\/api\/meetings\/([^/]+)(\/events)?$/);
+    if (match) {
+      const directoryName = decodeURIComponent(match[1]);
+      if (!DIRECTORY_NAME_RE.test(directoryName)) return notFound(response);
+      if (match[2]) return streamEvents(directoryName, options, response);
+      const record = readMeetingRecord({ ...options, directoryName });
+      return record ? json(response, 200, { directoryName, ...record }) : notFound(response);
+    }
+    if (pathname.startsWith("/api/")) return notFound(response);
+    return serveStatic(pathname, response);
+  });
+  return server;
+}
+
+export function startDashboardServer({
+  port = DASHBOARD_PORT,
+  host = DASHBOARD_HOST,
+  ...rest
+} = {}) {
+  const server = createDashboardServer(rest);
+  return new Promise((resolvePromise, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      const address = server.address();
+      resolvePromise({ server, url: `http://${host}:${address.port}/` });
+    });
+  });
+}
+
+const invoked = process.argv[1] ? resolve(process.argv[1]) : null;
+if (invoked === fileURLToPath(import.meta.url)) {
+  const { url } = await startDashboardServer();
+  console.log(`UsefulNote dashboard at ${url}  (mock: ${url}?mock=1)`);
+}

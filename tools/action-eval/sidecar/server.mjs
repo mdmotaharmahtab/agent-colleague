@@ -110,6 +110,10 @@ export async function createActionSidecarServer(options = {}) {
         return true;
       },
       projectRoot: options.projectRoot,
+      // The running sidecar keeps one local record per meeting for the dashboard;
+      // tests construct controllers directly and opt in explicitly.
+      meetingRecords: options.meetingRecords !== false,
+      meetingRecordRoot: options.meetingRecordRoot,
       credentialLoader: options.credentialLoader,
       clientFactory: options.clientFactory,
       websocketFactory:

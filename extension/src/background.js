@@ -131,7 +131,11 @@ const SAFE_LOCAL_WORKBOOK_TOOL = "upsert_spending_model_component";
 const SAFE_LOCAL_SEARCH_TOOL = "search_project_files";
 // Spreadsheet work now goes through a general Excel-plugin style toolset; the
 // legacy component tool stays accepted so earlier evidence and tests still parse.
-const SAFE_LOCAL_WRITE_TOOL_NAMES = new Set(["create_workbook", "write_rows", SAFE_LOCAL_WORKBOOK_TOOL]);
+const SAFE_LOCAL_WRITE_TOOL_NAMES = new Set([
+  "create_workbook",
+  "write_rows",
+  SAFE_LOCAL_WORKBOOK_TOOL,
+]);
 
 function isSafeLocalWriteTool(name) {
   return typeof name === "string" && SAFE_LOCAL_WRITE_TOOL_NAMES.has(name);
@@ -444,7 +448,7 @@ const BRIDGE_STATES = new Set([
 const TERMINAL_BRIDGE_STATES = new Set(["complete", "error", "cleaned"]);
 const ACTIVE_AUDIO_CHECK_STATUSES = new Set(["starting", "running", "stopping"]);
 const SOURCE_MARKER =
-  "sha256:" + "bc3e50cabc84bc392207ce49e271867a2b4470ad646844684aed4109f288b33f";
+  "sha256:" + "72ba714fa3e374e5f4f0b5f2e5910737c420e38d5b2350e6fa07c9bf0447082b";
 const SOURCE_MARKER_RE = /^sha256:[a-f0-9]{64}$/;
 const DEV_RELOAD_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const DEV_RELOAD_ACTIVATION_TTL_MS = 8000;
@@ -1439,7 +1443,8 @@ function validDemoCommand(command) {
     actionTaskContract(command.taskKind, command.fixtureId) &&
     (command.meetingCode === null ||
       command.meetingCode === undefined ||
-      Meet.getMeetingCode(`https://meet.google.com/${command.meetingCode}`) === command.meetingCode),
+      Meet.getMeetingCode(`https://meet.google.com/${command.meetingCode}`) ===
+        command.meetingCode),
   );
 }
 
@@ -1492,7 +1497,11 @@ async function demoReport(commandId, phase, detail = null, evidence = null) {
 
 async function demoTabMessage(tabId, message, timeoutMs = DEMO_TAB_MESSAGE_TIMEOUT_MS) {
   try {
-    return await withTimeout(chrome.tabs.sendMessage(tabId, message), timeoutMs, "demo_tab_timeout");
+    return await withTimeout(
+      chrome.tabs.sendMessage(tabId, message),
+      timeoutMs,
+      "demo_tab_timeout",
+    );
   } catch {
     return null;
   }
@@ -1561,7 +1570,12 @@ async function createDemoTab(url, active, windowId = undefined) {
 
 async function resolveDemoMeeting(command) {
   if (typeof command.meetingCode === "string") {
-    return { code: command.meetingCode, url: `https://meet.google.com/${command.meetingCode}`, tab: null, created: false };
+    return {
+      code: command.meetingCode,
+      url: `https://meet.google.com/${command.meetingCode}`,
+      tab: null,
+      created: false,
+    };
   }
   // Meet's /new creates an instant meeting for the signed-in account and
   // redirects to its code.
@@ -1592,7 +1606,13 @@ async function resolveDemoMeeting(command) {
 async function seatDemoTab(tabId, selections, mute) {
   await waitDemoTab(tabId, () => true, 45_000, "content_ready");
   await activateDemoTab(tabId);
-  let join = await demoTabMessage(tabId, { type: "DEMO_JOIN", mute, timeoutMs: 75_000 }, 80_000);
+  // The listening tab turns Meet's captions on so the meeting record gets speaker names.
+  const captions = selections.mode === "listener";
+  let join = await demoTabMessage(
+    tabId,
+    { type: "DEMO_JOIN", mute, captions, timeoutMs: 75_000 },
+    80_000,
+  );
   if (!join?.joined) {
     const error = new Error("join_failed");
     error.detail = join;
@@ -1609,7 +1629,11 @@ async function seatDemoTab(tabId, selections, mute) {
   await demoSleep(2_000);
   await waitDemoTab(tabId, () => true, 45_000, "content_after_reload");
   await activateDemoTab(tabId);
-  join = await demoTabMessage(tabId, { type: "DEMO_JOIN", mute, timeoutMs: 75_000 }, 80_000);
+  join = await demoTabMessage(
+    tabId,
+    { type: "DEMO_JOIN", mute, captions, timeoutMs: 75_000 },
+    80_000,
+  );
   if (!join?.joined) {
     const error = new Error("rejoin_failed");
     error.detail = join;
@@ -1702,7 +1726,13 @@ async function runDemo(command) {
   const stopTimeoutMs = Number.isFinite(stopBudget)
     ? Math.min(Math.max(stopBudget, 30_000), 600_000)
     : 300_000;
-  const context = { commandId, engineSetting, taskKind, fixtureId, startedAt: new Date(now()).toISOString() };
+  const context = {
+    commandId,
+    engineSetting,
+    taskKind,
+    fixtureId,
+    startedAt: new Date(now()).toISOString(),
+  };
   const tabs = { speaker: null, listener: null };
   const report = (phase, detail) => {
     demoRun = { ...demoRun, phase };
@@ -1738,18 +1768,44 @@ async function runDemo(command) {
 
     const loaded = await demoTabMessage(tabs.speaker, { type: "DEMO_LOAD_FIXTURE" }, 30_000);
     if (loaded?.bridge?.fixtureLoaded !== true) {
-      await waitDemoTab(tabs.speaker, (status) => status.bridge?.fixtureLoaded === true, 30_000, "fixture_load");
+      await waitDemoTab(
+        tabs.speaker,
+        (status) => status.bridge?.fixtureLoaded === true,
+        30_000,
+        "fixture_load",
+      );
     }
     await report("prepared", { fixtureSha256: contract.fixtureSha256 });
 
     await activateDemoTab(tabs.listener);
-    const started = await demoTabMessage(tabs.listener, { type: "DEMO_START", ...selections }, 45_000);
+    let started = await demoTabMessage(
+      tabs.listener,
+      { type: "DEMO_START", ...selections },
+      45_000,
+    );
+    if (started?.started !== true && started?.inMeeting === false) {
+      // Meet occasionally drops a freshly rejoined tab within seconds (demo run 7:
+      // "start_cancelled" with the listener back in the lobby). Seat it once more
+      // rather than failing the whole run on a transient presence loss.
+      await report("listener_reseat", { reason: started?.error || "listener_not_in_meeting" });
+      await seatDemoTab(tabs.listener, { ...selections, mode: "listener" }, [
+        "microphone",
+        "camera",
+      ]);
+      await activateDemoTab(tabs.listener);
+      started = await demoTabMessage(tabs.listener, { type: "DEMO_START", ...selections }, 45_000);
+    }
     if (started?.started !== true) {
       const error = new Error("start_failed");
       error.detail = started;
       throw error;
     }
-    await waitDemoTab(tabs.listener, (status) => status.sttStatus === "running", 45_000, "listener_running");
+    await waitDemoTab(
+      tabs.listener,
+      (status) => status.sttStatus === "running",
+      45_000,
+      "listener_running",
+    );
     context.playedAt = null;
     await report("started", { engineSetting, taskKind, fixtureId });
 
@@ -1827,6 +1883,21 @@ async function runDemo(command) {
   }
 }
 
+// A read-only "is anything running" check for the demo poll. The reload check
+// (`devReloadBusy`) also reconciles bridge runs and retries mute restores; the
+// demo poll must not repeat those side effects on every tick.
+async function demoPollBusy() {
+  await ensureRecovered();
+  const session = await sessionSnapshot();
+  return Boolean(
+    SttState.isActiveStatus(session.status) ||
+    currentAttempt ||
+    currentConfiguredAttempt ||
+    offscreenOwnerSessionId ||
+    cleanupTasks.size > 0,
+  );
+}
+
 async function runDemoPoll() {
   // A worker that is about to reload itself must not claim a command it will
   // never finish (review finding: stale extension claiming, then reloading).
@@ -1835,7 +1906,7 @@ async function runDemoPoll() {
   }
   const development = await requireDevelopmentInstall();
   if (!development.ok) return { status: "not_development" };
-  if (await devReloadBusy()) return { status: "session_active" };
+  if (await demoPollBusy()) return { status: "session_active" };
   if (demoRun || devReloadScheduled || acknowledgedDevReload) return { status: "busy" };
   const command = await fetchDemoCommand();
   if (!command) return { status: "no_command" };
@@ -3729,7 +3800,10 @@ function safeLocalCompletionRequiresMutation(action, intent) {
 
 function safeLocalCompletionRefusal(action, event) {
   const intent = event?.intent;
-  if (safeLocalCompletionRequiresMutation(action, intent) && !Number.isFinite(action?.committedAtMs)) {
+  if (
+    safeLocalCompletionRequiresMutation(action, intent) &&
+    !Number.isFinite(action?.committedAtMs)
+  ) {
     return "no_commit";
   }
   const contract = actionTaskContract(action?.taskKind, action?.fixtureId);
@@ -4117,9 +4191,14 @@ async function processActionRelayEvent(message) {
       if (
         communication &&
         action.taskKind === SAFE_LOCAL_TASK_KIND &&
-        !["acknowledgement", "clarification", "completion", "failure", "progress", "remark"].includes(
-          communication.kind,
-        )
+        ![
+          "acknowledgement",
+          "clarification",
+          "completion",
+          "failure",
+          "progress",
+          "remark",
+        ].includes(communication.kind)
       ) {
         communication = null;
       } else if (
@@ -4860,6 +4939,53 @@ async function relayBridgePcm(payload, sender) {
   return operation;
 }
 
+// Meet caption lines from the page that owns the running action session are
+// forwarded to the offscreen relay for the meeting record (UN-283). They never
+// enter the model's input; the sidecar stores them beside the provider transcript.
+const PAGE_CAPTION_LINE_LIMIT = 200;
+async function relayPageCaptions(message, sender) {
+  const identity = pageSenderIdentity(sender);
+  if (!identity.ok) return identity;
+  const session = await sessionSnapshot();
+  if (
+    !session.sessionId ||
+    session.sessionId !== message?.sessionId ||
+    !ownsPageSession(session, identity) ||
+    !session.action ||
+    !["starting", "running"].includes(session.status)
+  ) {
+    return { ok: false, error: "not_session_owner" };
+  }
+  const lines = Array.isArray(message.lines)
+    ? message.lines
+        .slice(0, PAGE_CAPTION_LINE_LIMIT)
+        .map((line) => ({
+          atMs: Number(line?.atMs),
+          speaker: typeof line?.speaker === "string" ? line.speaker.slice(0, 80) : null,
+          text: typeof line?.text === "string" ? line.text.slice(0, 600) : "",
+        }))
+        .filter((line) => line.text.trim() && Number.isFinite(line.atMs) && line.atMs >= 0)
+    : [];
+  if (!lines.length) return { ok: false, error: "no_caption_lines" };
+  try {
+    const response = await withTimeout(
+      chrome.runtime.sendMessage({
+        target: "offscreen",
+        type: "ACTION_CAPTIONS",
+        sessionId: session.sessionId,
+        lines,
+      }),
+      5_000,
+      "caption_relay_timeout",
+    );
+    return response && typeof response === "object"
+      ? response
+      : { ok: false, error: "offscreen_no_response" };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== "string") {
     return false;
@@ -4898,6 +5024,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "STT_GET_STATE") operation = ensureRecovered().then(sessionSnapshot);
   if (message.type === "STT_TRANSCRIPT")
     operation = ensureRecovered().then(() => applyTranscript(message));
+  if (message.type === "STT_CAPTIONS")
+    operation = ensureRecovered().then(() => relayPageCaptions(message, sender));
   if (message.type === "ACTION_RELAY_EVENT")
     operation = ensureRecovered().then(() => applyActionRelayEvent(message));
   if (message.type === "STT_SESSION_FAILED")

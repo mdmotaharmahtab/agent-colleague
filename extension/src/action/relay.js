@@ -20,6 +20,11 @@
   const MAX_SEEN_EVENT_IDS = 512;
   const ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
   const EVENT_ID_RE = /^[A-Za-z0-9._:-]{1,240}$/;
+  const MEETING_CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+  // Meet caption lines relayed for the meeting record (never a prompt input).
+  const MAX_CAPTION_LINES = 200;
+  const MAX_CAPTION_TEXT = 600;
+  const MAX_CAPTION_SPEAKER = 80;
   const ROUTES = Object.freeze({
     "openai-live-delegated": Object.freeze({ pcmSampleRate: 24000 }),
     "openai-realtime-direct": Object.freeze({ pcmSampleRate: 24000 }),
@@ -348,6 +353,9 @@
           decisionAnchor: copyJson(options.decisionAnchor),
           allowedCalls: copyJson(options.allowedCalls),
           applicationContext: copyJson(options.applicationContext),
+          ...(MEETING_CODE_RE.test(options.meetingCode || "")
+            ? { meetingCode: options.meetingCode }
+            : {}),
         });
       } catch (error) {
         rejectReady(error);
@@ -483,6 +491,26 @@
         finishSent = true;
         acceptingAudio = false;
         return true;
+      },
+      sendCaptions(lines) {
+        if (!started || closing || closed) throw new Error("action_relay_not_open");
+        if (!Array.isArray(lines) || !lines.length || lines.length > MAX_CAPTION_LINES) {
+          throw new TypeError("invalid caption lines");
+        }
+        const bounded = lines.map((line) => {
+          const text =
+            typeof line?.text === "string" ? line.text.trim().slice(0, MAX_CAPTION_TEXT) : "";
+          const atMs = Number(line?.atMs);
+          if (!text || !Number.isFinite(atMs) || atMs < 0)
+            throw new TypeError("invalid caption line");
+          const speaker =
+            typeof line?.speaker === "string" && line.speaker.trim()
+              ? line.speaker.trim().slice(0, MAX_CAPTION_SPEAKER)
+              : null;
+          return { atMs: Math.round(atMs), speaker, text };
+        });
+        send("captions", { lines: bounded });
+        return bounded.length;
       },
       sendFinalTranscript(value) {
         if (!CASCADE_ROUTES.has(routeId)) throw new Error("final_transcript_not_supported");

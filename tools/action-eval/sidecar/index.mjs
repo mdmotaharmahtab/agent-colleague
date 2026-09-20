@@ -11,6 +11,16 @@ export {
   normalizeApplicationContext,
 } from "./controller.mjs";
 export {
+  DEFAULT_MEETING_RECORD_ROOT,
+  MEETING_CODE_RE,
+  MEETING_RECORD_SCHEMA_VERSION,
+  createMeetingRecorder,
+  listMeetingRecords,
+  mergeTranscript,
+  normalizeCaptionLines,
+  readMeetingRecord,
+} from "./meeting-record.mjs";
+export {
   useSystemCertificateStore,
   createCascadePerception,
   loadProductionCascadeAdapter,

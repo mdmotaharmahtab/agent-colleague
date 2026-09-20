@@ -773,10 +773,27 @@ export async function startActionSidecarCli() {
   });
   process.stdout.write(`UsefulNote action sidecar listening at ${server.url}\n`);
 
+  // The dashboard rides along with the sidecar so one process serves both the
+  // meeting sessions and the pages that show them. Best effort: a port clash
+  // is reported and the sidecar keeps running. USEFULNOTE_DASHBOARD=0 disables it.
+  let dashboard = null;
+  if (process.env.USEFULNOTE_DASHBOARD !== "0") {
+    try {
+      const { startDashboardServer } = await import("../../dashboard/server.mjs");
+      dashboard = await startDashboardServer();
+      process.stdout.write(`UsefulNote dashboard at ${dashboard.url}\n`);
+    } catch (error) {
+      process.stdout.write(
+        `${JSON.stringify({ stage: "dashboard_unavailable", message: String(error?.message || error).slice(0, 200) })}\n`,
+      );
+    }
+  }
+
   let closing = false;
   async function close(signal) {
     if (closing) return;
     closing = true;
+    dashboard?.server.close();
     const outcome = await server.close();
     process.stdout.write(
       `UsefulNote action sidecar stopped after ${signal}${outcome.timedOut ? " (forced transport close)" : ""}\n`,

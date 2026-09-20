@@ -280,6 +280,50 @@ describe("offscreen capture lifecycle", () => {
     });
   });
 
+  it("passes the meeting code to the relay and forwards caption lines for the meeting record", async () => {
+    const harness = createHarness();
+    const start = actionStartMessage();
+    await expect(harness.dispatch(start)).resolves.toMatchObject({ ok: true });
+    const relayOptions = harness.actionRelay.createClient.mock.calls[0][0];
+    expect(relayOptions.meetingCode).toBe(start.meetingCode);
+
+    harness.actionClient.sendCaptions = vi.fn(() => 2);
+    const lines = [
+      { atMs: 1000, speaker: "Maya", text: "John, start a tracker." },
+      { atMs: 2000, speaker: null, text: "Usage is twenty a user." },
+    ];
+    await expect(
+      harness.dispatch({
+        target: "offscreen",
+        type: "ACTION_CAPTIONS",
+        sessionId: start.sessionId,
+        lines,
+      }),
+    ).resolves.toEqual({ ok: true, sessionId: start.sessionId, accepted: 2 });
+    expect(harness.actionClient.sendCaptions).toHaveBeenCalledWith(lines);
+
+    await expect(
+      harness.dispatch({
+        target: "offscreen",
+        type: "ACTION_CAPTIONS",
+        sessionId: "someone-else",
+        lines,
+      }),
+    ).resolves.toMatchObject({ ok: false, error: "action_session_mismatch" });
+
+    harness.actionClient.sendCaptions = vi.fn(() => {
+      throw new Error("action_relay_not_open");
+    });
+    await expect(
+      harness.dispatch({
+        target: "offscreen",
+        type: "ACTION_CAPTIONS",
+        sessionId: start.sessionId,
+        lines,
+      }),
+    ).resolves.toMatchObject({ ok: false, error: "action_relay_not_open" });
+  });
+
   it("runs a direct action route over the existing bridge and relays visible chat receipts", async () => {
     const harness = createHarness();
     await expect(harness.dispatch(actionStartMessage())).resolves.toMatchObject({

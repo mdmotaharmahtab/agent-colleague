@@ -443,6 +443,41 @@
     return whole ? [whole] : [];
   }
 
+  /**
+   * Structured captions: one entry per caption row with the speaker separated
+   * from the spoken text. Meet renders a row as [avatar] [name] [text…]; when a
+   * row has two or more text-bearing children the first is the speaker, else the
+   * speaker is unknown. `line` equals the string extractCaptions would produce.
+   * @returns {{speaker: string|null, text: string, line: string}[]}
+   */
+  function extractCaptionEntries(doc) {
+    const region = _firstMatch(doc, CAPTION_REGION_SELECTORS);
+    if (!region) {
+      return [];
+    }
+    const rows = Array.from(region.children).filter((el) => !_isControlEl(el));
+    const entries = [];
+    for (const row of rows) {
+      const parts = Array.from(row.childNodes || [])
+        .map((node) =>
+          node.nodeType === 3
+            ? node.textContent.replace(/\s+/g, " ").trim()
+            : node.nodeType === 1 && !_isControlEl(node)
+              ? _visibleText(node)
+              : "",
+        )
+        .filter(Boolean);
+      const line = parts.join(" ").replace(/\s+/g, " ").trim();
+      if (!line) continue;
+      if (parts.length >= 2 && parts[0].length <= 80) {
+        entries.push({ speaker: parts[0], text: parts.slice(1).join(" ").trim(), line });
+      } else {
+        entries.push({ speaker: null, text: line, line });
+      }
+    }
+    return entries;
+  }
+
   return {
     getMeetingCode,
     AGENT_PREFIX,
@@ -450,6 +485,7 @@
     findChatInput,
     findSendButton,
     findChatToggle,
+    extractCaptionEntries,
     isInMeeting,
     postChatMessage,
     extractCaptions,

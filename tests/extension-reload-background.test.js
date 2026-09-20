@@ -104,6 +104,9 @@ function createHarness(options = {}) {
     ok: true,
     targetSourceMarker: CURRENT_SOURCE_MARKER,
   };
+  // The demo channel polls a separate broker route on the same tick; keep it out
+  // of the reload-target fetch count and answer it with "no command queued".
+  const fetchDemo = vi.fn(async () => ({ ok: true, status: 204, json: async () => null }));
   const fetchBroker = vi.fn(async (url) => {
     if (options.fetchError) throw options.fetchError;
     if (url === "http://127.0.0.1:43128/v1/approved-action-fixture.wav") {
@@ -202,6 +205,8 @@ function createHarness(options = {}) {
         if (!(options.liveTabIds || [42]).includes(tabId)) throw new Error("tab not found");
         return {
           id: tabId,
+          // Visible tab: chat posting does not need to front it first.
+          active: true,
           url:
             options.tabUrls?.[tabId] ||
             options.liveTabUrl ||
@@ -220,6 +225,8 @@ function createHarness(options = {}) {
         if (options.tabUpdateError) throw options.tabUpdateError;
         return {
           id: tabId,
+          // Visible tab: chat posting does not need to front it first.
+          active: true,
           url:
             options.tabUrls?.[tabId] ||
             options.liveTabUrl ||
@@ -249,7 +256,8 @@ function createHarness(options = {}) {
       },
     },
     Date,
-    fetch: fetchBroker,
+    fetch: (url, init) =>
+      String(url).includes("/v1/demo-command") ? fetchDemo(url, init) : fetchBroker(url, init),
     importScripts() {},
     JSON,
     Promise,

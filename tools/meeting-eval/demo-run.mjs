@@ -147,6 +147,8 @@ export function phaseLine(report, command = null) {
       return "Both tabs prepared (one listens, one speaks).";
     case "joined":
       return "Both tabs joined.";
+    case "listener_reseat":
+      return "The listening tab fell out of the call; joining it again.";
     case "started":
       return "John started.";
     case "playing":

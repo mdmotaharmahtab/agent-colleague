@@ -44,6 +44,11 @@ import {
   validateCommonEnvelope,
 } from "./protocol.mjs";
 import { createCascadePerception } from "./perception.mjs";
+import {
+  MEETING_CODE_RE,
+  createMeetingRecorder,
+  normalizeCaptionLines,
+} from "./meeting-record.mjs";
 
 const MODULE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PROJECT_ROOT = path.resolve(MODULE_DIRECTORY, "../../..");
@@ -732,6 +737,10 @@ export function createSessionController(options = {}) {
   const outcomeWaiters = new Set();
   const providerAbortController = new globalThis.AbortController();
   const capabilityAbortController = new globalThis.AbortController();
+  // One durable local record per meeting for the dashboard (UN-283). Created at
+  // start unless the host disables it; every write is guarded inside the recorder.
+  let recorder = null;
+  let meetingCode = null;
 
   function audioEnergySnapshot() {
     return {
@@ -780,6 +789,7 @@ export function createSessionController(options = {}) {
       ...sanitize(payload, secrets),
     };
     let transportAccepted = false;
+    recorder?.appendEvent(envelope);
     try {
       transportAccepted = options.send(clone(envelope)) !== false;
     } catch {
@@ -1453,9 +1463,13 @@ export function createSessionController(options = {}) {
                   ? rowsUpdated > 0
                   : rowCount !== null && previousRowCount === rowCount,
               mergedFromKey:
-                typeof outcome?.value?.mergedFromKey === "string" ? outcome.value.mergedFromKey : null,
+                typeof outcome?.value?.mergedFromKey === "string"
+                  ? outcome.value.mergedFromKey
+                  : null,
               mergedIntoKey:
-                typeof outcome?.value?.mergedIntoKey === "string" ? outcome.value.mergedIntoKey : null,
+                typeof outcome?.value?.mergedIntoKey === "string"
+                  ? outcome.value.mergedIntoKey
+                  : null,
             }),
             intent: call.name,
             relatedCallId: call.callId,
@@ -1810,6 +1824,20 @@ export function createSessionController(options = {}) {
     const providerType =
       typeof providerEvent?.type === "string" ? providerEvent.type : "provider_event";
     providerEventCounts[providerType] = (providerEventCounts[providerType] || 0) + 1;
+    if (recorder) {
+      if (rawEvent?.type === "input.transcript" && typeof rawEvent.text === "string") {
+        recorder.appendProviderTranscript(rawEvent);
+      } else if (
+        (rawEvent?.type === "model.output_transcript" ||
+          rawEvent?.type === "model.text.completed") &&
+        typeof rawEvent.text === "string"
+      ) {
+        recorder.appendTeammateSpeech({
+          text: rawEvent.text,
+          isFinal: rawEvent.type === "model.text.completed" || rawEvent.isFinal === true,
+        });
+      }
+    }
     if (providerType === "output.audio.dropped" && Number.isFinite(providerEvent.byteLength)) {
       generatedAudioBytesDropped += providerEvent.byteLength;
     }
@@ -2002,6 +2030,31 @@ export function createSessionController(options = {}) {
     safeLocalProgressiveAnchors = progressiveAnchors;
     startedAtMs = readNow();
     status = "starting";
+    if (message.meetingCode !== undefined && message.meetingCode !== null) {
+      if (typeof message.meetingCode !== "string" || !MEETING_CODE_RE.test(message.meetingCode)) {
+        throw new ProtocolError("invalid_meeting_code", "meetingCode must look like abc-defg-hij");
+      }
+      meetingCode = message.meetingCode;
+    }
+    if (options.meetingRecords === true) {
+      try {
+        recorder = createMeetingRecorder({
+          root: options.meetingRecordRoot,
+          projectRoot: options.projectRoot || DEFAULT_PROJECT_ROOT,
+          runId,
+          sessionId,
+          meetingCode,
+          applicationContext,
+          routeId: route.id,
+          taskKind,
+          startedAtMs,
+          now: readNow,
+          snapshot: () => snapshot(),
+        });
+      } catch {
+        recorder = null;
+      }
+    }
 
     const requireStartActive = () => {
       if (status !== "starting" || providerAbortController.signal.aborted) {
@@ -2253,6 +2306,7 @@ export function createSessionController(options = {}) {
       "sourceAudioStartedAtMs",
     );
     const initialized = initializeSourceAudio(atMs);
+    recorder?.noteSourceAudioStarted(atMs);
     if (initialized) {
       emitEnvelope("event", { event: { type: "source_audio_started", atMs } });
     }
@@ -3102,6 +3156,8 @@ export function createSessionController(options = {}) {
                 .digest("hex"),
             },
       routeId: route?.id || null,
+      meetingCode,
+      meetingRecord: recorder ? recorder.summary() : null,
       status,
       startedAtMs,
       sourceAudioStartedAtMs,
@@ -3375,6 +3431,17 @@ export function createSessionController(options = {}) {
       }
       status = "closed";
       const finalSnapshot = snapshot();
+      recorder?.finalize({
+        snapshot: finalSnapshot,
+        reason: "stopped",
+        drain: {
+          outcome,
+          perception,
+          reconciliation,
+          provider: sanitize(provider, secrets),
+          communications: communicationsDrained,
+        },
+      });
       emitEnvelope(
         "complete",
         {
@@ -3424,6 +3491,7 @@ export function createSessionController(options = {}) {
         const capabilityDrain = await drainToolCallChain(limits.stopTimeoutMs);
         cancelPendingCommunications(reason);
         const finalSnapshot = snapshot();
+        recorder?.finalize({ snapshot: finalSnapshot, reason: "aborted", drain: { reason } });
         if (sendComplete && runId && sessionId) {
           emitEnvelope(
             "complete",
@@ -3455,6 +3523,7 @@ export function createSessionController(options = {}) {
     }
 
     const finalSnapshot = snapshot();
+    recorder?.finalize({ snapshot: finalSnapshot, reason: "aborted", drain: { reason } });
     if (sendComplete && runId && sessionId) {
       emitEnvelope(
         "complete",
@@ -3476,6 +3545,7 @@ export function createSessionController(options = {}) {
   async function handleMessage(message) {
     try {
       const common = validateCommonEnvelope(message);
+      if (common.type !== "audio" && common.type !== "captions") recorder?.appendInbound(message);
       let result;
       if (common.type === "start") result = await start(message);
       else if (common.type === "audio") result = appendAudio(message);
@@ -3483,7 +3553,18 @@ export function createSessionController(options = {}) {
       else if (common.type === "finish_input") result = finishInput(message);
       else if (common.type === "final_transcript") result = await submitFinalTranscript(message);
       else if (common.type === "communication_delivered") result = settleCommunication(message);
-      else if (common.type === "snapshot") {
+      else if (common.type === "captions") {
+        // Meet caption lines (who said what) relayed by the extension for the
+        // meeting record; the model never sees them, so they are never a prompt.
+        requireActiveIdentity(message);
+        let lines;
+        try {
+          lines = normalizeCaptionLines(message.lines);
+        } catch (error) {
+          throw new ProtocolError(String(error?.message || "captions_invalid"), "Invalid captions");
+        }
+        result = { ok: true, accepted: recorder ? recorder.appendCaptions(lines) : 0 };
+      } else if (common.type === "snapshot") {
         requireActiveIdentity(message, { allowClosed: true });
         const value = snapshot();
         emitEnvelope(

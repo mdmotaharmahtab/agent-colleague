@@ -659,6 +659,7 @@
             decisionAnchor: message.action.decisionAnchor,
             allowedCalls: message.action.allowedCalls,
             applicationContext: message.action.applicationContext,
+            meetingCode: session.meetingCode,
             connectTimeoutMs: ACTION_CONNECT_TIMEOUT_MS,
             signal: session.controller.signal,
             onEvent: (envelope) => forwardAction(session, envelope),
@@ -938,6 +939,28 @@
     return { ok: true, sessionId: message.sessionId };
   }
 
+  // Meet caption lines for the meeting record. Best effort: a relay that is not
+  // accepting them (already finishing) is reported, never thrown.
+  function actionCaptions(message) {
+    const session = activeSession;
+    const client = session?.actionClient;
+    if (
+      !session ||
+      session.mode !== "action" ||
+      session.sessionId !== message.sessionId ||
+      !["starting", "running"].includes(session.status) ||
+      typeof client?.sendCaptions !== "function"
+    ) {
+      return { ok: false, sessionId: message.sessionId, error: "action_session_mismatch" };
+    }
+    try {
+      const accepted = client.sendCaptions(message.lines);
+      return { ok: true, sessionId: message.sessionId, accepted };
+    } catch (error) {
+      return { ok: false, sessionId: message.sessionId, error: errorText(error) };
+    }
+  }
+
   function actionFinalTranscript(message) {
     const session = activeSession;
     const client = session?.actionClient;
@@ -1062,6 +1085,7 @@
       operation = Promise.resolve(actionCommunicationDelivered(message));
     }
     if (message.type === "ACTION_SNAPSHOT") operation = Promise.resolve(actionSnapshot(message));
+    if (message.type === "ACTION_CAPTIONS") operation = Promise.resolve(actionCaptions(message));
     if (message.type === "ACTION_FINAL_TRANSCRIPT") {
       operation = Promise.resolve(actionFinalTranscript(message));
     }

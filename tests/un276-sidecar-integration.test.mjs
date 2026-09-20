@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
-import { createSessionController, TASK_KINDS } from "../tools/action-eval/sidecar/index.mjs";
+import {
+  createSessionController,
+  listMeetingRecords,
+  TASK_KINDS,
+} from "../tools/action-eval/sidecar/index.mjs";
 import { createSafeLocalSession } from "../tools/capability-runtime/safe-local-session.mjs";
 
 const projectRoot = resolve(import.meta.dirname, "..");
@@ -99,6 +105,7 @@ function createHarness({
   search = async () => "",
   clientExtras = null,
   routeId = "openai-realtime-direct",
+  meetingRecordRoot = null,
 } = {}) {
   harnessSequence += 1;
   const runId = `un276-sidecar-test-${harnessSequence}`;
@@ -113,6 +120,8 @@ function createHarness({
 
   const controller = createSessionController({
     projectRoot,
+    meetingRecords: Boolean(meetingRecordRoot),
+    meetingRecordRoot: meetingRecordRoot || undefined,
     send(envelope) {
       outbound.push(envelope);
       return true;
@@ -311,6 +320,113 @@ describe("UN-276 safe-local sidecar integration", () => {
     assert.equal(complete.drain.outcome.ready, true);
     assert.equal(complete.drain.outcome.timedOut, false);
     assert.equal(complete.drain.capabilities.calls.drained, true);
+  });
+
+  it("writes one durable meeting record with captions, provider transcript, actions, and chat lines (UN-283)", async () => {
+    const meetingRecordRoot = mkdtempSync(join(tmpdir(), "un283-sidecar-"));
+    const harness = createHarness({
+      meetingRecordRoot,
+      search: async () => [rgEvent("notes/item-276.json", 2)].join("\n"),
+    });
+    const started = await harness.start({ meetingCode: "abc-defg-hij" });
+    assert.equal(started.ok, true);
+    const noMeeting = await harness.controller.handleMessage(
+      harness.envelope("captions", {
+        lines: [{ atMs: 1_500, speaker: "Maya", text: "John, start a tracker." }],
+      }),
+    );
+    assert.equal(noMeeting.ok, true);
+    assert.equal(noMeeting.result.accepted, 1);
+    const rejected = await harness.controller.handleMessage(
+      harness.envelope("captions", { lines: "nope" }),
+    );
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.error.code, "captions_lines_required");
+
+    harness.providerEvent({
+      type: "input.transcript",
+      text: "Base platform is",
+      isFinal: false,
+      startMs: 3_000,
+    });
+    harness.providerEvent({
+      type: "input.transcript",
+      text: " one twenty a month.",
+      isFinal: false,
+      startMs: 3_400,
+    });
+    harness.providerEvent({ type: "model.output_transcript", text: "On it.", isFinal: true });
+
+    const search = await harness.toolCall("search-1", "search_project_files", {
+      query: "UN-276",
+      scope: "current_project",
+      max_results: 1,
+    });
+    assert.equal(search.ok, true);
+
+    const stopping = harness.controller.handleMessage(harness.envelope("stop"));
+    await flush();
+    const completion = communications(harness.outbound, "completion")[0];
+    assert.ok(completion);
+    await harness.deliver(completion);
+    const stopped = await stopping;
+    assert.equal(stopped.ok, true);
+    assert.equal(stopped.result.snapshot.meetingCode, "abc-defg-hij");
+    assert.equal(stopped.result.snapshot.meetingRecord.captionCount, 1);
+
+    const records = listMeetingRecords({ root: meetingRecordRoot, projectRoot });
+    assert.equal(records.length, 1);
+    const record = records[0];
+    assert.equal(record.status, "complete");
+    assert.equal(record.meeting.code, "abc-defg-hij");
+    assert.equal(record.teammate.taskKind, TASK_KINDS.safeLocalTools);
+    assert.deepEqual(record.transcript.captions, [
+      { atMs: 1_500, speaker: "Maya", text: "John, start a tracker." },
+    ]);
+    assert.equal(record.transcript.provider.length, 1);
+    assert.equal(record.transcript.provider[0].text, "Base platform is one twenty a month.");
+    assert.deepEqual(
+      record.transcript.merged.map((line) => line.source),
+      ["captions", "provider"],
+    );
+    assert.deepEqual(
+      record.transcript.teammateSpeech.map((line) => line.text),
+      ["On it."],
+    );
+    assert.equal(record.actions.length, 1);
+    assert.equal(record.actions[0].name, "search_project_files");
+    assert.deepEqual(record.actions[0].arguments, {
+      query: "UN-276",
+      scope: "current_project",
+      max_results: 1,
+    });
+    assert.equal(
+      record.communications.some(
+        (entry) => entry.kind === "completion" && entry.status === "delivered",
+      ),
+      true,
+    );
+    assert.equal(record.refusals.length, 0);
+    assert.equal(record.recorder.failures.length, 0);
+    const events = readFileSync(
+      join(meetingRecordRoot, record.directoryName, "events.jsonl"),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(
+      events.some((entry) => entry.kind === "captions"),
+      true,
+    );
+    assert.equal(
+      events.some((entry) => entry.kind === "inbound" && entry.type === "stop"),
+      true,
+    );
+    assert.equal(
+      events.some((entry) => entry.kind === "envelope" && entry.envelope.type === "complete"),
+      true,
+    );
   });
 
   it("relays a provider search receipt with every match intact", async () => {

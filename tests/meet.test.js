@@ -403,6 +403,39 @@ describe("postChatMessage", () => {
   });
 });
 
+describe("extractCaptionEntries", () => {
+  it("separates the speaker from the spoken text and keeps the joined line", () => {
+    const dom = new JSDOM(`
+      <html><body>
+        <div role="region" aria-label="Captions">
+          <div><img alt=""><span>Alice</span><span>hello team, John start a tracker</span></div>
+          <div><i class="material-symbols" aria-hidden="true">mic</i><span>Bob</span><span>hi there</span></div>
+          <div><span>only one text child</span></div>
+          <button aria-label="Jump to the bottom">Jump to the bottom</button>
+        </div>
+      </body></html>
+    `);
+    expect(Meet.extractCaptionEntries(dom.window.document)).toEqual([
+      {
+        speaker: "Alice",
+        text: "hello team, John start a tracker",
+        line: "Alice hello team, John start a tracker",
+      },
+      { speaker: "Bob", text: "hi there", line: "Bob hi there" },
+      { speaker: null, text: "only one text child", line: "only one text child" },
+    ]);
+    // The joined line matches what extractCaptions produces, so the merger sees the same strings.
+    expect(Meet.extractCaptions(dom.window.document)).toEqual(
+      Meet.extractCaptionEntries(dom.window.document).map((entry) => entry.line),
+    );
+  });
+
+  it("returns an empty array when captions are off", () => {
+    const dom = new JSDOM("<html><body></body></html>");
+    expect(Meet.extractCaptionEntries(dom.window.document)).toEqual([]);
+  });
+});
+
 describe("extractCaptions", () => {
   it("reads caption lines from separate rows (speaker + text joined)", () => {
     const dom = new JSDOM(`

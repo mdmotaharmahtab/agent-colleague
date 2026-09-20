@@ -347,4 +347,38 @@ describe("action loopback relay", () => {
     await expect(pending).rejects.toThrow("readiness_mismatch");
     expect(onError).toHaveBeenCalled();
   });
+
+  it("passes the meeting code at start and relays bounded caption lines for the meeting record", async () => {
+    const relay = loadRelay();
+    const { client, socket } = await readyClient(relay, { meetingCode: "abc-defg-hij" });
+    expect(socket.sent[0]).toMatchObject({ type: "start", meetingCode: "abc-defg-hij" });
+
+    const accepted = client.sendCaptions([
+      { atMs: 1000.4, speaker: "  Maya ", text: "  John, start a tracker.  " },
+      { atMs: 2000, speaker: "", text: "x".repeat(700) },
+    ]);
+    expect(accepted).toBe(2);
+    const captions = socket.sent.find((entry) => entry.type === "captions");
+    expect(captions).toMatchObject({
+      version: 1,
+      runId: "action-run-1",
+      sessionId: "page-session-1",
+    });
+    expect(captions.lines[0]).toEqual({
+      atMs: 1000,
+      speaker: "Maya",
+      text: "John, start a tracker.",
+    });
+    expect(captions.lines[1].speaker).toBeNull();
+    expect(captions.lines[1].text).toHaveLength(600);
+
+    expect(() => client.sendCaptions([])).toThrow("invalid caption lines");
+    expect(() => client.sendCaptions([{ atMs: -1, text: "a" }])).toThrow("invalid caption line");
+  });
+
+  it("omits a malformed meeting code from start instead of failing", async () => {
+    const relay = loadRelay();
+    const { socket } = await readyClient(relay, { meetingCode: "not a code" });
+    expect(socket.sent[0]).not.toHaveProperty("meetingCode");
+  });
 });

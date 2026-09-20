@@ -2381,6 +2381,14 @@ describe("background STT lifecycle", () => {
     expect(leaves.map((entry) => entry.tabId).sort()).toEqual([900, 901]);
     // The listener tab is fronted before John posts and before Stop.
     expect(harness.chrome.windows.update).toHaveBeenCalled();
+    // Only the listening tab is asked to turn Meet captions on (speaker names for the record).
+    const joins = harness.tabMessages.filter((entry) => entry.message.type === "DEMO_JOIN");
+    expect(joins.map((entry) => [entry.tabId, entry.message.captions])).toEqual([
+      [900, false],
+      [900, false],
+      [901, true],
+      [901, true],
+    ]);
     // The speaker was prepared with the fixture hash; the listener without one.
     const prepares = harness.tabMessages.filter((entry) => entry.message.type === "DEMO_PREPARE");
     expect(
@@ -2392,6 +2400,149 @@ describe("background STT lifecycle", () => {
     ).toEqual([
       [900, "speaker", "string"],
       [901, "listener", "undefined"],
+    ]);
+  }, 90_000);
+
+  it("seats the listener again when Meet drops it just before John starts (demo run 7)", async () => {
+    const reports = [];
+    let commandServed = false;
+    const command = {
+      commandId: "demo-cmd-00000007",
+      type: "run_demo",
+      requestedAt: "2026-09-15T00:40:00Z",
+      taskKind: "safe_local_tools",
+      fixtureId: "un276-natural-spending-v1",
+      engineSetting: "openai-live-delegated",
+      meetingCode: "abc-defg-hij",
+      playbackGraceMs: 0,
+      stopTimeoutMs: 30_000,
+    };
+    const fetchMock = vi.fn(async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes("extension-reload-target")) {
+        return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+      }
+      if (target.includes("demo-command")) {
+        if (commandServed) return { ok: true, status: 204, json: async () => null };
+        commandServed = true;
+        return { ok: true, status: 200, json: async () => command };
+      }
+      if (target.includes("demo-report")) {
+        reports.push(JSON.parse(init.body));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    const tabs = new Map();
+    const tabModel = (tabId) => {
+      if (!tabs.has(tabId)) {
+        tabs.set(tabId, {
+          joined: false,
+          active: false,
+          mode: null,
+          bridge: null,
+          fixtureLoaded: false,
+          stt: "stopped",
+        });
+      }
+      return tabs.get(tabId);
+    };
+    let startAttempts = 0;
+    const harness = createHarness({
+      fetch: fetchMock,
+      alarms: true,
+      handleTabMessage: async (tabId, message) => {
+        const model = tabModel(tabId);
+        const status = () => ({
+          ok: true,
+          sourceMarker: "sha256:test",
+          active: model.active,
+          meetingCode: "abc-defg-hij",
+          inMeeting: model.joined,
+          sttStatus: model.stt,
+          bridge: model.bridge
+            ? {
+                mode: model.mode,
+                state: model.bridge,
+                fixtureLoaded: model.fixtureLoaded,
+                error: null,
+              }
+            : null,
+          fixtureStatus: "",
+        });
+        switch (message.type) {
+          case "DEMO_PING":
+            return status();
+          case "DEMO_JOIN":
+            model.joined = true;
+            model.active = true;
+            if (model.mode) model.bridge = "ready";
+            return { ...status(), joined: true, attempts: 1 };
+          case "DEMO_PREPARE":
+            model.mode = message.mode;
+            model.bridge = null;
+            model.joined = false;
+            model.active = false;
+            return { ...status(), preparing: true };
+          case "DEMO_CONFIGURE":
+            return { ...status(), applied: true };
+          case "DEMO_LOAD_FIXTURE":
+            model.fixtureLoaded = true;
+            return status();
+          case "DEMO_START":
+            startAttempts += 1;
+            if (startAttempts === 1) {
+              // Meet dropped the freshly rejoined listener back to the lobby; the
+              // content script's start is cancelled by its own presence check.
+              model.joined = false;
+              model.active = false;
+              model.bridge = "cleaned";
+              return { ...status(), started: false, error: "start_cancelled" };
+            }
+            model.stt = "running";
+            return { ...status(), started: true };
+          case "DEMO_PLAY":
+            model.bridge = "complete";
+            return status();
+          case "DEMO_STOP":
+            model.stt = "stopped";
+            return status();
+          case "DEMO_LEAVE":
+            return { ...status(), left: true };
+          default:
+            return { ok: true };
+        }
+      },
+    });
+    harness.alarmListeners[0]({ name: "usefulnote-development-reload" });
+    const deadline = Date.now() + 80_000;
+    while (
+      Date.now() < deadline &&
+      !reports.some((report) => ["complete", "failed"].includes(report.phase))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    expect(reports.map((report) => report.phase)).toEqual([
+      "claimed",
+      "meeting_created",
+      "tabs_ready",
+      "joined",
+      "prepared",
+      "listener_reseat",
+      "started",
+      "playing",
+      "playback_complete",
+      "stopped",
+      "complete",
+    ]);
+    expect(reports[5].detail).toMatchObject({ reason: "start_cancelled" });
+    expect(startAttempts).toBe(2);
+    // The listener (second tab) was prepared twice: once at seating, once on the reseat.
+    const prepares = harness.tabMessages.filter((entry) => entry.message.type === "DEMO_PREPARE");
+    expect(prepares.map((entry) => entry.message.mode)).toEqual([
+      "speaker",
+      "listener",
+      "listener",
     ]);
   }, 90_000);
 
@@ -3404,6 +3555,76 @@ describe("background STT lifecycle", () => {
       status: "stopped",
       running: false,
     });
+  });
+
+  it("forwards Meet caption lines from the owning page to the offscreen relay for the meeting record (UN-283)", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) => {
+        if (message.type === "START" && message.action) {
+          return {
+            ok: true,
+            sessionId: message.sessionId,
+            action: {
+              status: "ready",
+              routeId: message.action.routeId,
+              taskKind: message.action.taskKind,
+              runId: message.action.runId,
+              inputSampleRate: 24000,
+            },
+          };
+        }
+        if (message.type === "ACTION_CAPTIONS") {
+          return { ok: true, sessionId: message.sessionId, accepted: message.lines.length };
+        }
+        return ready(message);
+      },
+    });
+    const owner = pageSender();
+    const other = pageSender({ tabId: 77, url: "https://meet.google.com/xyz-abcd-efg" });
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "listener-run", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await expect(
+      harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: { sessionId: "caption-session", engineSetting: "openai-live-delegated" },
+        },
+        owner,
+      ),
+    ).resolves.toMatchObject({ ok: true, session: { mode: "action" } });
+
+    const lines = [
+      { atMs: 1000, speaker: "Maya", text: "John, start a tracker." },
+      { atMs: 2000, speaker: null, text: "Usage is twenty a user." },
+      { atMs: -5, speaker: "Bad", text: "dropped: negative time" },
+      { atMs: 3000, speaker: "Empty", text: "   " },
+    ];
+    await expect(
+      harness.dispatch({ type: "STT_CAPTIONS", sessionId: "caption-session", lines }, owner),
+    ).resolves.toEqual({ ok: true, sessionId: "caption-session", accepted: 2 });
+    const forwarded = harness.offscreenMessages.find(
+      (message) => message.type === "ACTION_CAPTIONS",
+    );
+    expect(forwarded).toMatchObject({ target: "offscreen", sessionId: "caption-session" });
+    expect(forwarded.lines).toEqual([
+      { atMs: 1000, speaker: "Maya", text: "John, start a tracker." },
+      { atMs: 2000, speaker: null, text: "Usage is twenty a user." },
+    ]);
+
+    await expect(
+      harness.dispatch({ type: "STT_CAPTIONS", sessionId: "caption-session", lines }, other),
+    ).resolves.toEqual({ ok: false, error: "not_session_owner" });
+    await expect(
+      harness.dispatch({ type: "STT_CAPTIONS", sessionId: "wrong-session", lines }, owner),
+    ).resolves.toEqual({ ok: false, error: "not_session_owner" });
+    expect(
+      harness.offscreenMessages.filter((message) => message.type === "ACTION_CAPTIONS"),
+    ).toHaveLength(1);
   });
 
   it("keeps retained state and stop sender-scoped across Meet tabs", async () => {

@@ -537,6 +537,7 @@ test("demo channel keeps report order, bounds payloads, and closes on a final ph
       "tabs_ready",
       "joined",
       "prepared",
+      "listener_reseat",
       "started",
       "playing",
       "playback_complete",
@@ -553,7 +554,7 @@ test("demo channel keeps report order, bounds payloads, and closes on a final ph
       assert.equal(response.status, 200, `${phase} should be accepted`);
     }
 
-    assert.deepEqual(DEMO_PHASES.slice(0, 9), phases);
+    assert.deepEqual(DEMO_PHASES.slice(0, 10), phases);
 
     const unknownPhase = await postJson(server, DEMO_REPORT_PATH, {
       commandId: "command-order",

@@ -185,10 +185,12 @@ describe("one-action demo handlers", () => {
     );
     const document = harness.dom.window.document;
     const clicks = [];
-    document.querySelector('[aria-label="Turn off microphone"]').addEventListener("click", (event) => {
-      clicks.push("mic");
-      event.currentTarget.setAttribute("aria-label", "Turn on microphone");
-    });
+    document
+      .querySelector('[aria-label="Turn off microphone"]')
+      .addEventListener("click", (event) => {
+        clicks.push("mic");
+        event.currentTarget.setAttribute("aria-label", "Turn on microphone");
+      });
     document.querySelector('[aria-label="Turn off camera"]').addEventListener("click", (event) => {
       clicks.push("cam");
       event.currentTarget.setAttribute("aria-label", "Turn on camera");
@@ -245,6 +247,23 @@ describe("one-action demo handlers", () => {
     const result = await harness.dispatch({ type: "DEMO_JOIN", mute: [], timeoutMs: 5_000 });
     expect(result).toMatchObject({ ok: true, joined: false, attempts: 0, error: "join_timeout" });
   }, 15_000);
+
+  it("turns Meet captions on when the listening tab joins, so the record gets speaker names", async () => {
+    const harness = createHarness(
+      '<button aria-label="Leave call">Leave</button><button aria-label="Turn on captions (c)">CC</button>',
+    );
+    const doc = harness.dom.window.document;
+    let clicks = 0;
+    doc.querySelector('[aria-label="Turn on captions (c)"]').addEventListener("click", () => {
+      clicks += 1;
+    });
+    await expect(
+      harness.dispatch({ type: "DEMO_JOIN", mute: [], captions: true, timeoutMs: 5_000 }),
+    ).resolves.toMatchObject({ joined: true });
+    expect(clicks).toBe(1);
+    await harness.dispatch({ type: "DEMO_JOIN", mute: [], timeoutMs: 5_000 });
+    expect(clicks).toBe(1);
+  });
 
   it("leaves the call through Meet's own button", async () => {
     const harness = createHarness('<button aria-label="Leave call">Leave</button>');
@@ -1088,6 +1107,78 @@ describe("content-script meeting lifecycle", () => {
     expect(doc.getElementById("usefulnote-stt-panel").getAttribute("data-usefulnote-mode")).toBe(
       "action",
     );
+  });
+
+  it("relays committed caption lines with their speakers while John's session runs (UN-283)", async () => {
+    const harness = createHarness(
+      '<button aria-label="Leave call">Leave</button><div id="captions" role="region" aria-label="Captions"></div>',
+      {
+        settings: { engine: "openai-live-delegated" },
+        handleRuntime(message) {
+          if (message.type === "STT_GET_OWNED_STATE") {
+            return {
+              sessionId: null,
+              status: "stopped",
+              running: false,
+              engines: [],
+              transcripts: {},
+              providers: {},
+              mode: null,
+              action: null,
+            };
+          }
+          if (message.type === "STT_START_CONFIGURED") {
+            return {
+              ok: true,
+              session: {
+                sessionId: message.payload.sessionId,
+                status: "running",
+                running: true,
+                mode: "action",
+                engines: [],
+                transcripts: {},
+                providers: {},
+                action: {
+                  routeId: "openai-live-delegated",
+                  taskKind: message.payload.taskKind,
+                  fixtureId: message.payload.fixtureId,
+                  events: [],
+                  communications: [],
+                },
+              },
+            };
+          }
+          return { ok: true };
+        },
+      },
+    );
+    const doc = harness.dom.window.document;
+    doc.getElementById("usefulnote-stt-toggle").click();
+    await vi.waitFor(() =>
+      expect(doc.getElementById("usefulnote-stt-panel").getAttribute("data-usefulnote-mode")).toBe(
+        "action",
+      ),
+    );
+    const start = harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED");
+
+    const region = doc.getElementById("captions");
+    region.innerHTML =
+      "<div><span>Maya</span><span>John, start a tracker.</span></div>" +
+      "<div><span>Priya</span><span>Usage is twenty a user.</span></div>" +
+      "<div><span>Maya</span><span>Per active user, not per</span></div>";
+    await vi.waitFor(
+      () =>
+        expect(harness.sentMessages.some((message) => message.type === "STT_CAPTIONS")).toBe(true),
+      { timeout: 5000 },
+    );
+    const relayed = harness.sentMessages.find((message) => message.type === "STT_CAPTIONS");
+    expect(relayed.sessionId).toBe(start.payload.sessionId);
+    // The last visible line is still in progress; only the committed lines travel.
+    expect(relayed.lines.map((line) => [line.speaker, line.text])).toEqual([
+      ["Maya", "John, start a tracker."],
+      ["Priya", "Usage is twenty a user."],
+    ]);
+    expect(relayed.lines.every((line) => Number.isFinite(line.atMs) && line.atMs > 0)).toBe(true);
   });
 
   it("starts meeting_summary only after the visible task selector is changed", async () => {

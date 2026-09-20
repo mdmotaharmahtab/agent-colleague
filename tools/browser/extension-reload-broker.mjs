@@ -115,6 +115,7 @@ export const DEMO_PHASES = Object.freeze([
   "tabs_ready",
   "joined",
   "prepared",
+  "listener_reseat",
   "started",
   "playing",
   "playback_complete",

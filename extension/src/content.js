@@ -41,7 +41,7 @@
   const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
   const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "bc3e50cabc84bc392207ce49e271867a2b4470ad646844684aed4109f288b33f";
+    "sha256:" + "72ba714fa3e374e5f4f0b5f2e5910737c420e38d5b2350e6fa07c9bf0447082b";
   const DEV_RELOAD_MARKER = "usefulnote-dev-reload-v1";
   const DEV_RELOAD_DIRECTION_IN = "controller-to-content";
   const DEV_RELOAD_DIRECTION_OUT = "content-to-controller";
@@ -1856,11 +1856,106 @@
     }
   }
 
-  function processCaptions() {
-    const snapshot = Meet.extractCaptions(document);
-    if (snapshot.length) {
-      merger.push(snapshot);
+  // Who said what, for the meeting record (UN-283). Caption rows carry the
+  // speaker; the merger works on joined lines, so remember the speaker per line
+  // and relay newly committed lines to the background while John's session runs.
+  const CAPTION_RELAY_DEBOUNCE_MS = 1500;
+  const CAPTION_RELAY_BATCH = 50;
+  const speakerByCaptionLine = new Map();
+  const captionFirstSeenAtMs = new Map();
+  let captionRelayTimer = null;
+  let captionRelayInFlight = false;
+
+  function rememberCaptionEntry(entry, atMs) {
+    if (!speakerByCaptionLine.has(entry.line)) {
+      speakerByCaptionLine.set(entry.line, entry.speaker);
+      captionFirstSeenAtMs.set(entry.line, atMs);
+      if (speakerByCaptionLine.size > 1200) {
+        const oldest = speakerByCaptionLine.keys().next().value;
+        speakerByCaptionLine.delete(oldest);
+        captionFirstSeenAtMs.delete(oldest);
+      }
     }
+  }
+
+  function captionRelayEligible() {
+    return Boolean(
+      active &&
+      renderedSession?.mode === "action" &&
+      renderedSession?.sessionId &&
+      ["starting", "running"].includes(sttStatus),
+    );
+  }
+
+  function scheduleCaptionRelay() {
+    if (captionRelayTimer !== null || !captionRelayEligible()) return;
+    captionRelayTimer = setTimeout(() => {
+      captionRelayTimer = null;
+      void relayCommittedCaptions();
+    }, CAPTION_RELAY_DEBOUNCE_MS);
+  }
+
+  // Lines already sent are remembered by text so a line Meet refines in place
+  // (the merger replaces it rather than appending) is sent again as an update;
+  // the helper keeps the longer version.
+  const relayedCaptionTexts = [];
+
+  async function relayCommittedCaptions() {
+    if (captionRelayInFlight || !captionRelayEligible()) return;
+    const committed = merger.lines().slice(0, -1);
+    const now = Date.now();
+    const pending = [];
+    for (let index = 0; index < committed.length && pending.length < CAPTION_RELAY_BATCH; index++) {
+      const line = committed[index];
+      if (index < relayedCaptionTexts.length && relayedCaptionTexts[index] === line) continue;
+      const speaker = speakerByCaptionLine.get(line) ?? null;
+      const text = speaker && line.startsWith(speaker) ? line.slice(speaker.length).trim() : line;
+      pending.push({
+        index,
+        line,
+        entry: { atMs: captionFirstSeenAtMs.get(line) ?? now, speaker, text },
+      });
+    }
+    if (!pending.length) return;
+    captionRelayInFlight = true;
+    try {
+      const response = await sendRuntimeMessage({
+        type: "STT_CAPTIONS",
+        sessionId: renderedSession.sessionId,
+        lines: pending.map((item) => item.entry),
+      });
+      if (response?.ok) {
+        for (const item of pending) relayedCaptionTexts[item.index] = item.line;
+      }
+    } catch {
+      // Best effort: the next caption change retries the same lines.
+    } finally {
+      captionRelayInFlight = false;
+    }
+    if (merger.lines().length - 1 > relayedCaptionTexts.length) scheduleCaptionRelay();
+  }
+
+  function resetCaptionRelay() {
+    if (captionRelayTimer !== null) {
+      clearTimeout(captionRelayTimer);
+      captionRelayTimer = null;
+    }
+    relayedCaptionTexts.length = 0;
+    speakerByCaptionLine.clear();
+    captionFirstSeenAtMs.clear();
+  }
+
+  function processCaptions() {
+    const entries =
+      typeof Meet.extractCaptionEntries === "function"
+        ? Meet.extractCaptionEntries(document)
+        : null;
+    const snapshot = entries ? entries.map((entry) => entry.line) : Meet.extractCaptions(document);
+    if (!snapshot.length) return;
+    const now = Date.now();
+    if (entries) for (const entry of entries) rememberCaptionEntry(entry, now);
+    const { changed } = merger.push(snapshot);
+    if (changed) scheduleCaptionRelay();
   }
 
   function scheduleProcess() {
@@ -1973,6 +2068,7 @@
     removeSttPanel();
     audioCheckText = null;
     merger.reset();
+    resetCaptionRelay();
     notifyMeetingLeft(departedCode, reason);
     console.info("[UsefulNote] left meeting");
   }
@@ -2006,11 +2102,11 @@
   function demoVisible(el) {
     return Boolean(
       el &&
-        el.nodeType === 1 &&
-        !el.hidden &&
-        !el.hasAttribute("hidden") &&
-        el.getAttribute("aria-hidden") !== "true" &&
-        !el.disabled,
+      el.nodeType === 1 &&
+      !el.hidden &&
+      !el.hasAttribute("hidden") &&
+      el.getAttribute("aria-hidden") !== "true" &&
+      !el.disabled,
     );
   }
 
@@ -2088,6 +2184,19 @@
     return results.every(Boolean);
   }
 
+  // Best effort: click Meet's "Turn on captions" control when it is visible and
+  // captions are off. Returns true when a click was made. Never throws.
+  function enableMeetCaptions() {
+    try {
+      const button = findDemoAriaButton(/^turn on captions/i);
+      if (!button) return false;
+      button.click();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function demoJoin(message) {
     const wantMute = new Set(Array.isArray(message.mute) ? message.mute : []);
     const timeoutMs = Math.min(Math.max(Number(message.timeoutMs) || 75_000, 5_000), 180_000);
@@ -2095,7 +2204,12 @@
     let attempts = 0;
     let lastClickAt = 0;
     while (Date.now() < deadline) {
-      if (Meet.isInMeeting(document)) return demoStatus({ joined: true, attempts });
+      if (Meet.isInMeeting(document)) {
+        // The meeting record needs speaker names, which only Meet's captions
+        // carry; the listening tab turns them on once it is in the call.
+        if (message.captions === true) enableMeetCaptions();
+        return demoStatus({ joined: true, attempts });
+      }
       for (const control of ["microphone", "camera"]) {
         if (!wantMute.has(control)) continue;
         const button = findDemoAriaButton(new RegExp(`^turn off ${control}`, "i"));
