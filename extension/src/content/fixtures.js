@@ -58,11 +58,11 @@
       label: "Spending diagnostic",
       sha256: UN276_SPENDING_FIXTURE_SHA256,
     }),
-    // A candidate recording: selectable, but the diagnostic plan above is the
-    // default safe-local selection.
+    // The budget meeting every proven demo run used, and the one recording
+    // that ships with the repository. The owner accepted it by listening.
     "un276-natural-spending-v1": Object.freeze({
       taskKind: "safe_local_tools",
-      label: "Natural spending (candidate)",
+      label: "Budget meeting (demo)",
       sha256: UN276_NATURAL_SPENDING_FIXTURE_SHA256,
     }),
     "un007-elevenlabs-multiaction-clear-v3-selected": Object.freeze({
@@ -75,7 +75,7 @@
     action_item: "natural-named-action-meeting-v2",
     meeting_summary: "natural-named-summary-meeting-v1",
     [GENERAL_MEETING_TASK_KIND]: "un007-elevenlabs-multiaction-clear-v3-selected",
-    safe_local_tools: "un276-spending-model-plan-v1",
+    safe_local_tools: "un276-natural-spending-v1",
   });
   // The fixture menu's first choice for tasks that can run in a real meeting:
   // the session then carries no recording and John acts on what the room asks.

@@ -23,13 +23,14 @@ export const APPROVED_UN276_SPENDING_FIXTURE_RELATIVE_PATH =
   ".local/evidence/UN-276-spending-fixture-v1/spending-model-meeting-local-sapi.wav";
 export const APPROVED_UN276_SPENDING_FIXTURE_SHA256 =
   "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0";
-// Candidate natural John-alias recording of the spending meeting. It has not
-// passed the listening check yet, so this route only makes it reachable for
-// trials; it is not one of the approved recordings.
+// The budget meeting every proven demo run used, and the one recording that
+// ships with the repository. Its plan is fixtures/un276-natural-spending-v1.json.
+// The extension pins the same SHA-256 in fixture-contracts.js; a regenerated
+// recording needs both pins updated.
 export const APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH =
   "/v1/approved-un276-natural-spending-fixture.wav";
 export const APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH =
-  ".local/evidence/UN-276-natural-spending-v1/attempt-2/un276-natural-spending.wav";
+  "tools/meeting-eval/fixtures/audio/un276-natural-spending-v1.wav";
 export const APPROVED_UN276_NATURAL_SPENDING_FIXTURE_SHA256 =
   "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2";
 export const APPROVED_GENERAL_MEETING_FIXTURE_PATH = "/v1/approved-general-meeting-fixture.wav";

@@ -259,7 +259,7 @@ test("broker serves the natural spending candidate on its own hash-bound path", 
   );
   assert.equal(
     APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH,
-    ".local/evidence/UN-276-natural-spending-v1/attempt-2/un276-natural-spending.wav",
+    "tools/meeting-eval/fixtures/audio/un276-natural-spending-v1.wav",
   );
   assert.equal(
     APPROVED_UN276_NATURAL_SPENDING_FIXTURE_SHA256,

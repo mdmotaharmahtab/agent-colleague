@@ -284,3 +284,18 @@ test("the CLI only accepts bounded modes and attempt numbers", () => {
   assert.throws(() => parseCliArgs(["render"]), /--attempt is required/);
   assert.throws(() => parseCliArgs(["align", "--seed", "1"]), /Unknown option/);
 });
+
+test("the shipped recording matches the fingerprint the broker and extension pin", async () => {
+  const { createHash } = await import("node:crypto");
+  const broker = await import("../tools/browser/extension-reload-broker.mjs");
+  const audio = await readFile(
+    resolve(PROJECT_ROOT, broker.APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH),
+  );
+  const sha256 = createHash("sha256").update(audio).digest("hex");
+  assert.equal(sha256, broker.APPROVED_UN276_NATURAL_SPENDING_FIXTURE_SHA256);
+  const contracts = await readFile(
+    resolve(PROJECT_ROOT, "extension/src/background/fixture-contracts.js"),
+    "utf8",
+  );
+  assert.match(contracts, new RegExp(`UN276_NATURAL_SPENDING_FIXTURE_SHA256 =\\s+"${sha256}"`));
+});

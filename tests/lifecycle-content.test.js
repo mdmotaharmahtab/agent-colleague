@@ -1535,7 +1535,7 @@ describe("content-script meeting lifecycle", () => {
     );
   });
 
-  it("makes the natural spending-demo candidate selectable without making it the default", async () => {
+  it("makes the budget-meeting demo selectable while Live meeting stays the default", async () => {
     const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
       settings: { engine: "openai-realtime-direct" },
       handleRuntime(message) {
@@ -1578,13 +1578,13 @@ describe("content-script meeting lifecycle", () => {
     taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
     const fixtureControl = doc.getElementById("usefulnote-action-fixture");
     // Both safe-local fixtures are offered after the live choice, which stays
-    // selected: listening QA has not accepted the natural candidate's bytes.
+    // selected so a real meeting never replays a recording by accident.
     expect(
       Array.from(fixtureControl.options, (option) => [option.value, option.textContent]),
     ).toEqual([
       ["live", "Live meeting"],
       ["un276-spending-model-plan-v1", "Spending diagnostic"],
-      ["un276-natural-spending-v1", "Natural spending (candidate)"],
+      ["un276-natural-spending-v1", "Budget meeting (demo)"],
     ]);
     expect(fixtureControl.value).toBe("live");
 

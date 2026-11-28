@@ -121,9 +121,9 @@ const UN276_SPENDING_APPLICATION_CONTEXT = Object.freeze({
   meetingDate: "2026-09-13",
   participantNames: Object.freeze(["Maya", "Jon", "Priya"]),
 });
-// Candidate natural John-alias recording of the spending meeting. It failed the
-// listening check for realism, so the contract only makes it selectable and
-// runnable for trials; the SAPI-voiced plan stays the default selection.
+// The budget meeting every proven demo run used, and the one recording that
+// ships with the repository (tools/meeting-eval/fixtures/audio/). It is the
+// default for the spending tools. The broker pins the same SHA-256.
 const UN276_NATURAL_SPENDING_FIXTURE_ID = "un276-natural-spending-v1";
 const UN276_NATURAL_SPENDING_FIXTURE_SHA256 =
   "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2";
@@ -240,7 +240,7 @@ const DEFAULT_ACTION_FIXTURE_IDS = Object.freeze({
   action_item: ACTION_FIXTURE_ID,
   meeting_summary: SUMMARY_FIXTURE_ID,
   [GENERAL_MEETING_TASK_KIND]: GENERAL_MEETING_FIXTURE_ID,
-  [SAFE_LOCAL_TASK_KIND]: UN276_SPENDING_FIXTURE_ID,
+  [SAFE_LOCAL_TASK_KIND]: UN276_NATURAL_SPENDING_FIXTURE_ID,
 });
 const ACTION_FIXTURE_CONTRACTS = Object.freeze({
   [ACTION_FIXTURE_ID]: Object.freeze({

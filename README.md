@@ -63,50 +63,27 @@ and live mode, each named in its commit message.
 | `tools/browser/`            | A kit that drives a project-local Chrome for end-to-end tests and teammate windows |
 | `tools/meeting-eval/`       | Meeting fixtures, generators and evaluators used to choose and test the engine     |
 | `tools/transcription-eval/` | The speech-to-text provider comparison                                             |
+| `docs/setup-and-demo.md`    | Step-by-step setup, and running the demo with the recorded budget meeting          |
+| `docs/project-status.md`    | What is proven, with the numbers, and what to build next                           |
 | `docs/developer-guide.md`   | How the parts work together, how to change them, and what comes next               |
 | `docs/vision.md`            | The product vision, written before the build                                       |
 
 ## Running it
 
-Requirements: Node.js 22, Google Chrome, a Google account for Meet, and an API
-key for at least one supported speech provider (OpenAI Realtime or Gemini Live
-for the full colleague; Deepgram or AssemblyAI for transcription only).
+Follow [docs/setup-and-demo.md](docs/setup-and-demo.md): about 30 minutes
+from a fresh clone to John working a real Meet call. It ends with one command,
 
 ```bash
-npm install
-npm --prefix tools/browser install
-npm test                  # extension and helper unit tests (Vitest)
-npm run test:node         # helper, dashboard and fixture tests (node:test)
-npm run test:browser-tools
+node tools/meeting-eval/demo-run.mjs
 ```
 
-1. Put the key for John's engine where the helper reads it:
-   `secrets/openai_api_key/api_key.txt` for the OpenAI engines or
-   `secrets/gemini_api_key/api_key.txt` for Gemini Live (and
-   `secrets/assembly_ai_api_key/api_key.txt` for the AssemblyAI cascade). The
-   `secrets/` folder is ignored by git.
-2. Start the helper program and the dashboard:
+which creates a Meet call, plays the recorded budget meeting into it from a
+second tab, and reports what John did. The recording ships in
+`tools/meeting-eval/fixtures/audio/`.
 
-   ```bash
-   node helper/cli.mjs
-   ```
-
-3. In Chrome, open `chrome://extensions`, turn on Developer mode, choose
-   "Load unpacked" and pick the `extension/` folder.
-4. Click the UsefulNote icon in Chrome's toolbar, open Settings, choose an
-   action engine such as "GPT-Live + GPT-5.5 actions" or "Gemini Live
-   actions", and press Save settings. The default engine only transcribes.
-   (Keys for the transcription-only engines, Deepgram and AssemblyAI, are
-   entered in this same Settings panel.)
-5. Join a Google Meet call and open the UsefulNote panel in the call. Choose
-   what John should do (for the spreadsheet example above, "Spending tools")
-   and press Start.
-
-`node tools/meeting-eval/demo-run.mjs` replays a generated office
-conversation into a new Meet call and reports what John did. The audio is not
-in the repository; create it first with
-`tools/meeting-eval/generate-un276-natural-spending-v1.mjs`, which voices the
-conversation with Gemini and needs `secrets/gemini_api_key/api_key.txt`.
+Where the project stands and what to build next:
+[docs/project-status.md](docs/project-status.md). A coding agent should start
+from [AGENTS.md](AGENTS.md).
 
 ## Limits
 
@@ -123,9 +100,8 @@ This is a working prototype, not a product.
 - A teammate joining under its own name needs a Google account of its own,
   signed in once in its window. Meetings created by personal Google accounts
   do not admit visitors who are not signed in.
-- Built and tested on Windows with Chrome. Teammates joining from their own
-  window currently need Windows. The browser kit's scripts expect Node 22 in
-  `.tools/` (see `tools/browser/README.md`).
+- Built and tested on Windows with Chrome and Node.js 22. Teammates joining
+  from their own window currently need Windows.
 - Workbooks are written with the open-source ExcelJS library and have no
   picture preview; open the .xlsx file to see one.
 
@@ -135,6 +111,10 @@ Evaluation fixtures in earlier commits (from 2026-09-14) contain transcript
 excerpts from the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/)
 (University of Edinburgh and partners), licensed CC BY 4.0, reformatted for
 those tests. Their audio was downloaded by a script, never stored here.
+
+The demo recording in `tools/meeting-eval/fixtures/audio/` was voiced with
+Google Gemini text-to-speech from the script in
+`tools/meeting-eval/fixtures/un276-natural-spending-v1.json`.
 
 ## License
 

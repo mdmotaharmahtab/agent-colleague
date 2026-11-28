@@ -81,8 +81,8 @@ adds a small UsefulNote panel with a Start button, reads Meet's captions for
 speaker names, and types John's replies into the meeting chat. For the usage
 request, the "Saved" line appears here.
 
-**What starts it and what runs it.** Chrome loads it from `extension/`; the
-"Running it" section of `README.md` gives the steps. Extension code runs in
+**What starts it and what runs it.** Chrome loads it from `extension/`;
+step 4 of [setup-and-demo.md](setup-and-demo.md) gives the steps. Extension code runs in
 three places: a _content script_ runs inside the web page and can read and
 click it; a _service worker_ runs in the background, once for the whole
 browser, and holds state; an _offscreen page_ is a hidden page the extension
@@ -129,10 +129,10 @@ client for `ws://127.0.0.1:43127/v1/action`. The same connection later
 carries John's chat lines back.
 
 ```text
-Figure 2. The audio path inside the extension.
-
 tab capture (chrome.tabCapture) ─► offscreen.js ─► audio.js (resample) ─► relay.js ─► helper
 ```
+
+**Figure 2.** The audio path inside the extension.
 
 In a replayed test meeting, `src/meet-audio-bridge.js` also runs inside the
 Meet page and plays the recording into the call as if it came from a
@@ -168,12 +168,12 @@ the "sidecar". For the usage request, this is where the tool call arrives and
 becomes a saved row:
 
 ```text
-Figure 3. What happens to one tool call.
-
 model's tool call ─► is this tool allowed for John? ─► tool writes a new revision
    ─► reopen the file, compare every cell ─► result to the model ─► chat line to Meet
                        (any "no" or mismatch: John reports the failure instead)
 ```
+
+**Figure 3.** What happens to one tool call.
 
 **What starts it and what runs it.** You start it with
 `node helper/cli.mjs`. It listens on
@@ -322,13 +322,13 @@ names. The server was first written to reload the extension during
 development, hence its name.
 
 ```text
-Figure 4. A teammate joining a meeting.
-
 Teammates page "Bring into meeting" ─► teammate-seats.mjs ─► browser kit opens the teammate's window
    ─► window asks to join ─► broker lists the teammate as waiting
    ─► user's extension sees the name in Meet's waiting room ─► clicks Admit
    ─► teammate's own extension starts a live session in its window
 ```
+
+**Figure 4.** A teammate joining a meeting.
 
 **How it fails.** Meet refuses visitors who are not signed in to meetings
 created by personal accounts, so an unsigned window is never admitted. The
@@ -337,21 +337,21 @@ window is managed with PowerShell, so teammate windows work only on Windows.
 
 ## One request, hop by hop
 
-```text
-Figure 5. The usage request through the code.
+| Hop | What happens                        | Where in the code                                                                         |
+| --- | ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| 1   | Speaker talks in Meet               | the user's Meet tab (audio only)                                                          |
+| 2   | Tab audio captured                  | `src/background/session-lifecycle.js` → `src/offscreen.js`                                |
+| 3   | Audio sent to the helper            | `src/action/relay.js` → `ws://127.0.0.1:43127/v1/action`                                  |
+| 4   | Session receives audio              | `helper/server.mjs` → `controller.mjs` `createSessionController()`                        |
+| 5   | Audio streamed to the model         | `direct-clients.mjs` (route `openai-live-delegated`)                                      |
+| 6   | Model calls `write_rows`            | `controller.mjs` `runToolCall()` → `safe-local-calls.mjs` `runCall()`                     |
+| 7   | Tool allowed? Then write and verify | `capability-runtime/excel-workbook-capability.mjs`, `build-workbook.mjs`                  |
+| 8   | Receipt and chat text               | `safe-local-calls.mjs`, `chat-text.mjs` `safeLocalWriteConfirmation()`                    |
+| 9   | Chat line to the extension          | `src/action/relay.js` → `src/background/action-relay.js` (`POST_CHAT`) → `src/content.js` |
+| 10  | Typed into Meet chat                | `src/meet.js` `postChatMessage()`                                                         |
+| 11  | Kept for later                      | `helper/meeting-record.mjs` → `.local/meetings/…`                                         |
 
- 1. Speaker talks in Meet              user's tab            (audio only)
- 2. Tab audio captured                 src/background/session-lifecycle.js → src/offscreen.js
- 3. Audio sent to the helper           src/action/relay.js → ws://127.0.0.1:43127/v1/action
- 4. Session receives audio             helper/server.mjs → controller.mjs createSessionController()
- 5. Audio streamed to the model        direct-clients.mjs (route openai-live-delegated)
- 6. Model calls write_rows             controller.mjs runToolCall() → safe-local-calls.mjs runCall()
- 7. Tool allowed? then write + verify  capability-runtime/excel-workbook-capability.mjs, build-workbook.mjs
- 8. Receipt and chat text              safe-local-calls.mjs, chat-text.mjs safeLocalWriteConfirmation()
- 9. Chat line to the extension         src/action/relay.js → src/background/action-relay.js (POST_CHAT) → src/content.js
-10. Typed into Meet chat               src/meet.js postChatMessage()
-11. Kept for later                     helper/meeting-record.mjs → .local/meetings/…
-```
+**Table 4.** The usage request through the code.
 
 In hop 9 the chat line travels back over the same WebSocket to the offscreen
 page, whose `relay.js` passes it to the service worker. The worker's
@@ -373,7 +373,7 @@ lead to.
 | A tool call is accepted when | Its arguments match the tool's schema          | It is a call the fixture expects, and the recording has reached the moment it was asked for |
 | Why                          | There is no script to compare against          | A change that breaks John's behaviour fails a test                                          |
 
-**Table 4.** The two modes.
+**Table 5.** The two modes.
 
 The usage request ran in fixture mode. Live mode was added afterwards; it
 passes its unit and integration tests but has not yet run in a real meeting.
@@ -387,7 +387,7 @@ calls.
 
 ```bash
 npm install
-npm --prefix tools/browser install
+npm --prefix tools/browser ci
 ```
 
 | Command                      | What it checks                                                                                    |
@@ -399,9 +399,13 @@ npm --prefix tools/browser install
 | `npm run format:check`       | Prettier (`.prettierrc.json`)                                                                     |
 | `npm run check:extension`    | That every file the extension names exists and its scripts load in order, without starting Chrome |
 
-**Table 5.** The checks. GitHub runs all of them on every push and pull
-request to `main` (`.github/workflows/ci.yml`); the repository's front page
-(`README.md`) has the steps to run John in a meeting.
+**Table 6.** The checks. GitHub runs all of them on every push and pull
+request to `main` (`.github/workflows/ci.yml`);
+[setup-and-demo.md](setup-and-demo.md) has the steps to run John in a meeting.
+In a fresh clone, 2 node:test tests and 5 browser-kit tests report as skipped:
+they need local recordings or symbolic links. `tests/human-capture.test.mjs`
+is in no script on purpose: it opens Chrome to test an evaluation tool, not
+the product.
 
 ### Conventions
 
@@ -422,20 +426,21 @@ request to `main` (`.github/workflows/ci.yml`); the repository's front page
   `node scripts/extension-reload-marker.mjs --write`; a test fails if you
   forget.
 - **Nothing secret in the repository.** Keys live in `secrets/`, and
-  recordings and meeting records in `.local/`; both are ignored by git.
+  meeting records and logs in `.local/`; both are ignored by git. The one
+  recording that ships is the demo's, in `tools/meeting-eval/fixtures/audio/`.
 
 ### Adding a tool or an engine
 
 A new tool needs four changes:
 
 ```text
-Figure 6. Where a new tool is wired in.
-
 register it ─► grant it ─► offer it to the model ─► give it a chat line
 (a file like     (SAFE_LOCAL_     (SAFE_LOCAL_APPROVED_      (chat-text.mjs)
  excel-workbook-  GRANTS)          PROVIDER_TOOL_NAMES)
  capability.mjs)
 ```
+
+**Figure 5.** Where a new tool is wired in.
 
 1. Register it in a file like `excel-workbook-capability.mjs`, with
    `createCapabilityRegistry().register()` (`registry.mjs`): its name,
@@ -459,16 +464,17 @@ each match.
 
 ## What comes next
 
-| Next step                             | Why                                                                             | Where to start                                                                                 |
-| ------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Prove live mode in a real meeting     | It is tested only below the Meet level                                          | Start in a meeting with an action engine                                                       |
-| A live form for the meeting companion | It still needs a fixture                                                        | `helper/general-meeting-companion.mjs`, `helper/meeting-actions.mjs`                           |
-| Join meetings from the calendar       | Teammates arrive without anyone pressing Start                                  | The dashboard's Teammates page, `teammate-seats.mjs`                                           |
-| A voice for teammates                 | Their windows have no microphone                                                | `meet-audio-bridge.js`                                                                         |
-| Teammate windows on Linux and macOS   | They manage the window with PowerShell                                          | `teammate-seats.mjs`                                                                           |
-| More tools                            | Jira tickets, documents and presentations are in John's tool list but not built | `GENERAL_MEETING_TOOL_CATALOG` in `helper/general-meeting-companion.mjs`, then "Adding a tool" |
+| Next step                             | Why                                                                             | Where to start                                                                                                                                       |
+| ------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prove live mode in a real meeting     | It is tested only below the Meet level                                          | Start in a meeting with an action engine                                                                                                             |
+| A live form for the meeting companion | It still needs a fixture                                                        | `helper/general-meeting-companion.mjs`, `helper/meeting-actions.mjs`                                                                                 |
+| Join meetings from the calendar       | Teammates arrive without anyone pressing Start                                  | The dashboard's Teammates page, `teammate-seats.mjs`                                                                                                 |
+| Apply the dashboard's tool choices    | Every session gets the same tools, whatever was picked for the teammate         | Each teammate's `tools` list in `tools/dashboard/store.mjs`, and `SAFE_LOCAL_GRANTS` in `safe-local-session.mjs`, which a session's grants come from |
+| A voice for teammates                 | Their windows have no microphone                                                | `meet-audio-bridge.js`                                                                                                                               |
+| Teammate windows on Linux and macOS   | They manage the window with PowerShell                                          | `teammate-seats.mjs`                                                                                                                                 |
+| More tools                            | Jira tickets, documents and presentations are in John's tool list but not built | `GENERAL_MEETING_TOOL_CATALOG` in `helper/general-meeting-companion.mjs`, then "Adding a tool"                                                       |
 
-**Table 6.** The path forward.
+**Table 7.** The path forward.
 
 ## When a result looks wrong
 
@@ -483,7 +489,7 @@ Walk the path backwards, from what you saw to what produced it.
 | A wrong file                 | The receipt and the revision it names                                                          | Compare the revision with what the tool call asked for              |
 | Nothing happens              | Port 43127, and the extension panel                                                            | The helper is not running, or the session never started             |
 
-**Table 7.** Debugging backwards.
+**Table 8.** Debugging backwards.
 
 ## Glossary
 

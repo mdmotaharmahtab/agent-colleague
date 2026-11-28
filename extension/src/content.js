@@ -52,7 +52,7 @@
   const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
   const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "e014da671bc97b41bc75d4e58bdd819aff2eed863d244419fde629e82004a727";
+    "sha256:" + "f4f66204ddff783e142f40bd9cba270930749a0f0bea2c2fe377053e96a397ba";
   const BRIDGE_MARKER = "usefulnote-meet-audio-bridge-v1";
   const BRIDGE_ACTIVATION_KEY = "usefulnote.meetAudioBridge.v1";
   const BRIDGE_ACTIVATION_MARKER = "usefulnote-meet-audio-activation-v1";
