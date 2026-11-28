@@ -100,6 +100,18 @@ describe("general Excel workbook toolset", () => {
     assert.equal(parseCellValue(""), null);
   });
 
+  it("stores a carriage return as a line break and refuses text a workbook cannot hold", () => {
+    assert.equal(parseCellValue("first\r\nsecond\rthird"), "first\nsecond\nthird");
+    assert.equal(parseCellValue("tab\tseparated"), "tab\tseparated");
+    for (const text of ["bell\u0007", "nul\u0000", "del\u007f", "x￾", "lone\ud800", "_x0041_"]) {
+      assert.throws(
+        () => parseCellValue(text),
+        (error) => error.code === "invalid_cell_text",
+        JSON.stringify(text),
+      );
+    }
+  });
+
   it("plays the spending conversation as ordinary spreadsheet calls and saves three verified rows", async () => {
     const session = excelSession();
     const call = caller(session);
@@ -642,6 +654,25 @@ describe("Excel workbook file on disk", () => {
 
     const reopened = await verifyWorkbookRevision({ source, output });
     assert.equal(reopened.verificationDigest, built.verificationDigest);
+  });
+
+  it("reads back accepted multi-line text exactly, and an Excel escape would not", async () => {
+    const accepted = {
+      ...source,
+      rows: [["Notes", 1, parseCellValue("line one\r\nline two\tend _X0041_ _x004a_")]],
+    };
+    const output = `outputs/test-runs/${randomUUID()}/tracker.xlsx`;
+    const built = await buildWorkbookRevision({ source: accepted, output });
+    const reopened = await verifyWorkbookRevision({ source: accepted, output });
+    assert.equal(reopened.verificationDigest, built.verificationDigest);
+
+    // The reason _xHHHH_ is refused: the file reads it back as "A".
+    const escaped = { ...source, rows: [["Notes", 1, "_x0041_"]] };
+    const escapedOutput = `outputs/test-runs/${randomUUID()}/tracker.xlsx`;
+    await buildWorkbookRevision({ source: escaped, output: escapedOutput }).catch(() => null);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(resolve(projectRoot, escapedOutput));
+    assert.equal(workbook.getWorksheet(SHEET).getCell("C2").value, "A");
   });
 
   it("refuses to overwrite a revision and rejects a file that does not match its source", async () => {

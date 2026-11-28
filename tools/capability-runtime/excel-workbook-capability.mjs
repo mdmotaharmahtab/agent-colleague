@@ -290,14 +290,39 @@ function normalizeHeader(value) {
   return header;
 }
 
+// Excel's own escape for a character; the saved file reads `_x0041_` back as "A".
+const EXCEL_ESCAPE_RE = /_x[0-9A-F]{4}_/;
+
+// Text a saved workbook reads back unchanged: no lone surrogates, no control
+// characters other than tab and line break, and none of the characters XML
+// forbids (U+FFFE, U+FFFF).
+function storableCellText(text) {
+  if (!text.isWellFormed()) return false;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if ((code < 32 && code !== 9 && code !== 10) || code === 127 || code >= 0xfffe) return false;
+  }
+  return true;
+}
+
 /**
  * Cell values arrive as text, the way a person types into a cell. Anything that
  * reads as a plain number is stored as a number so totals stay numeric; a
  * leading apostrophe forces text, exactly like Excel.
+ *
+ * The saved file must read back exactly, so text it cannot hold is refused
+ * rather than saved changed. A carriage return is stored as the line break it
+ * means.
  */
 export function parseCellValue(raw) {
-  const text = typeof raw === "string" ? raw.trim() : "";
+  const text = typeof raw === "string" ? raw.replace(/\r\n?/g, "\n").trim() : "";
   if (!text) return null;
+  if (!storableCellText(text)) {
+    fail("invalid_cell_text", "a cell contains a control character a workbook cannot store");
+  }
+  if (EXCEL_ESCAPE_RE.test(text)) {
+    fail("invalid_cell_text", "a cell contains an Excel escape such as _x0041_");
+  }
   if (text.startsWith("'")) {
     const literal = text.slice(1).trim();
     return literal || null;

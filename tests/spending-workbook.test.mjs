@@ -10,8 +10,8 @@ import {
   validatePersistedWorkbookContent,
   verifySpendingWorkbookRevision,
   validateSpendingWorkbookInput,
-  writeWorkbookExclusively,
 } from "../tools/capability-runtime/build-spending-workbook.mjs";
+import { writeWorkbookExclusively } from "../tools/capability-runtime/workbook-files.mjs";
 
 const fixture = {
   schemaVersion: 1,

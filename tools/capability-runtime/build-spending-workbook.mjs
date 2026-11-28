@@ -1,15 +1,22 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { access, mkdir, readFile, stat } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import ExcelJS from "exceljs";
 
+import {
+  artifactPath,
+  contained,
+  fail,
+  isRecord,
+  mustNotExist,
+  portableProjectPath,
+  projectRoot,
+  writeWorkbookExclusively,
+} from "./workbook-files.mjs";
 import { styleCells, usedValues } from "./xlsx-cells.mjs";
-
-const projectRoot = resolve(import.meta.dirname, "../..");
-const outputRoot = resolve(projectRoot, "outputs");
 const WORKBOOK_HEADERS = Object.freeze([
   "Structure ID",
   "Component",
@@ -18,19 +25,6 @@ const WORKBOOK_HEADERS = Object.freeze([
   "Currency",
   "Notes",
 ]);
-
-function fail(message) {
-  throw new Error(message);
-}
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function contained(boundary, candidate) {
-  const child = relative(boundary, candidate);
-  return child === "" || (!child.startsWith(`..${sep}`) && child !== ".." && !isAbsolute(child));
-}
 
 function text(value, label, maximum) {
   if (
@@ -103,27 +97,6 @@ function parseArgs(argv) {
   return result;
 }
 
-async function mustNotExist(path, label) {
-  try {
-    await access(path);
-    fail(`${label} already exists`);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-}
-
-function artifactPath(output) {
-  const outputPath = resolve(projectRoot, output);
-  if (
-    !contained(outputRoot, outputPath) ||
-    outputPath === outputRoot ||
-    !outputPath.endsWith(".xlsx")
-  ) {
-    fail("Output must be an XLSX file below outputs/");
-  }
-  return outputPath;
-}
-
 function workbookPaths(input, output) {
   const inputPath = resolve(projectRoot, input);
   if (!contained(projectRoot, inputPath) || !inputPath.endsWith(".json")) {
@@ -182,23 +155,6 @@ function verifyWorkbookContent(workbook, source) {
     headers: [table.columns.map((column) => column.name)],
   }));
   return validatePersistedWorkbookContent({ usedValues: usedValues(sheet), tables }, source);
-}
-
-export async function writeWorkbookExclusively(path, bytes, writer = writeFile) {
-  try {
-    await writer(path, bytes, { flag: "wx" });
-  } catch (error) {
-    if (error?.code === "EEXIST") {
-      const conflict = new Error("Workbook output already exists");
-      conflict.code = "output_exists";
-      throw conflict;
-    }
-    throw error;
-  }
-}
-
-function portableProjectPath(path) {
-  return relative(projectRoot, path).split(sep).join("/");
 }
 
 async function artifactMetadata(outputPath, source, verification) {
@@ -305,7 +261,7 @@ async function inspectPersistedWorkbook({ source, outputPath }) {
 export async function buildSpendingWorkbookRevision({ source: rawSource, output }) {
   const source = validateSpendingWorkbookInput(rawSource);
   const outputPath = artifactPath(output);
-  await mustNotExist(outputPath, "Output");
+  await mustNotExist(outputPath);
   return persistWorkbookRevision({ source, outputPath });
 }
 
@@ -320,7 +276,7 @@ export async function verifySpendingWorkbookRevision({ source: rawSource, output
 export async function buildSpendingWorkbook({ input, output }) {
   const { inputPath, outputPath } = workbookPaths(input, output);
   const source = await loadSource(inputPath);
-  await mustNotExist(outputPath, "Output");
+  await mustNotExist(outputPath);
   const result = await persistWorkbookRevision({ source, outputPath });
   return { output: result.output, rowCount: result.rowCount };
 }

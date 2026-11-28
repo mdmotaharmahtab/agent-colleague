@@ -1,9 +1,17 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { access, mkdir, readFile, stat } from "node:fs/promises";
+import { dirname } from "node:path";
 
 import ExcelJS from "exceljs";
 
+import {
+  artifactPath,
+  fail,
+  isRecord,
+  mustNotExist,
+  portableProjectPath,
+  writeWorkbookExclusively,
+} from "./workbook-files.mjs";
 import { styleCells, usedValues } from "./xlsx-cells.mjs";
 
 /**
@@ -15,27 +23,11 @@ import { styleCells, usedValues } from "./xlsx-cells.mjs";
  * by cell against the exact in-memory source before it is reported as saved.
  */
 
-const projectRoot = resolve(import.meta.dirname, "../..");
-const outputRoot = resolve(projectRoot, "outputs");
-
 export const MAX_WORKBOOK_COLUMNS = 12;
 export const MAX_WORKBOOK_ROWS = 200;
 export const MAX_HEADER_LENGTH = 40;
 export const MAX_CELL_TEXT_LENGTH = 300;
 export const MAX_CELL_NUMBER = 1_000_000_000_000;
-
-function fail(message) {
-  throw new Error(message);
-}
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function contained(boundary, candidate) {
-  const child = relative(boundary, candidate);
-  return child === "" || (!child.startsWith(`..${sep}`) && child !== ".." && !isAbsolute(child));
-}
 
 function normalizedHeaderKey(value) {
   return value
@@ -122,31 +114,6 @@ export function validatePersistedWorkbookContent(rawContent, rawSource) {
   return { rowCount: source.rows.length, headers: [...source.headers] };
 }
 
-function artifactPath(output) {
-  const outputPath = resolve(projectRoot, output);
-  if (
-    !contained(outputRoot, outputPath) ||
-    outputPath === outputRoot ||
-    !outputPath.endsWith(".xlsx")
-  ) {
-    fail("Output must be an XLSX file below outputs/");
-  }
-  return outputPath;
-}
-
-async function mustNotExist(path) {
-  try {
-    await access(path);
-    fail("Output already exists");
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-}
-
-function portableProjectPath(path) {
-  return relative(projectRoot, path).split(sep).join("/");
-}
-
 function numericColumns(source) {
   return source.headers.map(
     (_header, column) =>
@@ -191,19 +158,6 @@ function createWorkbook(source) {
   for (let column = 1; column <= lastColumn; column += 1) sheet.getColumn(column).width = 22;
   sheet.getRow(1).height = 24;
   return workbook;
-}
-
-async function writeWorkbookExclusively(path, bytes) {
-  try {
-    await writeFile(path, bytes, { flag: "wx" });
-  } catch (error) {
-    if (error?.code === "EEXIST") {
-      const conflict = new Error("Workbook output already exists");
-      conflict.code = "output_exists";
-      throw conflict;
-    }
-    throw error;
-  }
 }
 
 async function artifactMetadata(outputPath, source, verification) {
