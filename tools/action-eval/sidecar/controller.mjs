@@ -412,8 +412,8 @@ function redactText(value, secrets = [], maximum = 4096) {
 
 // Relayed envelopes are sanitized twice (once as a provider event, once as the
 // envelope), and a search receipt nests envelope → event → data → execution →
-// result → value → matches → match → path. Six levels turned every match into
-// "[TRUNCATED]" and the extension could never verify the search (Meet run 9).
+// result → value → matches → match → path. Six levels would turn every match
+// into "[TRUNCATED]" and the extension could never verify the search.
 const SANITIZE_MAX_DEPTH = 10;
 
 function sanitize(value, secrets, depth = 0) {
@@ -746,7 +746,7 @@ export function createSessionController(options = {}) {
   const outcomeWaiters = new Set();
   const providerAbortController = new globalThis.AbortController();
   const capabilityAbortController = new globalThis.AbortController();
-  // One durable local record per meeting for the dashboard (UN-283). Created at
+  // One durable local record per meeting for the dashboard. Created at
   // start unless the host disables it; every write is guarded inside the recorder.
   let recorder = null;
   let meetingCode = null;
@@ -1929,8 +1929,8 @@ export function createSessionController(options = {}) {
     const text = naturalizeProviderText(rawEvent.text);
     if (!text) return;
     const question = isQuestion(text);
-    // UN-007 uses deterministic, state-grounded acknowledgement/completion
-    // messages. Forward only genuine provider questions; posting a second
+    // Acknowledgement and completion messages are deterministic and grounded
+    // in verified state. Forward only genuine provider questions; posting a second
     // provider completion would duplicate the visible colleague response and
     // make exact communication evidence ambiguous.
     if (
@@ -3634,8 +3634,8 @@ export function createSessionController(options = {}) {
         // Meet caption lines (who said what) relayed by the extension for the
         // meeting record; the model never sees them, so they are never a prompt.
         // Accepted for the whole recorded session, including while the session
-        // is still starting: the first batch after Start used to be refused as
-        // "not active" and lost (review R3).
+        // is still starting, so the first batch after Start is not refused as
+        // "not active" and lost.
         requireActiveIdentity(message, { allowClosed: true });
         let lines;
         try {

@@ -1,13 +1,15 @@
 /* global process, setTimeout, clearTimeout */
-// Teammate seats (UN-285, slice S1): a teammate joins a Google Meet from its
-// own browser window, not from the owner's seat. The seat is a project-local
-// Chrome profile launched and supervised through the retained browser harness
-// (tools/browser: start, operate, stop). This module only orchestrates those
-// commands and keeps a small state file; it never touches the owner's Chrome.
+// Teammate seats: a teammate joins a Google Meet from its own browser window,
+// not from the user's seat. The seat is a project-local Chrome profile launched
+// and supervised through the project's browser tools (tools/browser: start,
+// operate, stop). This module only orchestrates those commands and keeps a
+// small state file; it never touches the user's Chrome.
 //
-// Route A of the UN-285 architecture record: the seat is not signed in to
-// Google, types the teammate's name into Meet's guest box, and asks to join;
-// the owner's own plugin admits recognised teammates from the lobby (slice S2).
+// The seat's window is signed in once to the teammate's own Google account,
+// because Meet does not admit visitors who are not signed in to meetings
+// created by personal accounts. It asks to join (typing the teammate's name if
+// Meet shows a guest box), and the user's own plugin admits recognised
+// teammates from the lobby, matching the alias or the account's display name.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -260,7 +262,7 @@ export function createSeatManager({
     return next;
   }
 
-  // S3: once the seat is knocking, queue its session with the broker so the
+  // Once the seat is knocking, queue its session with the broker so the
   // plugin inside the seat window starts listening the moment the host lets it in.
   async function submitSeatSession(seat) {
     if (typeof fetchImpl !== "function") return { ok: false, error: "no_fetch" };
@@ -362,11 +364,11 @@ export function createSeatManager({
       }
       if (!started.ok) return fail(seat, "start", started);
       // Launched from a hidden process tree (the helper runs without a console),
-      // Chrome inherits the hidden flag and the owner never sees the window.
+      // Chrome inherits the hidden flag and the user never sees the window.
       await showSeatWindow(started.json?.ownership?.browserPid);
       report(seat, "navigating", { reused: started.json?.reused === true });
       // First a Meet page that names the seat, so the plugin install inside this
-      // window learns which seat it is (S3); then the meeting itself.
+      // window learns which seat it is; then the meeting itself.
       const identity = await run(
         "operate",
         [
@@ -406,7 +408,7 @@ export function createSeatManager({
       } else {
         report(seat, "asking", outcome);
       }
-      // Queue the teammate's session for the plugin inside this window (S3).
+      // Queue the teammate's session for the plugin inside this window.
       const submitted = await submitSeatSession(seat);
       seat.session = submitted.ok
         ? {
@@ -433,7 +435,7 @@ export function createSeatManager({
     if (!seat) return Promise.resolve({ ok: false, errors: ["seat: none for this teammate."] });
     if (!["asking", "in_meeting"].includes(seat.status)) return Promise.resolve({ ok: true, seat });
     return enqueue(alias, async () => {
-      // What the plugin inside the seat reports about the teammate's session (S3).
+      // What the plugin inside the seat reports about the teammate's session.
       const session = await sessionStatus(seat);
       if (session && seat.session) {
         seat.session = { ...seat.session, ...session };
@@ -457,7 +459,7 @@ export function createSeatManager({
     return enqueue(alias, async () => {
       report(seat, "leaving");
       // The plugin inside the seat sees "leaving" through the broker and stops
-      // the teammate's session; give it a moment to finish cleanly (S3).
+      // the teammate's session; give it a moment to finish cleanly.
       if (seat.session?.commandId) {
         const deadline = Date.now() + 90_000;
         while (Date.now() < deadline) {

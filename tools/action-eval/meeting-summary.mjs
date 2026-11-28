@@ -1,5 +1,5 @@
 /**
- * Provider-neutral, in-memory contract for the bounded UN-007 summary action.
+ * Provider-neutral, in-memory contract for the bounded meeting-summary action.
  *
  * Providers may propose structured claims, but the application validates and
  * commits them. Nothing in this module calls a provider or writes externally.

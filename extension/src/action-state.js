@@ -1,5 +1,6 @@
 /**
- * Provider-neutral inert action tool used by the UN-007 prototype evaluation.
+ * Provider-neutral inert action tool: it records action items in memory and
+ * changes nothing outside the extension.
  *
  * The state lives only in memory. Every attempted invocation is recorded, but
  * only one schema-valid, allowlisted, post-decision call may mutate an item for

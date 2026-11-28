@@ -2,7 +2,7 @@
  * OpenAI GPT-Live-Transcribe browser adapter.
  *
  * The production boundary for a distributed extension is a trusted session
- * broker. UN-241 intentionally permits a local-prototype exception: the
+ * broker. This local prototype intentionally makes an exception: the
  * user-supplied project key authenticates only the HTTPS client-secret request.
  * The resulting short-lived token authenticates the WebSocket subprotocol. The
  * project key is never copied into a URL, session JSON, transcript state, Meet
@@ -10,9 +10,9 @@
  * password field/local storage, the transient popup-to-background-to-offscreen
  * message, and the selected provider's offscreen Authorization header.
  *
- * The earlier WebRTC client remains exported for source-bound failure evidence,
- * but production `createClient` uses the PCM WebSocket path that works on the
- * test machine.
+ * The earlier WebRTC client remains exported so its failure can still be
+ * reproduced, but production `createClient` uses the PCM WebSocket path, which
+ * works reliably.
  */
 (function (root, factory) {
   const api = factory();

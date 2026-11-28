@@ -128,7 +128,7 @@
   // Collect the human-readable text of an element, skipping control/icon
   // subtrees and collapsing whitespace (so speaker + text join with a space).
   // A caption row's leading part is a speaker name when it is short, has at
-  // most five words, and carries no sentence punctuation (review R9).
+  // most five words, and carries no sentence punctuation.
   function _looksLikeSpeakerName(text) {
     if (typeof text !== "string") return false;
     const trimmed = text.trim();
@@ -292,7 +292,7 @@
   }
 
   // The waiting room shows a red hang-up control too; a guest who is asking to
-  // join is not in the call until the host lets them in (UN-285).
+  // join is not in the call until the host lets them in.
   const WAITING_ROOM_TEXT_RE =
     /please wait until a meeting host brings you into the call|asking to join|when someone lets you in|someone will let you in soon|waiting for the host to let you in/i;
 
@@ -504,7 +504,7 @@
       if (!line) continue;
       // The first part is a speaker name only when it reads like one: short,
       // few words, no sentence punctuation. A row split into two text nodes
-      // ("Yeah." / "we can't ship that") is speech, not a name (review R9).
+      // ("Yeah." / "we can't ship that") is speech, not a name.
       if (parts.length >= 2 && _looksLikeSpeakerName(parts[0])) {
         entries.push({ speaker: parts[0], text: parts.slice(1).join(" ").trim(), line });
       } else {

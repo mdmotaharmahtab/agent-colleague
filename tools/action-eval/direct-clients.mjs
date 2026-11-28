@@ -46,7 +46,7 @@ function freezeSpec(spec) {
 }
 
 /**
- * Exact candidates approved for the UN-007 comparison. Credential paths are
+ * Exact candidates approved for the engine comparison. Credential paths are
  * metadata only: this module never reads a credential or puts one in a URL.
  */
 export const ACTION_ROUTE_SPECS = Object.freeze({

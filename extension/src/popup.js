@@ -729,7 +729,7 @@
       if (response.session.mode === "action") renderActionState(response.session.action);
       setSttStatus(
         response.session.mode === "action"
-          ? "UsefulNote could not finish this request. Latest action evidence retained."
+          ? "UsefulNote could not finish this request. Its messages so far are kept below."
           : "Transcription stopped with an error.",
         false,
       );

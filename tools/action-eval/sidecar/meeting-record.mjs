@@ -234,7 +234,7 @@ export function createMeetingRecorder({
   const code = MEETING_CODE_RE.test(meetingCode || "") ? meetingCode : null;
   const baseDirectoryName = `${compactIso(startedAt)}-${code || "no-meeting"}-${safeDirectoryPart(runId).slice(-24)}`;
   // `let`: when another session already owns this name the recorder falls back
-  // to a suffixed directory instead of silently recording nothing (review R7).
+  // to a suffixed directory instead of silently recording nothing.
   let directoryName = baseDirectoryName;
   let directory = resolve(projectRoot, root, directoryName);
   let eventsPath = join(directory, "events.jsonl");
@@ -284,7 +284,7 @@ export function createMeetingRecorder({
       schemaVersion: MEETING_RECORD_SCHEMA_VERSION,
       status,
       // When this file was last written; a "recording" record that stops being
-      // rewritten is a helper that died mid-meeting (review R12).
+      // rewritten is a helper that died mid-meeting.
       updatedAt: new Date(writtenAtMs).toISOString(),
       updatedAtMs: writtenAtMs,
       meeting: {
@@ -328,7 +328,7 @@ export function createMeetingRecorder({
             break;
           } catch (error) {
             // Another session already owns this directory name: take the next
-            // suffix rather than recording nothing (review R7).
+            // suffix rather than recording nothing.
             if (error?.code !== "EEXIST" || attempt >= 3) throw error;
             directoryName = `${baseDirectoryName}-${attempt + 1}`;
             directory = resolve(projectRoot, root, directoryName);
@@ -413,11 +413,11 @@ export function createMeetingRecorder({
   // Meet refines a caption in place while the person keeps talking ("Now
   // that's" → "Now that's off the March deck."), and the page may resend the
   // refined line after other people have spoken. Find the recent line of the
-  // same speaker that this one refines, if any (review R1).
+  // same speaker that this one refines, if any.
   function findRefinedCaption(line) {
     // Meet also re-punctuates as it refines ("Now!" → "Now that's off." →
     // "Now that's off the March deck"), so compare words, not characters
-    // (seen live in a test meeting: 83 growth steps of one line).
+    // (one spoken line can pass through dozens of refinements).
     const words = normalizeWords(line.text);
     if (!words) return null;
     const stop = Math.max(0, captions.length - CAPTION_REFINE_LOOKBACK);
@@ -454,7 +454,7 @@ export function createMeetingRecorder({
       captionCount += 1;
       acceptedLines.push({ ...line });
     }
-    // Log exactly the lines that changed the transcript (review R2).
+    // Log exactly the lines that changed the transcript.
     if (acceptedLines.length) appendJsonl({ kind: "captions", atMs: now(), lines: acceptedLines });
     return acceptedLines.length;
   }
@@ -516,7 +516,7 @@ export function createMeetingRecorder({
     }
     if (current) lines.push(current);
     // A "completed" transcript that lands after the 2 s gap repeats the text
-    // already assembled from deltas; keep one copy, the longer (review R8).
+    // already assembled from deltas; keep one copy, the longer.
     const distinct = [];
     for (const line of lines) {
       const previous = distinct[distinct.length - 1];
@@ -728,7 +728,7 @@ export function listMeetingRecords({
   return records;
 }
 
-/** A meeting directory name the dashboard may open: one path segment, never dots only (review R10). */
+/** A meeting directory name the dashboard may open: one path segment, never dots only. */
 export function isSafeDirectoryName(name) {
   return typeof name === "string" && /^[A-Za-z0-9._-]{1,120}$/.test(name) && !/^\.+$/.test(name);
 }

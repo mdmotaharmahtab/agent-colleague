@@ -4,8 +4,6 @@
  * state-mutation queue, so a correlated STOP can cancel START immediately.
  */
 
-// Autonomous reload proof generation 3: prove a second self-initiated reload.
-
 importScripts("meet.js", "stt/state.js");
 const Meet = self.UsefulNoteMeet;
 const SttState = self.UsefulNoteSttState;
@@ -57,8 +55,8 @@ const DEV_GENERAL_MEETING_FIXTURE_URL =
   "http://127.0.0.1:43128/v1/approved-general-meeting-fixture.wav";
 const DEMO_COMMAND_URL = "http://127.0.0.1:43128/v1/demo-command";
 const DEMO_REPORT_URL = "http://127.0.0.1:43128/v1/demo-report";
-// UN-285: teammates the owner brought into a meeting from the dashboard, now
-// knocking from their own seat. Only those names are ever admitted.
+// Teammates the user brought into a meeting from the dashboard, now knocking
+// from their own seat. Only those names are ever admitted.
 const SEAT_REQUESTS_URL = "http://127.0.0.1:43128/v1/seat-requests";
 const DEMO_COMMAND_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 const DEMO_MEET_NEW_URL = "https://meet.google.com/new";
@@ -133,7 +131,7 @@ const SAFE_LOCAL_TASK_KIND = "safe_local_tools";
 const SAFE_LOCAL_WORKBOOK_TOOL = "upsert_spending_model_component";
 const SAFE_LOCAL_SEARCH_TOOL = "search_project_files";
 // Spreadsheet work now goes through a general Excel-plugin style toolset; the
-// legacy component tool stays accepted so earlier evidence and tests still parse.
+// legacy component tool stays accepted so older records and tests still parse.
 const SAFE_LOCAL_WRITE_TOOL_NAMES = new Set([
   "create_workbook",
   "write_rows",
@@ -180,10 +178,9 @@ const UN276_SPENDING_APPLICATION_CONTEXT = Object.freeze({
   meetingDate: "2026-09-13",
   participantNames: Object.freeze(["Maya", "Jon", "Priya"]),
 });
-// Natural John-alias spending candidate (attempt 2 of the rendered fixture).
-// Perceptual listening QA rejected these bytes (overallRealism 6.0), so the
-// contract only makes the candidate selectable and runnable; it is not
-// milestone acceptance evidence and the SAPI plan stays the default selection.
+// Candidate natural John-alias recording of the spending meeting. It failed the
+// listening check for realism, so the contract only makes it selectable and
+// runnable for trials; the SAPI-voiced plan stays the default selection.
 const UN276_NATURAL_SPENDING_FIXTURE_ID = "un276-natural-spending-v1";
 const UN276_NATURAL_SPENDING_FIXTURE_SHA256 =
   "db873acdc85d478c41eba2479c53287acaee4fff2b0bd6828670270eecf45bc2";
@@ -451,7 +448,7 @@ const BRIDGE_STATES = new Set([
 const TERMINAL_BRIDGE_STATES = new Set(["complete", "error", "cleaned"]);
 const ACTIVE_AUDIO_CHECK_STATUSES = new Set(["starting", "running", "stopping"]);
 const SOURCE_MARKER =
-  "sha256:" + "7e13673df6f578e95a8ee07fa6bd6f90bcab092b664a6acecd20d5761ed942fb";
+  "sha256:" + "72a35f942ab5229911014aea978f5f711ebd3e17c48e016967f33e2ba70039fa";
 const SOURCE_MARKER_RE = /^sha256:[a-f0-9]{64}$/;
 const DEV_RELOAD_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const DEV_RELOAD_ACTIVATION_TTL_MS = 8000;
@@ -1468,11 +1465,11 @@ async function recordDevReloadBrokerReceipt(targetSourceMarker) {
   }
 }
 
-// --- One-action demo run (UN-281) -----------------------------------------
+// --- One-action demo run ---------------------------------------------------
 // A command queued on the local broker makes the extension create or open the
 // meeting, seat a speaker tab and a listener tab, join both through Meet's own
-// buttons, prepare the audio bridges, start John, play the approved
-// conversation, stop, collect the evidence, and leave. Every phase is reported
+// buttons, prepare the audio bridges, start John, play the hash-checked
+// test conversation, stop, collect the evidence, and leave. Every phase is reported
 // back to the broker so the caller sees progress and the reason for a failure.
 let demoRun = null;
 let demoPollPromise = null;
@@ -1499,9 +1496,9 @@ function validDemoCommand(command) {
 
 const DEMO_BROKER_TIMEOUT_MS = 3_000;
 
-// UN-285 S3: a plugin install inside a teammate's own window knows which seat
-// it is (set once by the seat's first page load); it then asks the broker only
-// for commands addressed to that seat. The owner's window has no seat.
+// A plugin install inside a teammate's own window knows which seat it is (set
+// once by the seat's first page load); it then asks the broker only for
+// commands addressed to that seat. The user's own window has no seat.
 const SEAT_IDENTITY_STORAGE_KEY = "seatIdentity";
 const SEAT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 let seatIdentityCache = undefined;
@@ -1583,9 +1580,9 @@ function validSeatCommand(command) {
   );
 }
 
-// UN-285 S2: the owner's Meet tab saw "<name> wants to join". Admit only names
-// the dashboard brought in through their own seat and that are still asking;
-// everyone else stays in the lobby for the owner to decide. No broker (or a
+// The host's Meet tab saw "<name> wants to join". Admit only names the
+// dashboard brought in through their own seat and that are still asking;
+// everyone else stays in the lobby for the host to decide. No broker (or a
 // broker that does not answer) means nobody is admitted automatically.
 async function decideLobbyAdmissions(message) {
   const requested = Array.isArray(message?.names)
@@ -1944,7 +1941,7 @@ async function collectDemoEvidence(context) {
           }
         : null,
     counters: session?.action?.counters || null,
-    // UN-285 diagnostic: what the host tab saw of knocking guests.
+    // Diagnostic: what the host tab saw of knocking guests.
     lobby: await lobbyEvidence(context),
   };
 }
@@ -2036,8 +2033,8 @@ async function runDemo(command) {
       45_000,
     );
     if (started?.started !== true && started?.inMeeting === false) {
-      // Meet occasionally drops a freshly rejoined tab within seconds (demo run 7:
-      // "start_cancelled" with the listener back in the lobby). Seat it once more
+      // Meet occasionally drops a freshly rejoined tab within seconds: Start is
+      // cancelled and the listener is back in the lobby. Seat it once more
       // rather than failing the whole run on a transient presence loss.
       await report("listener_reseat", { reason: started?.error || "listener_not_in_meeting" });
       await seatDemoTab(tabs.listener, { ...selections, mode: "listener" }, [
@@ -2141,7 +2138,7 @@ async function runDemo(command) {
   }
 }
 
-// UN-285 S3: the teammate's own window runs the teammate's session. The seat
+// The teammate's own window runs the teammate's session. The seat
 // window is already asking to join (or inside) the meeting; once the host lets
 // it in, start listening and talking there, and stop when the dashboard takes
 // the seat out, the meeting ends, or the session itself stops.
@@ -2336,7 +2333,7 @@ async function runDemoPoll() {
   if (!command) return { status: "no_command" };
   if (demoRun) return { status: "busy" };
   demoRun = { commandId: command.commandId, phase: "claimed", startedAt: now() };
-  // A seat window only ever receives seat sessions; the owner's window only
+  // A seat window only ever receives seat sessions; the user's window only
   // receives demos. The broker addresses them, this is the last check.
   const runner = command.type === "run_seat_session" ? runSeatSession : runDemo;
   void runner(command).finally(() => {
@@ -4139,7 +4136,7 @@ function isAllowedVerifiedResult(action, value, intent = null) {
       return isVerifiedSafeLocalSearchResult(action, value);
     }
     // The finalization receipt is the proof; a search is not required for a
-    // spreadsheet-only meeting (independent review, 2026-09-14).
+    // spreadsheet-only meeting.
     return isSafeLocalWriteTool(intent) && isVerifiedSafeLocalWorkbookResult(action, value);
   }
   if (contract?.taskKind === GENERAL_MEETING_TASK_KIND) {
@@ -5378,7 +5375,7 @@ async function relayBridgePcm(payload, sender) {
 }
 
 // Meet caption lines from the page that owns the running action session are
-// forwarded to the offscreen relay for the meeting record (UN-283). They never
+// forwarded to the offscreen relay for the meeting record. They never
 // enter the model's input; the sidecar stores them beside the provider transcript.
 const PAGE_CAPTION_LINE_LIMIT = 200;
 async function relayPageCaptions(message, sender) {

@@ -782,7 +782,7 @@ export async function startActionSidecarCli() {
   if (process.env.USEFULNOTE_DASHBOARD !== "0") {
     try {
       const { startDashboardServer } = await import("../../dashboard/server.mjs");
-      // UN-285: teammate seats (a teammate's own browser window) are driven from
+      // Teammate seats (a teammate's own browser window) are driven from
       // the dashboard's Teammates page through this helper.
       const { createSeatManager } = await import("./teammate-seats.mjs");
       // A teammate seat's own listening session normally runs on the default

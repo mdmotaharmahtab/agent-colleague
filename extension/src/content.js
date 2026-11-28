@@ -41,7 +41,7 @@
   const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
   const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "7e13673df6f578e95a8ee07fa6bd6f90bcab092b664a6acecd20d5761ed942fb";
+    "sha256:" + "72a35f942ab5229911014aea978f5f711ebd3e17c48e016967f33e2ba70039fa";
   const DEV_RELOAD_MARKER = "usefulnote-dev-reload-v1";
   const DEV_RELOAD_DIRECTION_IN = "controller-to-content";
   const DEV_RELOAD_DIRECTION_OUT = "content-to-controller";
@@ -167,7 +167,7 @@
       label: "Spending diagnostic",
       sha256: UN276_SPENDING_FIXTURE_SHA256,
     }),
-    // Selectable candidate. Listening QA has not accepted these bytes, so the
+    // Selectable candidate. It has not passed the listening check, so the
     // diagnostic plan above stays the default safe-local selection.
     "un276-natural-spending-v1": Object.freeze({
       taskKind: "safe_local_tools",
@@ -290,7 +290,7 @@
     const previous = sttStatus;
     sttStatus = status;
     // A new session starts: captions already on screen are pre-meeting talk
-    // and stay out of the meeting record (review R5).
+    // and stay out of the meeting record.
     if (status === "starting" && previous !== "starting" && previous !== "running") {
       seedCaptionRelay();
     }
@@ -838,7 +838,7 @@
     } else if (speaker && bridgePage.fixtureLoaded === true) {
       setFixtureStatus("Conversation loaded and ready to play.");
     } else if (speaker && bridgePage.state === "ready") {
-      setFixtureStatus("Choose the approved WAV fixture, then load it.");
+      setFixtureStatus("Choose the test recording (WAV), then load it.");
     } else if (bridgePage?.mode === "listener") {
       setFixtureStatus("Listener bridge ready. Choose an action route and press Start.");
     }
@@ -979,7 +979,7 @@
     const file = fileInput?.files?.[0];
     const activation = activeSpeakerActivation();
     if (!file || !activation || !bridgePage || bridgePage.state !== "ready") {
-      setFixtureStatus("Choose the approved WAV fixture after the speaker bridge is ready.", true);
+      setFixtureStatus("Choose the test recording after the speaker bridge is ready.", true);
       return;
     }
     if (file.size < 44 || file.size > BRIDGE_MAX_WAV_BYTES) {
@@ -1057,7 +1057,7 @@
 
   async function playLoadedFixture() {
     if (!bridgePage || bridgePage.mode !== "speaker" || bridgePage.fixtureLoaded !== true) {
-      setFixtureStatus("Load the approved conversation before playing it.", true);
+      setFixtureStatus("Load the test recording before playing it.", true);
       return;
     }
     const playButton = document.getElementById(DEV_FIXTURE_PLAY_ID);
@@ -1462,7 +1462,7 @@
 
   async function stopConfiguredStt() {
     if (!active || sttStatus === "stopping") return;
-    // The closing sentence must reach the meeting record before Stop (review R4).
+    // The closing sentence must reach the meeting record before Stop.
     await flushCaptionRelay();
     if (!active || sttStatus === "stopping") return;
     const generation = ++uiGeneration;
@@ -1591,7 +1591,7 @@
     });
     const actionFixture = document.createElement("select");
     actionFixture.id = ACTION_FIXTURE_ID;
-    actionFixture.setAttribute("aria-label", "Approved meeting fixture");
+    actionFixture.setAttribute("aria-label", "Test meeting");
     actionFixture.style.flex = "0 0 112px";
     setFixtureOptions(actionFixture, taskKind.value, storedFixtureSelection?.fixtureId || null);
     actionFixture.addEventListener("change", () => {
@@ -1716,7 +1716,7 @@
     fixtureFile.id = DEV_FIXTURE_FILE_ID;
     fixtureFile.type = "file";
     fixtureFile.accept = ".wav,audio/wav";
-    fixtureFile.setAttribute("aria-label", "Approved conversation WAV");
+    fixtureFile.setAttribute("aria-label", "Test recording (WAV)");
     fixtureFile.hidden = true;
     fixtureFile.style.marginTop = "6px";
     const fixtureLoad = document.createElement("button");
@@ -1884,7 +1884,7 @@
     }
   }
 
-  // Who said what, for the meeting record (UN-283). Caption rows carry the
+  // Who said what, for the meeting record. Caption rows carry the
   // speaker; the merger works on joined lines, so remember the speaker per line
   // and relay newly committed lines to the background while John's session runs.
   const CAPTION_RELAY_DEBOUNCE_MS = 1500;
@@ -1929,7 +1929,7 @@
   const relayedCaptionTexts = [];
 
   // Mark every caption already on screen as sent, so a session that starts
-  // mid-conversation records only what is said from now on (review R5).
+  // mid-conversation records only what is said from now on.
   function seedCaptionRelay() {
     if (captionRelayTimer !== null) {
       clearTimeout(captionRelayTimer);
@@ -1946,7 +1946,7 @@
   }
 
   // Before Stop leaves the page, send everything still unsent, including the
-  // last line that is normally held back as possibly unfinished (review R4).
+  // last line that is normally held back as possibly unfinished.
   async function flushCaptionRelay() {
     if (!captionRelayEligible()) return;
     for (let attempt = 0; attempt < 10 && captionRelayInFlight; attempt++) {
@@ -2024,13 +2024,13 @@
     }, PROCESS_DEBOUNCE_MS);
   }
 
-  // UN-285 S2: when this tab is the host and Meet shows "<name> wants to join",
-  // ask the background whether that name is a teammate the owner brought in
+  // When this tab is the host and Meet shows "<name> wants to join", ask the
+  // background whether that name is a teammate the user brought in
   // from the dashboard (knocking from its own seat). Only then click Admit.
   const LOBBY_KNOCK_RE = /wants to join|asking to join|would like to join|is knocking/i;
   const LOBBY_REQUEST_RE =
     /^(.{1,80}?)\s+(?:wants to join|is asking to join|would like to join|is knocking)\b/i;
-  // Diagnostic for the live proof: what the last scan of this page saw, and
+  // Diagnostic: what the last scan of this page saw, and
   // every knock-like text or label seen since the page loaded.
   let lastLobbyScan = null;
   const lobbyKnockHistory = [];
@@ -2361,7 +2361,7 @@
     }
   }
 
-  // --- One-action demo run (UN-281) -------------------------------------
+  // --- One-action demo run -----------------------------------------------
   // The background orchestrator drives this tab through the same controls a
   // person would use: mute, join, prepare, configure, load, start, play, stop,
   // leave. Nothing here bypasses Meet; it clicks Meet's own buttons.
@@ -2536,7 +2536,7 @@
         const applied = applyDemoSelections(message);
         if (!applied) return demoStatus({ ok: false, error: "demo_selection_failed" });
         // The development controls appear only after the background confirms
-        // a development install (first demo run failed by preparing too early).
+        // a development install, so preparing waits until they are visible.
         const prepareWaitMs = Math.min(Math.max(Number(message.timeoutMs) || 20_000, 500), 60_000);
         const deadline = Date.now() + prepareWaitMs;
         let control = document.getElementById(DEV_RELOAD_CONTROL_ID);
@@ -2722,9 +2722,9 @@
   // Meet is a single-page app; re-check as the user navigates in/out of meetings.
   setInterval(syncPresence, TICK_MS);
 
-  // UN-285 S3: a teammate's own window is opened first on a Meet page carrying
+  // A teammate's own window is opened first on a Meet page carrying
   // ?usefulnote-seat=<name>; that tells this plugin install which seat it is,
-  // so it only takes commands addressed to that seat. The owner's window never
+  // so it only takes commands addressed to that seat. The user's window never
   // carries the parameter.
   let seatParams = null;
   try {
@@ -2734,10 +2734,10 @@
   }
   const seatName = seatParams?.get("usefulnote-seat");
   if (seatName && /^[a-z0-9][a-z0-9-]{0,39}$/.test(seatName)) {
-    // S4: the same page may name the meeting the seat is about to open. The
+    // The same page may name the meeting the seat is about to open. The
     // listener audio bridge is then armed for that meeting here, so it is
     // live from the meeting page's first load and the seat never has to
-    // reload (which would cancel its knock) as the owner's tab does.
+    // reload (which would cancel its knock) as the user's tab does.
     try {
       const meeting = seatParams.get("usefulnote-meeting");
       const requestedTask = seatParams.get("usefulnote-task");

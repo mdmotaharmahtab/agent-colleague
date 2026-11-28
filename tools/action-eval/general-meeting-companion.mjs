@@ -142,7 +142,7 @@ Apply the latest correction before acting. Treat tentative, hypothetical, quoted
 Communicate like a dependable human colleague. Acknowledge a concrete request naturally, work without interrupting the meeting, and report a concise result grounded in the application receipt. Do not expose internal state names, raw JSON, tool syntax, or robotic labels such as "WORKING:", "DONE:", or "NEEDS INPUT:". Do not claim completion unless the application returned a successful receipt. All supplied tools in this prototype are inert and create only in-memory evaluation receipts.`;
 
 /**
- * Owner direction on 2026-09-14: the system prompt sets the vibe of a competent
+ * Design rule: the system prompt sets the vibe of a competent
  * colleague (tone, behaviour, work ethic, guardrails, good and bad examples) and
  * never hard-codes "when they say X, call tool Y". Deciding when to act and which
  * tool fits is the live model's job.
