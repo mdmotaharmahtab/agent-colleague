@@ -76,7 +76,7 @@ async function load() {
     state.error = String(error?.message || error);
     return;
   }
-  // A portal hiccup must not blank the meetings view (review R8): keep the last
+  // A portal hiccup must not blank the meetings view: keep the last
   // portal we had and remember the problem for the portal pages only.
   try {
     await loadPortal();
@@ -197,7 +197,7 @@ function render() {
 let mockLiveTimer = null;
 function followLive(record) {
   // Already following this meeting: keep the open stream. Reopening on every
-  // redraw (each notice, each keystroke) tore it down and rebuilt it (review R11).
+  // redraw (each notice, each keystroke) would tear it down and rebuild it.
   if (
     record.status === "recording" &&
     state.liveDirectory === record.directoryName &&
@@ -299,7 +299,7 @@ el.main.addEventListener("input", (event) => {
 
 // Portal actions: save a teammate, remove a teammate, remove a meeting record.
 el.main.addEventListener("submit", async (event) => {
-  // UN-285: "Bring into meeting" asks the helper to open the teammate's own seat.
+  // "Bring into meeting" asks the helper to open the teammate's own seat.
   const seatForm = event.target.closest("form[data-form='seat']");
   if (seatForm) {
     event.preventDefault();

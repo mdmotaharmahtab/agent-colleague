@@ -1,6 +1,6 @@
-// Portal pages (UN-284): Teammates, Customize, Settings. Pure functions: data
+// Portal pages: Teammates, Customize, Settings. Pure functions: data
 // in, HTML out, so they can be tested without a browser. Every string that
-// comes from a record or from the owner's input goes through `esc`.
+// comes from a record or from your input goes through `esc`.
 
 import { esc } from "./views.mjs";
 
@@ -29,7 +29,7 @@ const SEAT_LABELS = {
   failed: "could not join",
 };
 
-/** The "bring into meeting" control for one teammate (UN-285 S1). */
+/** The "bring into meeting" control for one teammate. */
 export function renderSeatControl(teammate, seat, { available = true } = {}) {
   if (!available) return "";
   const alias = esc(teammate.alias);
@@ -96,7 +96,7 @@ export function renderTeammatesPage({
     )
     .join("");
   // Editing a name that no longer exists shows a notice, not a create form
-  // that would quietly make a duplicate (review R12).
+  // that would quietly make a duplicate.
   const editingTeammate =
     editing && editing !== "new" ? teammates.find((t) => t.alias === editing) || null : null;
   const missing = editing && editing !== "new" && !editingTeammate;
@@ -110,7 +110,7 @@ export function renderTeammatesPage({
   ];
   return `
     <h1 class="page-title">Teammates</h1>
-    <p class="page-sub">AI colleagues who can join your meetings. Each one has a name, a role, and the tools it may use. Choosing who joins a given meeting arrives with the next milestone.</p>
+    <p class="page-sub">AI colleagues who can join your meetings. Each one has a name, a role, and the tools it may use. Choosing who joins a given meeting is coming in a later version.</p>
     ${notices.length ? `<div class="form-errors">${notices.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : ""}
     ${rows || '<div class="empty">No teammates yet.</div>'}
     <div class="toolbar" style="margin-top:16px">
@@ -205,7 +205,7 @@ export function renderCustomizePage(
             .join("")
         : '<div class="empty">Nothing matches.</div>'
     }
-    <p class="page-sub" style="margin-top:14px">Adding a new skill or connector is the tool-ecosystem milestone; this page is where it will land.</p>`;
+    <p class="page-sub" style="margin-top:14px">Adding new skills and connectors is planned; they will appear on this page.</p>`;
 }
 
 function formatBytes(bytes) {

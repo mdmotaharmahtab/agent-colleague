@@ -1491,7 +1491,7 @@ export function parseCliArgs(argv) {
   };
 }
 
-export const HELP = `ElevenLabs Eleven v3 dialogue-native UN-007 fixture search
+export const HELP = `ElevenLabs Eleven v3 dialogue-native sprint-meeting fixture search
 
   Set NODE_USE_SYSTEM_CA=1, then run the project Node 22 executable with:
   node tools/meeting-eval/generate-un007-elevenlabs-sprint-v1.mjs \\
@@ -1501,7 +1501,7 @@ export const HELP = `ElevenLabs Eleven v3 dialogue-native UN-007 fixture search
 
 The command discovers voices, makes one dialogue request and one exact-WAV Gemini
 listening assessment per named seed, and never retries or overwrites an output.
-It prepares synthetic comparison input only; it does not complete UN-007.
+It prepares synthetic comparison input only; it does not stand in for a real meeting.
 
 Use --plan un007-elevenlabs-multiaction-v2 with an output directory below
 .local/evidence/UN-007-elevenlabs-multiaction-v2 for the four-action V2 plan.

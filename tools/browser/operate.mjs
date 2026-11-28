@@ -16,7 +16,7 @@ import {
 
 const [operation = "list", argument] = process.argv.slice(2);
 
-// What Meet's page says about this seat (UN-285): a signed-out visitor sees a
+// What Meet's page says about this seat: a signed-out visitor sees a
 // "Your name" box and an "Ask to join" button before the call, a "Leave call"
 // control inside it, and a waiting notice while the host decides. Read-only.
 async function meetStatus(page) {
@@ -124,7 +124,7 @@ try {
       popupScreenshot,
     });
   } else if (operation === "join-as-guest") {
-    // UN-285: type the teammate's name into Meet's guest box and ask to join.
+    // Type the teammate's name into Meet's guest box and ask to join.
     if (!argument) throw new Error("join-as-guest requires the teammate's name");
     const name = String(argument).slice(0, 60);
     await page.bringToFront();

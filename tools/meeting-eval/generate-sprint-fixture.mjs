@@ -7,9 +7,9 @@
  * and mixes those tracks at a fixed sample rate, and writes the audio plus its
  * exact reference, turn, speaker, term, disclosure, and SHA-256 manifest files.
  *
- * The rendered audio is diagnostic input preparation only. It never completes a
- * UsefulNote milestone, never selects the product provider, and never replaces
- * authenticated real-Meet evidence captured through the production extension.
+ * The rendered audio is test input only. It does not choose the product's
+ * speech provider and does not stand in for a real Google Meet call recorded
+ * through the production extension.
  *
  * Dependency free: Node 22 built-ins and global fetch only.
  */
@@ -365,7 +365,7 @@ export function parseFixturePlan(value) {
 
 /**
  * Confirm the conversation actually exercises every required phenomenon plus the
- * exact date and number literals the owner asked realistic fixtures to contain.
+ * exact date and number literals a realistic fixture must contain.
  */
 export function assertRequiredPhenomena(plan) {
   const present = new Set();
@@ -1013,7 +1013,7 @@ Renders the tracked anonymous sprint-meeting plan through ${SPEECH_MODEL} and
 writes the mixed WAV plus its reference, turns, speakers, terms, disclosure, and
 SHA-256 manifest. The key file must live inside the ignored project secrets
 directory and is never printed or persisted. The output directory must not exist.
-This audio is diagnostic input preparation only and never completes a milestone.
+This audio is test input only; it does not stand in for a real meeting.
 `;
 
 async function main() {

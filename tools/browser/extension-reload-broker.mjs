@@ -23,9 +23,9 @@ export const APPROVED_UN276_SPENDING_FIXTURE_RELATIVE_PATH =
   ".local/evidence/UN-276-spending-fixture-v1/spending-model-meeting-local-sapi.wav";
 export const APPROVED_UN276_SPENDING_FIXTURE_SHA256 =
   "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0";
-// Candidate natural John-alias fixture (attempt 2). Perceptual listening QA has
-// not accepted these bytes, so the route only makes the candidate reachable; it
-// is not milestone acceptance evidence.
+// Candidate natural John-alias recording of the spending meeting. It has not
+// passed the listening check yet, so this route only makes it reachable for
+// trials; it is not one of the approved recordings.
 export const APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH =
   "/v1/approved-un276-natural-spending-fixture.wav";
 export const APPROVED_UN276_NATURAL_SPENDING_FIXTURE_RELATIVE_PATH =
@@ -96,7 +96,7 @@ const NAMED_APPROVED_FIXTURES = Object.freeze({
 const MAX_FIXTURE_BYTES = 24 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
-// UN-281 one-action demo command channel.
+// One-action demo command channel.
 //
 // The runner script queues exactly one demo command; the extension polls for
 // it, claims it, and reports each phase back. Everything is in memory and
@@ -198,8 +198,8 @@ function isoTimestamp(value, key) {
   return value;
 }
 
-// UN-285: a command may be addressed to one teammate seat (its own plugin
-// install) instead of the owner's window. Seats are named by a short slug.
+// A command may be addressed to one teammate seat (its own plugin install)
+// instead of the user's own window. Seats are named by a short slug.
 export const SEAT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const SEAT_SESSION_COMMAND_TYPE = "run_seat_session";
 const DEMO_COMMAND_TYPES = Object.freeze(["run_demo", SEAT_SESSION_COMMAND_TYPE]);
@@ -253,7 +253,7 @@ export function createDemoCommandStore(options = {}) {
     }
   }
 
-  // One slot per addressee: the owner's window (seat null) and each teammate
+  // One slot per addressee: the user's window (seat null) and each teammate
   // seat may each have one command in flight.
   function active(seat = null) {
     return (
@@ -283,7 +283,7 @@ export function createDemoCommandStore(options = {}) {
       if (current) {
         // A teammate seat that joins again has a fresh window; whatever its
         // earlier window claimed can no longer finish, so the new session
-        // replaces it. The owner's slot stays strict.
+        // replaces it. The user's slot stays strict.
         if (seat && body.supersede === true) finalize(current, "failed", "superseded", now());
         else throw new DemoRequestError(409, "demo_command_active");
       }
@@ -324,7 +324,7 @@ export function createDemoCommandStore(options = {}) {
     },
 
     // Pending means: submitted, not yet claimed, not finalized, and addressed
-    // to the asking window (the owner's, or one teammate seat).
+    // to the asking window (the user's, or one teammate seat).
     pending(seat = null) {
       sweep();
       const command = active(parseSeat(seat));
@@ -424,9 +424,9 @@ function sendDemoError(response, error) {
   sendJson(response, statusCode, { schemaVersion: 1, ok: false, error: code });
 }
 
-// UN-285: which teammates are asking to join a meeting from their own seat.
-// The helper program writes `.local/dashboard/seats.json`; the owner's plugin
-// asks here before admitting a knocking guest, so only names the owner brought
+// Which teammates are asking to join a meeting from their own seat.
+// The helper program writes `.local/dashboard/seats.json`; the user's plugin
+// asks here before admitting a knocking guest, so only names the user brought
 // in through the dashboard are ever let in. Loopback only, read only.
 export const SEAT_REQUESTS_PATH = "/v1/seat-requests";
 const SEATS_FILE_RELATIVE = ".local/dashboard/seats.json";
@@ -505,7 +505,7 @@ async function handleDemoRequest(request, response, demo) {
       return true;
     }
     if (url === DEMO_COMMAND_PATH && request.method === "GET") {
-      // A seat window asks with ?seat=<slug>; the owner's window asks bare.
+      // A seat window asks with ?seat=<slug>; the user's window asks bare.
       const seat = new URL(request.url || "/", "http://127.0.0.1").searchParams.get("seat");
       const command = demo.pending(seat || null);
       if (!command) {
@@ -703,7 +703,7 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   const server = await startExtensionReloadBroker();
   process.stdout.write(
     `UsefulNote extension reload broker listening on http://${EXTENSION_RELOAD_BROKER_HOST}:${EXTENSION_RELOAD_BROKER_PORT}${EXTENSION_RELOAD_BROKER_PATH}\n` +
-      `UN-281 demo channel: ${DEMO_COMMAND_PATH} (POST/GET), ${DEMO_REPORT_PATH} (POST), ${DEMO_STATUS_PATH_PREFIX}<commandId> (GET)\n`,
+      `Demo channel: ${DEMO_COMMAND_PATH} (POST/GET), ${DEMO_REPORT_PATH} (POST), ${DEMO_STATUS_PATH_PREFIX}<commandId> (GET)\n`,
   );
   let stopping = false;
   const stop = async (signal) => {

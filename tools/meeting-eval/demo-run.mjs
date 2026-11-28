@@ -1,4 +1,4 @@
-// UN-281 one-action frictionless Meet demo run.
+// One-command Google Meet demo run.
 //
 // One command starts everything: it makes sure the action sidecar and the
 // extension reload broker are listening, makes sure the extension on disk is
@@ -6,7 +6,7 @@
 // prints each phase the extension reports in plain language until the run is
 // done. The extension does the actual Meet work (create/open the meeting, seat
 // two tabs, join, configure, start John, play the fixture, stop, collect
-// evidence, leave); this script is the trigger and the reporter.
+// the results, leave); this script is the trigger and the reporter.
 //
 // Usage:
 //   node tools/meeting-eval/demo-run.mjs [--meeting abc-defg-hij]
@@ -126,7 +126,7 @@ function seconds(value) {
   return Math.max(0, Math.round(Number(value) / 1000));
 }
 
-// One owner-readable line per phase. Returns null for a phase we do not narrate.
+// One plain-language line per phase. Returns null for a phase we do not narrate.
 export function phaseLine(report, command = null) {
   if (!report || typeof report.phase !== "string") return null;
   const detail = report.detail && typeof report.detail === "object" ? report.detail : {};
@@ -205,7 +205,7 @@ export function pollGiveUpReason(consecutiveFailures, max = MAX_CONSECUTIVE_POLL
 }
 
 // The claimed report carries the source marker the plugin actually loaded.
-// If it differs from the marker on disk, the run would prove stale bytes.
+// If it differs from the marker on disk, the run would test stale code.
 export function staleMarkerReason(claimedDetail, expectedMarker) {
   const reported = claimedDetail && claimedDetail.sourceMarker;
   if (typeof expectedMarker !== "string" || typeof reported !== "string") return null;
@@ -582,9 +582,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (report.phase === "claimed") {
         const stale = staleMarkerReason(report.detail, expectedMarker);
         if (stale) {
-          log(
-            "The plugin is still running older files; stopping before it proves the wrong build.",
-          );
+          log("The plugin is still running older files; stopping before it tests the wrong build.");
           return finish({
             options,
             command,

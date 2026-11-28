@@ -1178,7 +1178,7 @@ export const HELP = `UsefulNote listening-to-action evaluator
 
   node tools/meeting-eval/evaluate-actions.mjs \\
     --fixture tools/meeting-eval/fixtures/action-meeting-v1.json \\
-    --run .local/evidence/UN-007/<run>.json [--run <repeat>.json]
+    --run .local/evidence/<run>.json [--run <repeat>.json]
 
 One run prints its evaluation. Multiple runs print a route aggregate. Component
 diagnostics remain explicitly non-Meet evidence and never enter latency ranking.

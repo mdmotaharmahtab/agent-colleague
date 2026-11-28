@@ -850,7 +850,7 @@ async function main() {
   console.log(`Open this local URL: ${capture.url}`);
   console.log(`Destination after consent: ${capture.session.relativeDirectory}`);
   console.log(`Hard duration cap: ${capture.session.durationCapSeconds} seconds`);
-  console.log("Nothing is recorded until the owner checks consent and presses Start.");
+  console.log("Nothing is recorded until you check consent and press Start.");
   console.log(
     "The server closes automatically after one successful local save. Press Ctrl+C to stop without saving.",
   );

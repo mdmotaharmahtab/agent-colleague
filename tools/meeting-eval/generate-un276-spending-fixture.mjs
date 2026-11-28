@@ -1,7 +1,7 @@
 /* global Buffer, clearTimeout, process, setTimeout */
 
 /**
- * Render the frozen UN-276 spending-model conversation with installed Windows
+ * Render the frozen spending-model conversation with installed Windows
  * OneCore SAPI voices. The renderer is offline, never plays audio, and creates
  * one new private evidence directory with exclusive writes.
  */
@@ -717,7 +717,7 @@ export async function generateUn276SpendingFixture({
   };
 }
 
-export const HELP = `UsefulNote UN-276 offline spending fixture generator
+export const HELP = `UsefulNote offline spending fixture generator
 
   node tools/meeting-eval/generate-un276-spending-fixture.mjs
 

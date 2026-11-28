@@ -376,7 +376,7 @@ export const MOCK_MEETINGS = [
   }),
 ];
 
-// Portal (UN-284) sample data: the same shape the helper returns from /api/portal.
+// Portal sample data: the same shape the helper returns from /api/portal.
 const MOCK_CATALOGUE = [
   {
     id: "create_workbook",

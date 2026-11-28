@@ -654,7 +654,7 @@ code,
   font-size: 13px;
 }
 
-/* Portal pages (UN-284): teammates, customize, settings. */
+/* Portal pages: teammates, customize, settings. */
 .form h3 {
   margin: 18px 0 6px;
   font-weight: 600;
@@ -787,7 +787,7 @@ code,
   grid-template-columns: 36px minmax(0, 1fr) 90px auto;
 }
 
-/* Teammate seats (UN-285): bring a teammate into a meeting from its own window. */
+/* Teammate seats: bring a teammate into a meeting from its own window. */
 .seat {
   display: flex;
   flex-wrap: wrap;

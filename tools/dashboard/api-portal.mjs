@@ -1,5 +1,5 @@
 /* global process, Buffer */
-// Portal requests for the dashboard server (UN-284): read the portal snapshot,
+// Portal requests for the dashboard server: read the portal snapshot,
 // create or edit a teammate, remove a teammate, move a meeting record to the
 // trash. Loopback only; the server already refuses foreign Host headers.
 //
@@ -42,7 +42,7 @@ function originAllowed(request) {
   return origin === `http://${host}`;
 }
 
-// A malformed percent-escape must be a 404, never an exception (review R1).
+// A malformed percent-escape must be a 404, never an exception.
 export function safeDecode(value) {
   try {
     return decodeURIComponent(value);
@@ -105,7 +105,7 @@ export async function handlePortalRequest(
   const options = { projectRoot, meetingsRoot, portalRoot };
   const snapshot = () => ({
     ...portalSnapshot({ ...options, records: records(), extensionVersion }),
-    // UN-285: which teammates currently sit in a meeting from their own window.
+    // Which teammates currently sit in a meeting from their own window.
     seats: seats ? seats.list() : [],
     seatsAvailable: Boolean(seats),
   });
@@ -142,7 +142,7 @@ export async function handlePortalRequest(
     return true;
   }
   if (teammateSeat) {
-    // UN-285 S1: bring a teammate into a meeting from its own seat, or take it out.
+    // Bring a teammate into a meeting from its own seat, or take it out.
     const alias = safeDecode(teammateSeat[1]);
     if (alias === null) {
       json(response, 404, { ok: false, errors: ["alias: not a valid name."] });

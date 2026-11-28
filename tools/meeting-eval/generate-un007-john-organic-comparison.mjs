@@ -456,7 +456,7 @@ export async function generateJohnOrganicComparison({
   return { manifest, manifestArtifact, qaRecord: qaResult.record };
 }
 
-export const HELP = `UsefulNote one-shot UN-007 John-alias organic fixture generator
+export const HELP = `UsefulNote one-shot John-alias organic sprint-meeting fixture generator
 
   node tools/meeting-eval/generate-un007-john-organic-comparison.mjs
 

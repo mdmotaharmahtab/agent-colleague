@@ -76,7 +76,7 @@ export function normalizeRecord(record) {
   const r = record && typeof record === "object" ? record : {};
   const transcript = r.transcript && typeof r.transcript === "object" ? r.transcript : {};
   // A "recording" record the helper stopped rewriting is a meeting whose
-  // helper died mid-call; show it as interrupted, not live forever (review R12).
+  // helper died mid-call; show it as interrupted, not live forever.
   const stale =
     r.status === "recording" &&
     Number.isFinite(r.updatedAtMs) &&
@@ -482,4 +482,4 @@ export function renderArtifactsPage(records) {
     }`;
 }
 
-// Teammates, Customize, and Settings moved to portal.mjs (UN-284).
+// The Teammates, Customize, and Settings pages live in portal.mjs.

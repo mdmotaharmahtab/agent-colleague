@@ -1,11 +1,11 @@
 /* global process */
-// Local portal data for the dashboard (UN-284): the teammates the owner has
+// Local portal data for the dashboard: the teammates you have
 // defined, what tools exist, which providers are configured, and how much
 // meeting storage is in use. Everything lives under `.local/` on this machine.
 //
 // Rules this module keeps: a credential is never read, only its presence is
 // checked (file exists and is not empty); nothing is ever deleted, a removed
-// meeting record is moved to a trash folder the owner can empty by hand.
+// meeting record is moved to a trash folder you can empty by hand.
 
 import {
   appendFileSync,
@@ -38,8 +38,8 @@ const MAX_ROLE = 60;
 
 /**
  * What a teammate can be allowed to do. `added` marks the tools John really
- * has today (the safe-local set proven in real meetings); the rest are inert
- * catalogue entries the tool-ecosystem milestone (UN-280) will make real.
+ * has today (the safe local set that works in real meetings); the rest are
+ * inert catalogue entries for tools that are planned but not built yet.
  */
 export const TOOL_CATALOGUE = Object.freeze([
   tool("create_workbook", "Create an Excel workbook in the project's outputs folder.", true),
@@ -118,13 +118,13 @@ export function credentialConfigured(projectRoot, relativePath) {
   }
 }
 
-/** Validate owner input for a teammate. Returns { ok, value } or { ok: false, errors }. */
+/** Validate user input for a teammate. Returns { ok, value } or { ok: false, errors }. */
 export function validateTeammate(input, { existingAliases = [] } = {}) {
   const errors = [];
   const source = input && typeof input === "object" ? input : {};
   const alias = String(source.alias ?? "").trim();
   // The name the teammate's Google account shows in Meet, when it differs
-  // from the alias (UN-285: John joins from a UsefulNote-owned account).
+  // from the alias (for example, John can join from a UsefulNote-owned account).
   const accountName = String(source.accountName ?? "").trim();
   const role = String(source.role ?? "").trim();
   const description = String(source.description ?? "").trim();
@@ -162,7 +162,7 @@ function teammatesPath({ projectRoot = process.cwd(), root = DEFAULT_PORTAL_ROOT
   return resolve(projectRoot, root, TEAMMATES_FILE);
 }
 
-/** The owner's teammates: built-in John plus whatever was saved. Never throws. */
+/** Your teammates: built-in John plus whatever was saved. Never throws. */
 export function readTeammates(options = {}) {
   let saved = [];
   try {
@@ -184,7 +184,7 @@ export function readTeammates(options = {}) {
 }
 
 // A hand-edited file must not be able to break the page: every field the
-// renderers touch gets a safe shape (review UN-284 R5).
+// renderers touch gets a safe shape.
 function normalizeSaved(entry) {
   const known = new Set(TOOL_CATALOGUE.map((t) => t.id));
   return {

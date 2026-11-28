@@ -1,13 +1,13 @@
 /* global AbortController, Buffer, clearTimeout, fetch, process, setTimeout */
 
 /**
- * Render the natural, explicitly named UN-007 office-conversation fixture.
+ * Render the natural, explicitly named sprint-meeting office-conversation fixture.
  *
  * Each speech request is cached by the SHA-256 of its complete non-secret request.
  * Cached bytes are canonical PCM16 WAVs, not raw provider responses. Re-running
  * the command therefore rebuilds the same mix without another paid request.
- * This remains diagnostic input preparation; only a production-extension run
- * through an authenticated Google Meet can contribute UN-007 acceptance evidence.
+ * The result is test input only; only a run of the production extension in a
+ * signed-in Google Meet shows how John really behaves.
  */
 
 import { createHash } from "node:crypto";
@@ -269,7 +269,7 @@ export function parseNaturalPlan(value) {
     expected.dueDate !== "2026-09-18" ||
     expected.expectedCallCount !== 1
   ) {
-    fail("Plan expected action must preserve the exact corrected UN-007 contract");
+    fail("Plan expected action must preserve the exact expected action contract");
   }
   if (
     plan.unresolvedRequest?.topic !== "Follow up with Finance about the renewal note" ||

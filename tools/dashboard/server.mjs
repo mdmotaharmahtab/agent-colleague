@@ -37,7 +37,7 @@ const CONTENT_TYPES = Object.freeze({
   ".png": "image/png",
 });
 // Only the machine's own browser may read meeting records: a web page that
-// rebinds its hostname to 127.0.0.1 arrives with its own Host header (review R10).
+// rebinds its hostname to 127.0.0.1 arrives with its own Host header.
 const ALLOWED_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
 
 /** The plugin's version from its manifest, for the Plugins tab. Never throws. */
@@ -157,7 +157,7 @@ export function createDashboardServer({
       response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
       return response.end("The dashboard answers only to this machine's own browser.\n");
     }
-    // Portal pages (UN-284): teammates, customize, settings. The only writes
+    // Portal pages: teammates, customize, settings. The only writes
     // this server accepts live there, as JSON POSTs from its own pages.
     const handled = await handlePortalRequest(request, response, {
       pathname,

@@ -1,9 +1,10 @@
 /* global Buffer, fetch, process */
 
 /**
- * Render the four frozen UN-007 activation scenarios with the same natural
- * four-voice TTS setup used by the main meeting fixture. Output is diagnostic
- * input preparation only until it traverses authenticated Meet.
+ * Render the four frozen sprint-meeting activation scenarios with the same
+ * natural four-voice TTS setup used by the main meeting fixture. The output is
+ * test input only; it says nothing about real Google Meet behaviour until it is
+ * played into an actual meeting.
  */
 
 import { createHash } from "node:crypto";

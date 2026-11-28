@@ -2,7 +2,7 @@
 
 /**
  * Append one natural, explicitly addressed summary request to the frozen
- * multi-speaker UN-007 meeting. Only the appended turn uses the speech API;
+ * multi-speaker sprint meeting. Only the appended turn uses the speech API;
  * the existing conversation bytes are reused exactly.
  */
 

@@ -1097,10 +1097,10 @@ export function safeArtifactName(value, fallback = "screenshot") {
 // Windows process start ticks come from a short-lived PowerShell child. Starting
 // powershell.exe on Windows costs well over a second even when idle, and
 // several seconds while Chrome is cold-launching, so a tight single-shot timeout
-// turned an available fact into `process_identity_unavailable` and failed the
-// launch, stop, and state-publication paths closed. Keep the same verification and
-// the same fail-closed outcome, but give the probe a realistic budget, retry a
-// transient failure, and never re-probe this process's own immutable identity.
+// would turn an available fact into `process_identity_unavailable` and fail the
+// launch, stop, and state-publication paths closed. The probe keeps the same
+// verification and fail-closed outcome, but gets a realistic budget, retries a
+// transient failure, and never re-probes this process's own immutable identity.
 const defaultProcessIdentityTimeoutMs = 15_000;
 const defaultProcessIdentityAttempts = 3;
 
@@ -1120,8 +1120,8 @@ export function processIdentityTimeoutMs() {
 }
 
 // The host must cold-start Chrome, verify identities, install the production
-// extension, and wait for its service worker before it publishes `running`. Thirty
-// seconds was below the observed cost of that sequence on the test machine.
+// extension, and wait for its service worker before it publishes `running`. That
+// sequence can take longer than thirty seconds on an ordinary laptop.
 export function browserReadinessTimeoutMs() {
   return boundedEnvInteger("USEFULNOTE_BROWSER_READY_TIMEOUT_MS", 90_000, 5_000, 600_000);
 }

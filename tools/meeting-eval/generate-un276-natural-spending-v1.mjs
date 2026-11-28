@@ -1,7 +1,7 @@
 /* global AbortSignal, Buffer, URLSearchParams, fetch, process */
 
 /**
- * UN-276 natural spending-model fixture generator.
+ * Natural spending-model fixture generator.
  *
  * Three bounded stages, each an explicit CLI invocation so external calls stay
  * countable:
@@ -18,8 +18,9 @@
  * exclusive flag. Secrets are read from disk, used once, and never logged,
  * hashed, or persisted.
  *
- * Evidence class: fixture realism only. Passing listening QA never establishes
- * Google Meet, production-extension, or speech-provider acceptance.
+ * Evidence class: fixture realism only. Passing listening QA shows the audio
+ * sounds natural; it says nothing about Google Meet, the production extension,
+ * or the speech provider.
  */
 
 import { createHash } from "node:crypto";
@@ -1138,7 +1139,7 @@ export async function writeAnchorsAndManifest({
 /* CLI                                                                 */
 /* ------------------------------------------------------------------ */
 
-export const HELP = `UsefulNote UN-276 natural spending-model fixture generator
+export const HELP = `UsefulNote natural spending-model fixture generator
 
   node tools/meeting-eval/generate-un276-natural-spending-v1.mjs render --attempt <1-3>
   node tools/meeting-eval/generate-un276-natural-spending-v1.mjs align --attempt <1-3>
