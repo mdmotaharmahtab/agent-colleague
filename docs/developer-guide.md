@@ -250,14 +250,14 @@ change how John behaves, edit these texts first, then the code.
 
 **What runs them.** They live in `tools/capability-runtime/`:
 
-| File                                                              | Tool or role                                                                                                                                 |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `registry.mjs`                                                    | Registers each tool with its argument schema, what it may touch, and how its result is verified                                              |
-| `safe-local-session.mjs`                                          | One meeting's session: which tools John is granted and where they may write                                                                  |
-| `excel-workbook-capability.mjs`                                   | `create_workbook`, `write_rows`, `read_range`, `list_workbooks`                                                                              |
-| `build-workbook.mjs`, `xlsx-cells.mjs`                            | Write the `.xlsx` with ExcelJS and read it back                                                                                              |
-| `spending-workbook-capability.mjs`, `build-spending-workbook.mjs` | An older tool with one fixed spending layout, used when a session does not turn on the workbook tools above; they reuse its file-saving code |
-| `local-project-search.mjs`                                        | `search_project_files`, a read-only search of the project folder                                                                             |
+| File                                                              | Tool or role                                                                                                                                             |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `registry.mjs`                                                    | Registers each tool with its argument schema, what it may touch, and how its result is verified                                                          |
+| `safe-local-session.mjs`                                          | One meeting's session: which tools John is granted and where they may write                                                                              |
+| `excel-workbook-capability.mjs`                                   | `create_workbook`, `write_rows`, `read_range`, `list_workbooks`                                                                                          |
+| `build-workbook.mjs`, `xlsx-cells.mjs`, `workbook-files.mjs`      | Write the `.xlsx` with ExcelJS, read it back, and save each revision without overwriting                                                                 |
+| `spending-workbook-capability.mjs`, `build-spending-workbook.mjs` | An older tool with one fixed spending layout, used when a session does not turn on the workbook tools above; they reuse its matching of spoken row names |
+| `local-project-search.mjs`                                        | `search_project_files`, a read-only search of the project folder                                                                                         |
 
 **Table 2.** The tool files.
 
