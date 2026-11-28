@@ -78,16 +78,17 @@ every term this guide defines.
 **What it is for.** The extension is how John is present in the meeting
 without a separate bot account: it runs inside the user's own Meet tab. It
 adds a small UsefulNote panel with a Start button, reads Meet's captions for
-speaker names, and types John's replies into the meeting chat. For the usage request, the "Saved" line appears here.
+speaker names, and types John's replies into the meeting chat. For the usage
+request, the "Saved" line appears here.
 
 **What starts it and what runs it.** Chrome loads it from `extension/`; the
-"Running it" section of `README.md` gives the steps. Extension code runs in three places: a _content
-script_ runs inside the web page and can read and click it; a _service worker_
-runs in the background, once for the whole browser, and holds state; an
-_offscreen page_ is a hidden page the extension opens because only a page,
-not the service worker, may hold an audio stream. They talk to each other by
-passing Chrome extension messages. `extension/manifest.json` declares which
-files run where:
+"Running it" section of `README.md` gives the steps. Extension code runs in
+three places: a _content script_ runs inside the web page and can read and
+click it; a _service worker_ runs in the background, once for the whole
+browser, and holds state; an _offscreen page_ is a hidden page the extension
+opens because only a page, not the service worker, may hold an audio stream.
+They talk to each other by passing Chrome extension messages.
+`extension/manifest.json` declares which files run where:
 
 | Script                                                                                       | Runs in            | Job                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -104,9 +105,9 @@ types a line into the chat and adds the visible prefix `🤖 UsefulNote:` so
 people can tell John's lines from the user's.
 
 **What it reads and writes.** It reads the page and Meet's captions, and keeps
-the session's state in the extension's local storage. It writes nothing to
-disk. Chat lines arrive from the service worker as messages of type
-`POST_CHAT`.
+the session's state in Chrome's session storage, which lasts until the browser
+closes. It writes nothing to disk. Chat lines arrive from the service worker
+as messages of type `POST_CHAT`.
 
 **How it fails, and how you would notice.** When Meet changes its page,
 buttons are not found: the panel cannot join or post. Update the page details
@@ -218,12 +219,12 @@ and search tools, `runCall()` in `safe-local-calls.mjs` checks that John may
 use the tool, then hands it to the tool. The workbook tool writes a new
 revision of the file, never overwriting an earlier one, so a bad save cannot
 destroy good data and the record can point at the exact file. Here that is
-`outputs/un-276/<meeting>/spending model tracker.revision-0001.xlsx`; `un-276`
-is an old milestone number kept in paths and file names. The tool then
-reopens the file and compares every cell with what it meant to write. The
-helper sends the model the result and the extension the chat line:
-`Saved: …`. API keys are read from `secrets/<provider>_api_key/api_key.txt` and
-never leave this process.
+`outputs/un-276/<run id>/spending model tracker.revision-0001.xlsx`, one
+folder per session; `un-276` is an old milestone number kept in paths and file
+names. The tool then reopens the file and compares every cell with what it
+meant to write. The helper sends the model the result and the extension the
+chat line: `Saved: …`. API keys are read from
+`secrets/<provider>_api_key/api_key.txt` and never leave this process.
 
 **How it fails, and how you would notice.** No speech-model key: the session
 never starts and the extension shows the error. A tool John may not use: the
@@ -398,9 +399,9 @@ npm --prefix tools/browser install
 | `npm run format:check`       | Prettier (`.prettierrc.json`)                                                                     |
 | `npm run check:extension`    | That every file the extension names exists and its scripts load in order, without starting Chrome |
 
-**Table 5.** The checks. GitHub runs all of them on every push
-(`.github/workflows/ci.yml`); the repository's front page (`README.md`) has the steps to run John in a
-meeting.
+**Table 5.** The checks. GitHub runs all of them on every push and pull
+request to `main` (`.github/workflows/ci.yml`); the repository's front page
+(`README.md`) has the steps to run John in a meeting.
 
 ### Conventions
 
@@ -448,10 +449,13 @@ register it ─► grant it ─► offer it to the model ─► give it a chat l
    means a tool can be built and tested before John is told about it.
 4. Give it a chat line for its result in `chat-text.mjs`, and a test.
 
-An engine is a new entry in `ACTION_ROUTE_SPECS` (`direct-clients.mjs`):
-provider, model, WebSocket address and key file, plus a client for that
-provider's live protocol, and an option in the popup's engine list
-(`src/popup.js`).
+An engine starts as a new entry in `ACTION_ROUTE_SPECS`
+(`direct-clients.mjs`): provider, model, WebSocket address and key file, plus
+a client for that provider's live protocol. The list of route names is
+repeated in the extension (popup, panel, service worker, relay),
+`session-start.mjs` and the dashboard, so search the repository for an
+existing route name such as `gemini-live-direct` and add the new one next to
+each match.
 
 ## What comes next
 

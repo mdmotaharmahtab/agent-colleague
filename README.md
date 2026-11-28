@@ -24,7 +24,8 @@ Three pieces work together on your own computer.
    streams it to a live speech model. It decides when someone is asking John
    for something and runs the matching tool, such as creating or editing a
    workbook or searching project files. Every tool is permission-controlled:
-   John can only use the tools a teammate has been granted.
+   John can only use the tools the session grants him, and anything else is
+   refused before it runs.
 3. **A local dashboard** (http://127.0.0.1:43129) shows a record of every
    meeting: what was said, by whom, what John did, and the files he changed.
    It also lets you define teammates (name, role, tools) and choose providers.
@@ -46,8 +47,10 @@ window.
 | 2026-09-19 | A record of every meeting and a local dashboard to browse it                                                                                  |
 | 2026-09-20 | Teammates, tools and settings pages; teammates join Meet under their own name and are admitted automatically                                  |
 
-The commit history follows these milestones. Each commit is a snapshot of the
-code on the day the milestone was reached.
+The first commits follow these milestones, each a snapshot of the code on the
+day the milestone was reached. The commits after them prepare the code for
+other readers: clearer structure, comments and documentation, plus a few fixes
+and live mode, each named in its commit message.
 
 ## Where things are
 
@@ -95,8 +98,9 @@ npm run test:browser-tools
    actions", and press Save settings. The default engine only transcribes.
    (Keys for the transcription-only engines, Deepgram and AssemblyAI, are
    entered in this same Settings panel.)
-5. Join a Google Meet call, open the UsefulNote panel in the call and press
-   Start.
+5. Join a Google Meet call and open the UsefulNote panel in the call. Choose
+   what John should do (for the spreadsheet example above, "Spending tools")
+   and press Start.
 
 `node tools/meeting-eval/demo-run.mjs` replays a generated office
 conversation into a new Meet call and reports what John did. The audio is not
@@ -108,7 +112,12 @@ conversation with Gemini and needs `secrets/gemini_api_key/api_key.txt`.
 
 This is a working prototype, not a product.
 
+- The meetings John has been proven in used a recorded office conversation
+  played into a real Google Meet call. Acting on a live conversation passes
+  its tests but has not yet been tried in a real meeting.
 - It runs on one computer, in your own browser. There is no hosted service.
+- The tools you pick for a teammate on the dashboard are saved but not yet
+  applied: every session gets the same fixed set of tools.
 - John replies in chat. A teammate's own window has no microphone, so it does
   not speak.
 - A teammate joining under its own name needs a Google account of its own,
