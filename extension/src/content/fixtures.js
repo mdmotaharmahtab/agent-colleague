@@ -58,8 +58,8 @@
       label: "Spending diagnostic",
       sha256: UN276_SPENDING_FIXTURE_SHA256,
     }),
-    // Selectable candidate. It has not passed the listening check, so the
-    // diagnostic plan above stays the default safe-local selection.
+    // A candidate recording: selectable, but the diagnostic plan above is the
+    // default safe-local selection.
     "un276-natural-spending-v1": Object.freeze({
       taskKind: "safe_local_tools",
       label: "Natural spending (candidate)",

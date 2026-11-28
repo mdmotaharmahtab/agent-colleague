@@ -48,7 +48,7 @@ importScripts(
 /* exported SOURCE_MARKER */
 
 const SOURCE_MARKER =
-  "sha256:" + "1fee0d2e83ed1fa8e7ee9d2793d6fff94dc6c29ce407b59982e7f10720b0fe94";
+  "sha256:" + "e014da671bc97b41bc75d4e58bdd819aff2eed863d244419fde629e82004a727";
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== "string") {

@@ -52,7 +52,7 @@
   const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
   const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "1fee0d2e83ed1fa8e7ee9d2793d6fff94dc6c29ce407b59982e7f10720b0fe94";
+    "sha256:" + "e014da671bc97b41bc75d4e58bdd819aff2eed863d244419fde629e82004a727";
   const BRIDGE_MARKER = "usefulnote-meet-audio-bridge-v1";
   const BRIDGE_ACTIVATION_KEY = "usefulnote.meetAudioBridge.v1";
   const BRIDGE_ACTIVATION_MARKER = "usefulnote-meet-audio-activation-v1";
@@ -818,7 +818,12 @@
     const taskKind = TASK_KINDS.has(requestedTaskKind) ? requestedTaskKind : "action_item";
     if (taskControl) taskControl.value = taskKind;
     const fixtureControl = document.getElementById(ACTION_FIXTURE_ID);
-    const selection = request.fixtureId || fixtureControl?.value || LIVE_MEETING_OPTION;
+    // An explicit `fixtureId: null` (a teammate seat's start) asks for a live
+    // meeting whatever recording the panel menu shows.
+    const selection =
+      request.fixtureId === null
+        ? LIVE_MEETING_OPTION
+        : request.fixtureId || fixtureControl?.value || LIVE_MEETING_OPTION;
     const requestedFixtureId = selection === LIVE_MEETING_OPTION ? null : selection;
     if (actionMode && requestedFixtureId && !fixtureContract(requestedFixtureId, taskKind)) {
       return { ok: false, error: "invalid_action_fixture" };

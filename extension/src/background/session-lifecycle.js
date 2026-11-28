@@ -10,8 +10,9 @@
    providerStates, providerStreamId, replaceSession, sanitizeOwnedOperationForPage,
    sanitizeSessionForPage, sessionSnapshot -- from session-store.js */
 /* global actionContractStartFields, actionSessionContract, actionTaskContract,
-   cloneActionContractValue, freshActionState, liveActionContract, sameActionContractValue,
-   sameAllowedCallContract -- from action-records.js */
+   cloneActionContractValue, freshActionState, liveActionContractFor, liveAssistantAlias,
+   sameActionContractValue, sameAllowedCallContract -- from action-records.js */
+/* global seatIdentity -- from teammate-seats.js */
 /* global ensureOffscreen, offscreenAudioCheckRequestId, settleSessionAfterCleanup,
    teardownOffscreen -- from offscreen-document.js */
 /* global ensureRecovered, providersAreReady, reconcileRetainedSession
@@ -88,9 +89,8 @@ function validateStart(payload) {
     const action = payload.action;
     const taskKind = action.taskKind || "action_item";
     const live = action.mode === "live";
-    const meetingDate = action.applicationContext?.meetingDate;
     const contract = live
-      ? /^\d{4}-\d{2}-\d{2}$/.test(meetingDate || "") && liveActionContract(taskKind, meetingDate)
+      ? liveActionContractFor(taskKind, action.applicationContext)
       : actionTaskContract(taskKind, action.fixtureId);
     const expectedEngines = [];
     const suppliedKeys = payload.keys && typeof payload.keys === "object" ? payload.keys : {};
@@ -147,7 +147,11 @@ async function startConfiguredStt(request, sender) {
   const actionRoute = ACTION_ROUTES.has(request.engineSetting) ? request.engineSetting : null;
   const taskKind = actionRoute ? request.taskKind || "action_item" : null;
   // No fixtureId means a live meeting, never a silent fallback to a recording.
-  const actionContract = taskKind ? actionSessionContract(taskKind, request.fixtureId) : null;
+  // A teammate seat's install speaks under the seat's own name.
+  const assistantAlias = taskKind ? liveAssistantAlias(await seatIdentity()) : null;
+  const actionContract = taskKind
+    ? actionSessionContract(taskKind, request.fixtureId, assistantAlias)
+    : null;
   if (actionRoute && !ACTION_TASK_KINDS.has(taskKind)) {
     return { ok: false, error: "invalid_action_task_kind" };
   }
@@ -327,6 +331,7 @@ async function startStt(payload) {
             payload.action.runId,
             payload.action.taskKind,
             payload.action.fixtureId,
+            payload.action.mode === "live" ? payload.action.applicationContext : null,
           )
         : null,
       error: null,

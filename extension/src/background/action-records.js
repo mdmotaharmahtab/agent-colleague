@@ -9,7 +9,7 @@
 /* global ACTION_FIXTURE_CONTRACTS, DEFAULT_ACTION_FIXTURE_IDS -- from fixture-contracts.js */
 /* global boundedPush, validSafeLocalSearchMatches -- from action-relay.js */
 /* exported boundedActionValue, boundedActionPayload, actionPayloadDepth, actionTaskContract,
-   liveActionContract, actionSessionContract, actionContractStartFields, demoFixtureId,
+   liveAssistantAlias, liveActionContractFor, actionSessionContract, actionContractStartFields, demoFixtureId,
    cloneActionContractValue, sameActionContractValue, sameOrderedActionContractValue,
    sameAllowedCallContract, freshActionState, isSafeLocalFinalizationEvent,
    verifiedSearchReceiptFromProvider, retainActionReceipts, normalizeActionState */
@@ -59,10 +59,12 @@ function actionTaskContract(taskKind, fixtureId) {
 
 // A session started without a recording is a live meeting: there are no
 // expected answers to match and no timing gate, so only the meeting date and
-// John's own name go to the helper. The meeting companion's tools only make
-// evaluation receipts for a recording, so it has no live form.
+// the colleague's own name go to the helper. The meeting companion's tools only
+// make evaluation receipts for a recording, so it has no live form.
 const LIVE_ACTION_TASK_KINDS = new Set(["action_item", "meeting_summary", SAFE_LOCAL_TASK_KIND]);
 const LIVE_ASSISTANT_ALIAS = "John";
+const LIVE_ASSISTANT_ALIAS_RE = /^[A-Z0-9][A-Za-z0-9]*(?: [A-Z0-9][A-Za-z0-9]*){0,7}$/;
+const LIVE_MEETING_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function localIsoDate(ms) {
   const date = new Date(ms);
@@ -70,24 +72,62 @@ function localIsoDate(ms) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function liveActionContract(taskKind, meetingDate = localIsoDate(now())) {
+// The user's own window speaks as John. A teammate seat knows only its slug
+// ("alex-morgan"), made from its alias, so it speaks as the alias that slug
+// spells ("Alex Morgan").
+function liveAssistantAlias(seat) {
+  if (typeof seat !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(seat)) {
+    return LIVE_ASSISTANT_ALIAS;
+  }
+  const alias = seat
+    .split("-")
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(" ");
+  return LIVE_ASSISTANT_ALIAS_RE.test(alias) ? alias : LIVE_ASSISTANT_ALIAS;
+}
+
+function liveActionContract(
+  taskKind,
+  meetingDate = localIsoDate(now()),
+  assistantAlias = LIVE_ASSISTANT_ALIAS,
+) {
   if (!LIVE_ACTION_TASK_KINDS.has(taskKind)) return null;
+  if (!LIVE_MEETING_DATE_RE.test(meetingDate || "")) return null;
+  if (typeof assistantAlias !== "string" || !LIVE_ASSISTANT_ALIAS_RE.test(assistantAlias)) {
+    return null;
+  }
   return {
     mode: "live",
     taskKind,
     fixtureId: null,
     applicationContext: {
       meetingDate,
-      participantNames: [LIVE_ASSISTANT_ALIAS],
-      assistantAlias: LIVE_ASSISTANT_ALIAS,
+      participantNames: [assistantAlias],
+      assistantAlias,
     },
   };
 }
 
+// The live contract a stored or relayed context describes, or null when the
+// context is not one a live session would send.
+function liveActionContractFor(taskKind, applicationContext) {
+  const contract = liveActionContract(
+    taskKind,
+    applicationContext?.meetingDate,
+    applicationContext?.assistantAlias,
+  );
+  return contract && sameActionContractValue(applicationContext, contract.applicationContext)
+    ? contract
+    : null;
+}
+
 // A fixtureId names the recording a session is checked against; a session
-// without one is live.
-function actionSessionContract(taskKind, fixtureId) {
-  return fixtureId ? actionTaskContract(taskKind, fixtureId) : liveActionContract(taskKind);
+// without one is live, speaking as `assistantAlias`.
+function actionSessionContract(taskKind, fixtureId, assistantAlias = LIVE_ASSISTANT_ALIAS) {
+  return fixtureId
+    ? actionTaskContract(taskKind, fixtureId)
+    : liveActionContract(taskKind, undefined, assistantAlias);
 }
 
 // The contract part of the start message the helper receives.
@@ -156,8 +196,19 @@ function sameAllowedCallContract(taskKind, left, right) {
     : sameActionContractValue(left, right);
 }
 
-function freshActionState(routeId, runId, taskKind = "action_item", fixtureId = null) {
+// A live session keeps the context it started with (its date and name); a
+// recorded one always uses its recording's.
+function freshActionState(
+  routeId,
+  runId,
+  taskKind = "action_item",
+  fixtureId = null,
+  liveApplicationContext = null,
+) {
   const contract =
+    (!fixtureId && liveApplicationContext
+      ? liveActionContractFor(taskKind, liveApplicationContext)
+      : null) ||
     actionSessionContract(taskKind, fixtureId) ||
     actionTaskContract("action_item", DEFAULT_ACTION_FIXTURE_IDS.action_item);
   return {
@@ -190,7 +241,19 @@ function freshActionState(routeId, runId, taskKind = "action_item", fixtureId = 
 const ACTION_RECEIPT_LIMIT = 32;
 
 function freshActionReceipts() {
-  return { toolCalls: [], searches: [], finalizations: [] };
+  return { toolCalls: [], searches: [], finalizations: [], liveCalls: [] };
+}
+
+// In a live meeting there is no expected answer to check a confirmation
+// against, only the arguments the helper received from the colleague's own
+// tool call, so those are kept as receipts too.
+function liveCallReceipt(event) {
+  return event?.type === "tool_call_received" &&
+    typeof event.name === "string" &&
+    event.arguments &&
+    typeof event.arguments === "object"
+    ? { name: event.name.slice(0, 100), arguments: cloneActionContractValue(event.arguments) }
+    : null;
 }
 
 function normalizeActionReceipts(raw) {
@@ -224,6 +287,14 @@ function normalizeActionReceipts(raw) {
     receipts.finalizations = raw.finalizations
       .map((entry) => boundedActionPayload(entry, 4000, 8))
       .filter((entry) => isSafeLocalFinalizationEvent(entry))
+      .slice(-ACTION_RECEIPT_LIMIT);
+  }
+  if (Array.isArray(raw.liveCalls)) {
+    receipts.liveCalls = raw.liveCalls
+      .map((entry) =>
+        liveCallReceipt({ type: "tool_call_received", ...boundedActionPayload(entry, 16000, 8) }),
+      )
+      .filter(Boolean)
       .slice(-ACTION_RECEIPT_LIMIT);
   }
   return receipts;
@@ -286,6 +357,12 @@ function retainActionReceipts(action, record) {
     if (search) boundedPush(action.receipts.searches, search, ACTION_RECEIPT_LIMIT);
     return;
   }
+  const liveCall = action.fixtureId ? null : liveCallReceipt(event);
+  if (liveCall) {
+    if (!Array.isArray(action.receipts.liveCalls)) action.receipts.liveCalls = [];
+    boundedPush(action.receipts.liveCalls, liveCall, ACTION_RECEIPT_LIMIT);
+    return;
+  }
   if (isSafeLocalFinalizationEvent(event)) {
     boundedPush(
       action.receipts.finalizations,
@@ -303,7 +380,13 @@ function normalizeActionState(raw) {
   if (!ACTION_TASK_KINDS.has(taskKind)) return null;
   const contract = actionSessionContract(taskKind, raw.fixtureId);
   if (!contract) return null;
-  const action = freshActionState(raw.routeId, raw.runId, taskKind, contract.fixtureId);
+  const action = freshActionState(
+    raw.routeId,
+    raw.runId,
+    taskKind,
+    contract.fixtureId,
+    contract.fixtureId ? null : raw.applicationContext,
+  );
   action.status = [
     "starting",
     "ready",

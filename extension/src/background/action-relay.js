@@ -121,11 +121,17 @@ function isAllowedVerifiedResult(action, value, intent = null) {
   }
   if (contract?.mode === "live") {
     // No expected answers in a live meeting: the result must be exactly what
-    // the helper received from John's tool call in this session.
-    return action.events.some(
-      (record) =>
-        record?.event?.type === "tool_call_received" &&
-        sameActionContractValue(record.event.arguments, value),
+    // the helper received from the colleague's tool call in this session. The
+    // receipts outlast the event window, which a long meeting overruns.
+    return (
+      (action.receipts?.liveCalls || []).some((receipt) =>
+        sameActionContractValue(receipt.arguments, value),
+      ) ||
+      action.events.some(
+        (record) =>
+          record?.event?.type === "tool_call_received" &&
+          sameActionContractValue(record.event.arguments, value),
+      )
     );
   }
   return Boolean(

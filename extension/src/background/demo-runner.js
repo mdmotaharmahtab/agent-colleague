@@ -172,9 +172,9 @@ async function createDemoTab(url, active, windowId = undefined) {
   return tab;
 }
 
-// Tabs the demo opened are remembered so a later run can close leftovers. A
-// run that failed before joining used to leave two Meet tabs parked on the
-// pre-join page, and a fresh pair beside them then sat at "Getting ready…".
+// Tabs the demo opened are remembered so a later run can close leftovers: a
+// run that fails before joining leaves Meet tabs on the pre-join page, and a
+// new pair opened beside them stalls at "Getting ready…".
 const DEMO_TABS_STORAGE_KEY = "demoTabs";
 
 async function rememberDemoTab(tabId) {

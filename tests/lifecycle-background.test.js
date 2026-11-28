@@ -1909,6 +1909,53 @@ describe("background STT lifecycle", () => {
     expect(start.action).not.toHaveProperty("allowedCalls");
   });
 
+  it("gives a teammate seat's live session the seat's own name, not John's", async () => {
+    const harness = createHarness({
+      localStore: { seatIdentity: "alex-morgan" },
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "seat-live-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: {
+          sessionId: "seat-live-session",
+          engineSetting: "openai-live-delegated",
+          taskKind: "action_item",
+        },
+      },
+      owner,
+    );
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start.action).toMatchObject({
+      mode: "live",
+      applicationContext: { participantNames: ["Alex Morgan"], assistantAlias: "Alex Morgan" },
+    });
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(state.action.applicationContext).toEqual(start.action.applicationContext);
+  });
+
   it("confirms in chat any action John actually recorded in a live meeting, and nothing else", async () => {
     const harness = createHarness({
       handleOffscreen: async (message) =>
@@ -2017,6 +2064,37 @@ describe("background STT lifecycle", () => {
       "delivered",
       "failed",
     ]);
+
+    // Late in a long meeting the recorded call has scrolled out of the event
+    // window; its receipt still lets the confirmation through.
+    const early = { ...recorded, request_id: "live-1111222233334444", title: "Send the agenda" };
+    await relay({
+      type: "provider",
+      data: { type: "tool.call.completed", correlation: { callId: "call-early" } },
+    });
+    await relay({
+      type: "tool_call_received",
+      name: "upsert_action_item",
+      relatedCallId: "call-early",
+      arguments: early,
+    });
+    for (let index = 0; index < 300; index += 1) {
+      await relay({
+        type: "provider",
+        data: { type: "input.transcript", text: `line ${index}`, isFinal: true },
+      });
+    }
+    const late = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(late.action.events.some((record) => record.event?.type === "tool_call_received")).toBe(
+      false,
+    );
+    await completion("I added “Send the agenda” for Sam.", early, "call-early");
+    expect(
+      harness.tabMessages
+        .filter((entry) => entry.message.type === "POST_CHAT")
+        .map((entry) => entry.message.text)
+        .at(-1),
+    ).toBe("I added “Send the agenda” for Sam.");
   });
 
   it("keeps the safe-local completion deliverable after the event window evicts the early search receipt and reports a rejected completion to the sidecar", async () => {

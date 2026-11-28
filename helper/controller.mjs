@@ -55,7 +55,7 @@ import { createToolCallQueue } from "./tool-call-queue.mjs";
 import { createSafeLocalCalls } from "./safe-local-calls.mjs";
 import { reconcileGptLiveEndOfInput, reconcileSafeLocalEndOfInput } from "./reconciliation.mjs";
 import { createAudioIntake } from "./audio-intake.mjs";
-import { createTranscriptCascade } from "./transcript-cascade.mjs";
+import { createCascadeInput } from "./transcript-cascade.mjs";
 import { openProviderClients } from "./provider-clients.mjs";
 import {
   createOutcomeWaiters,
@@ -266,7 +266,7 @@ export function createSessionController(options = {}) {
 
   // Meeting audio coming in, and on cascade routes the speech-to-text side.
   const audio = createAudioIntake(limits);
-  const cascade = createTranscriptCascade({
+  const cascade = createCascadeInput({
     session,
     limits,
     secrets,
@@ -420,9 +420,14 @@ export function createSessionController(options = {}) {
         // The action-item and summary tasks check a summary in the
         // meeting-summary format, so the model is offered that format, not the
         // companion catalog's differently shaped tool of the same name.
-        providerTools = GENERAL_MEETING_TOOL_CATALOG.map((tool) =>
+        const catalog = GENERAL_MEETING_TOOL_CATALOG.map((tool) =>
           tool.name === CREATE_MEETING_SUMMARY_TOOL.name ? CREATE_MEETING_SUMMARY_TOOL : tool,
         );
+        // A live session accepts only its task's own tool, so it offers only
+        // that one. A recording keeps the whole catalog: its fingerprint names it.
+        const acceptedTool =
+          taskKind === TASK_KINDS.meetingSummary ? CREATE_MEETING_SUMMARY_TOOL.name : TOOL_NAME;
+        providerTools = live ? catalog.filter((tool) => tool.name === acceptedTool) : catalog;
       }
     }
     if (initialSourceAudioStartedAtMs !== null) {

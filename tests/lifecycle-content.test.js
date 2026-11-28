@@ -1605,6 +1605,66 @@ describe("content-script meeting lifecycle", () => {
     );
   });
 
+  it("starts a live meeting when a seat asks for one, whatever recording the menu shows", async () => {
+    const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
+      settings: { engine: "openai-realtime-direct" },
+      handleRuntime(message) {
+        if (message.type === "STT_GET_OWNED_STATE") {
+          return {
+            status: "stopped",
+            running: false,
+            action: null,
+            providers: {},
+            transcripts: {},
+          };
+        }
+        if (message.type === "STT_START_CONFIGURED") {
+          return {
+            ok: true,
+            session: {
+              sessionId: message.payload.sessionId,
+              status: "running",
+              running: true,
+              mode: "action",
+              engines: [],
+              transcripts: {},
+              providers: {},
+              action: {
+                routeId: message.payload.engineSetting,
+                taskKind: message.payload.taskKind,
+                fixtureId: message.payload.fixtureId ?? null,
+                events: [],
+                communications: [],
+              },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    const doc = harness.dom.window.document;
+    const taskKind = doc.getElementById("usefulnote-task-kind");
+    taskKind.value = "safe_local_tools";
+    taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    const fixtureControl = doc.getElementById("usefulnote-action-fixture");
+    fixtureControl.value = "un276-natural-spending-v1";
+    fixtureControl.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+
+    await harness.dispatch({
+      type: "DEMO_START",
+      engineSetting: "openai-realtime-direct",
+      taskKind: "safe_local_tools",
+      fixtureId: null,
+    });
+    const start = harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED");
+    expect(start.payload).toMatchObject({
+      engineSetting: "openai-realtime-direct",
+      taskKind: "safe_local_tools",
+    });
+    expect(start.payload).not.toHaveProperty("fixtureId");
+    expect(fixtureControl.value).toBe("live");
+  });
+
   it("offers the approved V3 meeting-companion fixture through the visible Start path", async () => {
     const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
       settings: { engine: "openai-realtime-direct" },

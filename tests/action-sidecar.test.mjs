@@ -1817,6 +1817,24 @@ describe("action sidecar live meetings and fixture contracts", () => {
     );
   });
 
+  it("offers a live session only the tool its task accepts", async () => {
+    const actions = controllerHarness();
+    assert.equal(
+      (await actions.controller.handleMessage(liveStartMessage(actions.routeId))).ok,
+      true,
+    );
+    assert.deepEqual(
+      actions.provider.options.tools.map((tool) => tool.name),
+      [ACTION_TOOL.name],
+    );
+
+    const summary = controllerHarness();
+    await summary.controller.handleMessage(
+      liveStartMessage(summary.routeId, { taskKind: TASK_KINDS.meetingSummary }),
+    );
+    assert.deepEqual(summary.provider.options.tools, [CREATE_MEETING_SUMMARY_TOOL]);
+  });
+
   it("rejects a live start that carries a fixture contract or names the meeting companion", async () => {
     for (const detail of [
       { fixtureId: "action-meeting-v1" },

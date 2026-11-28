@@ -25,7 +25,7 @@ const CASCADE_PERCEPTION_FINALIZE_TIMEOUT_MS = 5_000;
  * @param {() => boolean} context.hasDecisionState
  * @param {() => void} context.abortProvider
  */
-export function createTranscriptCascade({
+export function createCascadeInput({
   session,
   limits,
   secrets,
