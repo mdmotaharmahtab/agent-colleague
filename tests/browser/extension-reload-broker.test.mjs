@@ -220,7 +220,7 @@ test("broker keeps action and summary fixtures on separate fixed hash-bound path
   }
 });
 
-test("broker keeps the UN-276 spending fixture on its own hash-bound path", async () => {
+test("broker keeps the spending fixture on its own hash-bound path", async () => {
   const spending = Buffer.alloc(44);
   spending.write("RIFF", 0, "ascii");
   spending.write("WAVE", 8, "ascii");
@@ -248,7 +248,7 @@ test("broker keeps the UN-276 spending fixture on its own hash-bound path", asyn
   }
 });
 
-test("broker serves the UN-276 natural spending candidate on its own hash-bound path", async () => {
+test("broker serves the natural spending candidate on its own hash-bound path", async () => {
   assert.equal(
     APPROVED_UN276_NATURAL_SPENDING_FIXTURE_PATH,
     "/v1/approved-un276-natural-spending-fixture.wav",

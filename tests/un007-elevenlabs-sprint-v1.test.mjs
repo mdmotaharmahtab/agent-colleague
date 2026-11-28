@@ -242,7 +242,7 @@ function acceptedClearAddresseeQa(wavBytes) {
   };
 }
 
-describe("UN-007 ElevenLabs dialogue-native fixture", () => {
+describe("ElevenLabs dialogue-native sprint-meeting fixture", () => {
   it("keeps one organic continuous plan under the provider limit", () => {
     const dialogue = plan.renderPlan.dialogue.map((turn) => turn.text).join("\n");
     assert.equal(plan.renderPlan.seeds.length, 3);

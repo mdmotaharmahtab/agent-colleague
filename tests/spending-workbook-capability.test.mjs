@@ -86,7 +86,7 @@ function assertCleanRows(session, expectedComponents) {
   );
 }
 
-describe("UN-276 immutable spending workbook capability", () => {
+describe("immutable spending workbook capability", () => {
   it("uses a stable application-owned component identity across a correction", () => {
     assert.equal(
       normalizeSpendingComponentIdentity("Usage services").structureId,

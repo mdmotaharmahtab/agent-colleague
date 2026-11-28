@@ -70,7 +70,7 @@ async function sha256Of(path) {
     .digest("hex");
 }
 
-describe("UN-276 general Excel workbook toolset", () => {
+describe("general Excel workbook toolset", () => {
   it("offers four plain spreadsheet tools and hides the application-only finalize flag", () => {
     const session = excelSession({ spreadsheet: fakeSpreadsheet() });
     assert.deepEqual(

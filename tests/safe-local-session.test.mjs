@@ -39,7 +39,7 @@ function fakeWorkbook() {
   };
 }
 
-describe("UN-276 safe local meeting session", () => {
+describe("safe local meeting session", () => {
   it("discovers only the static approved provider and internal capability subsets", () => {
     const session = createSafeLocalSession({
       meetingId: "meeting-safe-1",

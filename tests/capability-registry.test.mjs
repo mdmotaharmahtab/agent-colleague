@@ -68,7 +68,7 @@ function verifyConfirmation({ receipt, binding }) {
   );
 }
 
-describe("UN-276 capability registry contract", () => {
+describe("capability registry contract", () => {
   it("publishes only allowed, authentication-ready capabilities without executable internals", () => {
     const registry = createCapabilityRegistry();
     registry.register(

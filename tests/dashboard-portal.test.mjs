@@ -494,7 +494,7 @@ describe("portal pages", () => {
   });
 });
 
-describe("teammate seats through the portal (UN-285 S1)", () => {
+describe("teammate seats through the portal", () => {
   it("renders the seat control for every state and escapes the alias", () => {
     const teammate = { alias: "Eric <b>", role: "analyst", tools: [], color: "amber", meetings: 0 };
     const idle = renderSeatControl(teammate, null);

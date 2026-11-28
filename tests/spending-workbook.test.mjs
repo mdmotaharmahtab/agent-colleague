@@ -29,7 +29,7 @@ const fixture = {
   ],
 };
 
-describe("UN-276 spending workbook input", () => {
+describe("spending workbook input", () => {
   it("preserves typed amounts and the corrected final row", () => {
     const validated = validateSpendingWorkbookInput(fixture);
     assert.equal(validated.rows[0].amount, 18.5);
@@ -113,7 +113,7 @@ describe("UN-276 spending workbook input", () => {
   });
 });
 
-describe("UN-276 spending workbook file on disk", () => {
+describe("spending workbook file on disk", () => {
   const source = {
     ...fixture,
     sheetName: "Spending model",

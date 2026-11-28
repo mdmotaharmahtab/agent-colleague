@@ -68,7 +68,7 @@ describe("isInMeeting", () => {
     expect(Meet.isInMeeting(dom.window.document)).toBe(true);
   });
 
-  it("does not treat the waiting room as joined even though it shows a hang-up control (UN-285)", () => {
+  it("does not treat the waiting room as joined even though it shows a hang-up control", () => {
     const dom = new JSDOM(`
       <html><body>
         <div><span>Please wait until a meeting host brings you into the call</span></div>

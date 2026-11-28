@@ -32,7 +32,7 @@ const evaluatorFixture = validateFixture(
   ),
 );
 
-describe("natural named UN-007 fixture", () => {
+describe("natural named sprint-meeting fixture", () => {
   it("preserves the exact corrected action and leaves Finance unresolved", () => {
     assert.deepEqual(plan.expectedAction, {
       tool: "upsert_action_item",

@@ -17,7 +17,7 @@ const planBytes = await readFile(PLAN_PATH);
 const plan = parseUn276SpendingPlan(planBytes.toString("utf8"));
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
-describe("UN-276 offline SAPI spending fixture plan", () => {
+describe("offline SAPI spending fixture plan", () => {
   it("binds three installed OneCore voices and stays diagnostic-only", () => {
     assert.equal(plan.evidenceClass, "local_sapi_diagnostic_only");
     assert.equal(plan.renderer.networkAllowed, false);
@@ -127,7 +127,7 @@ describe("UN-276 offline SAPI spending fixture plan", () => {
   });
 });
 
-describe("generated UN-276 SAPI artifact binding", () => {
+describe("generated SAPI spending artifact binding", () => {
   it("binds every artifact and exact non-silent PCM metadata to the manifest", async (t) => {
     let manifestBytes;
     try {

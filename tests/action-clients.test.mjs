@@ -178,7 +178,7 @@ async function waitFor(predicate, message = "condition") {
   throw new Error(`Timed out waiting for ${message}`);
 }
 
-describe("UN-007 route metadata", () => {
+describe("action route metadata", () => {
   it("binds every approved route to the exact model and a key path, never a key URL", () => {
     assert.deepEqual(Object.keys(ACTION_ROUTE_SPECS), [
       "openai-live-delegated",

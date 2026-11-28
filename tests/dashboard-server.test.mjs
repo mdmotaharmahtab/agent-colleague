@@ -98,7 +98,7 @@ describe("dashboard server", () => {
     assert.equal((await fetch(`${url}api/meetings/%zz`)).status, 404);
   });
 
-  it("serves the portal and accepts a teammate save from its own page (UN-284)", async () => {
+  it("serves the portal and accepts a teammate save from its own page", async () => {
     const portal = await (await fetch(`${url}api/portal`)).json();
     assert.equal(portal.teammates[0].alias, "John");
     assert.ok(Array.isArray(portal.customize.skills));

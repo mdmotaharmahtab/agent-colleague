@@ -22,7 +22,7 @@ function event(path, lineNumber) {
   });
 }
 
-describe("UN-276 read-only project search capability", () => {
+describe("read-only project search capability", () => {
   it("returns bounded relative path/line metadata without source snippets", () => {
     const stdout = [
       event("docs/status.html", 10),
