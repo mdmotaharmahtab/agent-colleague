@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import {
   CREATE_MEETING_SUMMARY_TOOL,
   EXPECTED_MEETING_SUMMARY,
-  MEETING_SUMMARY_REASONER_PROMPT,
   TOOL_NAME,
   createMeetingSummaryState,
   evaluateMeetingSummary,
@@ -51,7 +50,7 @@ function stateAt(...values) {
 }
 
 describe("create_meeting_summary contract", () => {
-  it("exposes one strict provider-neutral tool and an inert reasoner prompt", () => {
+  it("exposes one strict provider-neutral tool", () => {
     assert.equal(TOOL_NAME, "create_meeting_summary");
     assert.equal(CREATE_MEETING_SUMMARY_TOOL.name, TOOL_NAME);
     assert.equal(CREATE_MEETING_SUMMARY_TOOL.strict, true);
@@ -65,28 +64,6 @@ describe("create_meeting_summary contract", () => {
       [...CREATE_MEETING_SUMMARY_TOOL.parameters.required].sort(),
       ["request_id", "overview", "decisions", "actions", "unresolved_items", "non_actions"].sort(),
     );
-    assert.match(MEETING_SUMMARY_REASONER_PROMPT, /directly asks UsefulNote/i);
-    assert.match(MEETING_SUMMARY_REASONER_PROMPT, /complete meeting/i);
-    assert.match(MEETING_SUMMARY_REASONER_PROMPT, /later corrections/i);
-    assert.match(
-      MEETING_SUMMARY_REASONER_PROMPT,
-      /tentative, hypothetical, negated, or superseded/i,
-    );
-    assert.match(MEETING_SUMMARY_REASONER_PROMPT, /hypothetical/);
-    assert.match(MEETING_SUMMARY_REASONER_PROMPT, /natural-named-action-meeting-v2-summary/);
-    for (const participant of ["Maya", "Jon", "Priya", "Eli"]) {
-      assert.match(MEETING_SUMMARY_REASONER_PROMPT, new RegExp(`\\b${participant}\\b`));
-    }
-    assert.match(MEETING_SUMMARY_REASONER_PROMPT, /meeting date is 2026-09-13/);
-    assert.doesNotMatch(MEETING_SUMMARY_REASONER_PROMPT, /(?:assigned to|owned by) Jon/i);
-    assert.doesNotMatch(MEETING_SUMMARY_REASONER_PROMPT, /2026-09-18/);
-    assert.doesNotMatch(MEETING_SUMMARY_REASONER_PROMPT, /Finance renewal follow-up/);
-    assert.doesNotMatch(MEETING_SUMMARY_REASONER_PROMPT, /Update the migration checklist/);
-    assert.doesNotMatch(
-      MEETING_SUMMARY_REASONER_PROMPT,
-      new RegExp(JSON.stringify(EXPECTED_MEETING_SUMMARY).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
-    );
-    assert.doesNotMatch(MEETING_SUMMARY_REASONER_PROMPT, /https?:\/\//);
   });
 
   it("validates and commits the complete corrected summary once in memory", () => {

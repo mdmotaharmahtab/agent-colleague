@@ -20,15 +20,6 @@ import { MEETING_CODE_RE } from "./meeting-record.mjs";
 
 export const DEFAULT_SEATS_FILE = ".local/dashboard/seats.json";
 export const SEAT_PROFILE_PREFIX = "usefulnote-seat-";
-export const SEAT_STATUSES = Object.freeze([
-  "starting",
-  "navigating",
-  "asking",
-  "in_meeting",
-  "leaving",
-  "stopped",
-  "failed",
-]);
 const COMMAND_TIMEOUT_MS = 150_000;
 const MAX_REPORTS = 30;
 

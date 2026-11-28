@@ -126,8 +126,6 @@ export const ACTION_ROUTE_SPECS = Object.freeze({
   }),
 });
 
-export const ROUTE_SPECS = ACTION_ROUTE_SPECS;
-
 const CALLBACK_NAMES = Object.freeze({
   "session.ready": "onSessionReady",
   "input.transcript": "onInputTranscript",

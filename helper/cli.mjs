@@ -760,7 +760,7 @@ export async function startActionSidecarCli() {
         process.stdout.write(
           `${JSON.stringify({
             stage: "sidecar_session_error",
-            code: envelope.code || "sidecar_error",
+            code: envelope.code || "helper_error",
             // Already redacted of route secrets by the controller.
             message: typeof envelope.message === "string" ? envelope.message.slice(0, 512) : null,
             fatal: envelope.fatal === true,

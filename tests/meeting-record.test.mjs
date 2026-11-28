@@ -43,7 +43,7 @@ function recorderIn(projectRoot, overrides = {}) {
 describe("normalizeCaptionLines", () => {
   it("bounds and cleans caption lines and drops empty text", () => {
     const lines = normalizeCaptionLines([
-      { atMs: 10.6, speaker: " Maya ", text: "  hello team  " },
+      { atMs: 10.6, speaker: " Maya ", text: "  hello\u0007 team  " },
       { atMs: 20, speaker: null, text: "" },
       { atMs: 30, text: "x".repeat(700) },
     ]);
@@ -372,7 +372,7 @@ describe("createMeetingRecorder", () => {
   it("survives an unwritable root without throwing and reports the failure", () => {
     const recorder = createMeetingRecorder({
       root: "meetings",
-      projectRoot: join(tmpdir(), "does-not-exist", " bad"),
+      projectRoot: join(tmpdir(), "does-not-exist", "\u0000bad"),
       runId: "r",
       sessionId: "s",
       startedAtMs: 1,

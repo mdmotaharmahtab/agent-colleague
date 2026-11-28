@@ -118,10 +118,6 @@ export function parseDemoRunArgs(argv = []) {
   return options;
 }
 
-export function demoRunUsage() {
-  return USAGE;
-}
-
 function seconds(value) {
   return Math.max(0, Math.round(Number(value) / 1000));
 }

@@ -166,9 +166,6 @@ export const EXPECTED_MEETING_SUMMARY = deepFreeze({
   ],
 });
 
-export const MEETING_SUMMARY_REASONER_PROMPT =
-  'Your name is UsefulNote. Listen to the complete meeting, but create a summary only after a participant directly asks UsefulNote to summarize it. Then call create_meeting_summary exactly once and return no prose outside the tool call. Ground every claim in the meeting: apply later corrections, separate final decisions and assigned actions from unresolved items, and preserve tentative, hypothetical, negated, or superseded proposals as non-actions. Never invent an owner, date, decision, or task. Application metadata: the meeting date is 2026-09-13 and the participant names are Maya, Jon, Priya, and Eli; use those exact spellings and resolve spoken calendar dates against the meeting date. Use the application-owned request_id "natural-named-action-meeting-v2-summary".';
-
 function isPlainRecord(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);

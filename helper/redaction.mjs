@@ -50,11 +50,11 @@ export function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-export function errorDetail(error, secrets = [], fallback = "sidecar_error") {
+export function errorDetail(error, secrets = [], fallback = "helper_error") {
   return {
     code: typeof error?.code === "string" && error.code ? error.code.slice(0, 80) : fallback,
     message: redactText(
-      error?.message || "The action sidecar could not complete the request",
+      error?.message || "The helper could not complete the request",
       secrets,
       512,
     ),
