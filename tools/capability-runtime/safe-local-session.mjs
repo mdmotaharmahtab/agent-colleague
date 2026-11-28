@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import {
   GENERAL_MEETING_TOOL_CATALOG,
   createGeneralMeetingCompanionState,
-} from "../action-eval/general-meeting-companion.mjs";
+} from "../../helper/general-meeting-companion.mjs";
 import {
   EXCEL_WORKBOOK_PROVIDER_TOOLS,
   EXCEL_WORKBOOK_TOOL_NAMES,

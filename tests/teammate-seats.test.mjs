@@ -13,7 +13,7 @@ import {
   createSeatManager,
   seatProfileName,
   seatSlug,
-} from "../tools/action-eval/sidecar/teammate-seats.mjs";
+} from "../helper/teammate-seats.mjs";
 
 function fakeRunner(script = {}) {
   const calls = [];

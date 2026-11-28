@@ -19,10 +19,7 @@ import {
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
-import {
-  DEFAULT_MEETING_RECORD_ROOT,
-  isSafeDirectoryName,
-} from "../action-eval/sidecar/meeting-record.mjs";
+import { DEFAULT_MEETING_RECORD_ROOT, isSafeDirectoryName } from "../../helper/meeting-record.mjs";
 
 export const DEFAULT_PORTAL_ROOT = ".local/dashboard";
 export const DEFAULT_TRASH_ROOT = ".local/meetings-trash";

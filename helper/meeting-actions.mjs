@@ -3,19 +3,19 @@
 // general meeting companion's tools. A fixture checks each call against its
 // expected calls and timing; a live meeting accepts any well-formed call.
 
-import "../../../extension/src/action-state.js";
+import "../extension/src/action-state.js";
 import {
   createGeneralMeetingCompanionExecutor,
   normalizeGeneralMeetingExpectedCalls,
   sha256Value,
-} from "../general-meeting-companion.mjs";
+} from "./general-meeting-companion.mjs";
 import {
   CREATE_MEETING_SUMMARY_TOOL,
   createMeetingSummaryState,
   evaluateMeetingSummary,
   renderMeetingSummaryChat,
   validateMeetingSummaryArguments,
-} from "../meeting-summary.mjs";
+} from "./meeting-summary.mjs";
 
 import { ProtocolError, isPlainObject } from "./protocol.mjs";
 import {

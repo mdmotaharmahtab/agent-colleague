@@ -14,11 +14,11 @@ import {
   callResponsesForReconciliation,
   createActionClient,
   createTranscriptCascade,
-} from "../tools/action-eval/direct-clients.mjs";
+} from "../helper/direct-clients.mjs";
 import {
   GENERAL_MEETING_COMPANION_PROMPT,
   GENERAL_MEETING_TOOL_CATALOG,
-} from "../tools/action-eval/general-meeting-companion.mjs";
+} from "../helper/general-meeting-companion.mjs";
 
 const TOOL = Object.freeze({
   name: "upsert_action_item",

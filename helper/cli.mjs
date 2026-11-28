@@ -781,7 +781,7 @@ export async function startActionSidecarCli() {
   let dashboard = null;
   if (process.env.USEFULNOTE_DASHBOARD !== "0") {
     try {
-      const { startDashboardServer } = await import("../../dashboard/server.mjs");
+      const { startDashboardServer } = await import("../tools/dashboard/server.mjs");
       // Teammate seats (a teammate's own browser window) are driven from
       // the dashboard's Teammates page through this helper.
       const { createSeatManager } = await import("./teammate-seats.mjs");

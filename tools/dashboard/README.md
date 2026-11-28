@@ -47,5 +47,5 @@ Things worth knowing:
   Meet's guest box, and ask to join. Your extension, hosting the meeting,
   admits only names that were brought in this way. The seat state lives in
   `.local/dashboard/seats.json`; the code is
-  `tools/action-eval/sidecar/teammate-seats.mjs` plus three small operations in
+  `helper/teammate-seats.mjs` plus three small operations in
   `tools/browser/operate.mjs` (`join-as-guest`, `meet-status`, `leave`).

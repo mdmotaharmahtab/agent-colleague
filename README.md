@@ -51,16 +51,16 @@ code on the day the milestone was reached.
 
 ## Where things are
 
-| Folder                       | What it holds                                                                      |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `extension/`                 | The Chrome extension: Meet integration, audio capture, chat                        |
-| `tools/action-eval/sidecar/` | The helper program John runs in                                                    |
-| `tools/capability-runtime/`  | The tools John can use (workbooks, project search)                                 |
-| `tools/dashboard/`           | The local dashboard                                                                |
-| `tools/browser/`             | A kit that drives a project-local Chrome for end-to-end tests and teammate windows |
-| `tools/meeting-eval/`        | Meeting fixtures, generators and evaluators used to choose and test the engine     |
-| `tools/transcription-eval/`  | The speech-to-text provider comparison                                             |
-| `docs/vision.md`             | The product vision, written before the build                                       |
+| Folder                      | What it holds                                                                      |
+| --------------------------- | ---------------------------------------------------------------------------------- |
+| `extension/`                | The Chrome extension: Meet integration, audio capture, chat                        |
+| `helper/`                   | The helper program John runs in                                                    |
+| `tools/capability-runtime/` | The tools John can use (workbooks, project search)                                 |
+| `tools/dashboard/`          | The local dashboard                                                                |
+| `tools/browser/`            | A kit that drives a project-local Chrome for end-to-end tests and teammate windows |
+| `tools/meeting-eval/`       | Meeting fixtures, generators and evaluators used to choose and test the engine     |
+| `tools/transcription-eval/` | The speech-to-text provider comparison                                             |
+| `docs/vision.md`            | The product vision, written before the build                                       |
 
 ## Running it
 
@@ -84,7 +84,7 @@ npm run test:browser-tools
 2. Start the helper program and the dashboard:
 
    ```bash
-   node tools/action-eval/sidecar/cli.mjs
+   node helper/cli.mjs
    ```
 
 3. In Chrome, open `chrome://extensions`, turn on Developer mode, choose

@@ -493,7 +493,7 @@ export async function main(argv = process.argv.slice(2)) {
     name: "sidecar-un281",
     port: SIDECAR_PORT,
     label: "action sidecar",
-    args: ["tools/action-eval/sidecar/cli.mjs"],
+    args: ["helper/cli.mjs"],
     logPrefix: "sidecar",
     env: { USEFULNOTE_SYNTHETIC_DIAGNOSTICS: "1" },
   });

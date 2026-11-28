@@ -7,7 +7,7 @@ import {
   TOOL_NAME,
   createMeetingSummaryState,
   renderMeetingSummaryChat,
-} from "../tools/action-eval/meeting-summary.mjs";
+} from "../helper/meeting-summary.mjs";
 import {
   evaluateMeetingSummaryRun,
   validateMeetingSummaryFixture,

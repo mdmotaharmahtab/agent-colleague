@@ -1,5 +1,5 @@
 // Placeholder data for the clickable mock. Shapes match record.json from
-// tools/action-eval/sidecar/meeting-record.mjs so real data drops in later.
+// helper/meeting-record.mjs so real data drops in later.
 
 const DAY = 24 * 60 * 60 * 1000;
 const base = Date.parse("2026-09-19T14:00:00Z");

@@ -24,6 +24,7 @@
     "vitest": "^2.0.5"
   },
   "dependencies": {
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "ws": "^8.21.3"
   }
 }

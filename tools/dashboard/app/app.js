@@ -136,7 +136,7 @@ function render() {
   el.panel.innerHTML = "";
 
   if (state.error && !MOCK) {
-    el.main.innerHTML = `<div class="empty">Could not reach the helper program: ${state.error}.<br/>Start it with <code>node tools/action-eval/sidecar/cli.mjs</code> and reload.</div>`;
+    el.main.innerHTML = `<div class="empty">Could not reach the helper program: ${state.error}.<br/>Start it with <code>node helper/cli.mjs</code> and reload.</div>`;
     return;
   }
 

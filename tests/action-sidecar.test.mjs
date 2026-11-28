@@ -14,7 +14,7 @@ import {
   isOutOfBandMessageType,
   loadProductionCascadeAdapter,
   naturalizeProviderText,
-} from "../tools/action-eval/sidecar/index.mjs";
+} from "../helper/index.mjs";
 import {
   MAX_SYNTHETIC_INPUT_TRANSCRIPT_CHARACTERS,
   MAX_SYNTHETIC_INPUT_TRANSCRIPT_EVENTS,
@@ -23,18 +23,18 @@ import {
   completionDiagnostic,
   createSyntheticInputTranscriptLedger,
   createSyntheticToolCallLedger,
-} from "../tools/action-eval/sidecar/cli.mjs";
-import { GENERAL_MEETING_STOP_TIMEOUT_MS } from "../tools/action-eval/sidecar/controller.mjs";
+} from "../helper/cli.mjs";
+import { GENERAL_MEETING_STOP_TIMEOUT_MS } from "../helper/controller.mjs";
 import {
   CREATE_MEETING_SUMMARY_TOOL,
   EXPECTED_MEETING_SUMMARY,
-} from "../tools/action-eval/meeting-summary.mjs";
+} from "../helper/meeting-summary.mjs";
 import {
   GENERAL_MEETING_COMPANION_BINDING,
   GENERAL_MEETING_TOOL_CATALOG,
   createGeneralMeetingCompanionExecutor,
   sha256Value,
-} from "../tools/action-eval/general-meeting-companion.mjs";
+} from "../helper/general-meeting-companion.mjs";
 
 const ACTION = Object.freeze({
   request_id: "action-meeting-v1-checklist",

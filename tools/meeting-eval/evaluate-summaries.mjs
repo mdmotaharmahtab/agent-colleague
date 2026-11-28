@@ -4,7 +4,7 @@ import {
   evaluateMeetingSummary,
   renderMeetingSummaryChat,
   validateMeetingSummaryArguments,
-} from "../action-eval/meeting-summary.mjs";
+} from "../../helper/meeting-summary.mjs";
 
 export class MeetingSummaryEvaluationError extends Error {
   constructor(message) {

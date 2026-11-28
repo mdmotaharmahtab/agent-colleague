@@ -14,7 +14,7 @@ import {
   generalMeetingToolArgumentsEquivalent,
   sha256Value,
   validateGeneralToolArguments,
-} from "../tools/action-eval/general-meeting-companion.mjs";
+} from "../helper/general-meeting-companion.mjs";
 import {
   evaluateGeneralMeetingCompanionRun,
   expectedGeneralMeetingExecution,

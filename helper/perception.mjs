@@ -2,16 +2,16 @@ import process from "node:process";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { URL } from "node:url";
 
-import { ACTION_ROUTE_SPECS } from "../direct-clients.mjs";
+import { ACTION_ROUTE_SPECS } from "./direct-clients.mjs";
 
-const STATE_ADAPTER_URL = new URL("../../../extension/src/stt/state.js", import.meta.url);
+const STATE_ADAPTER_URL = new URL("../extension/src/stt/state.js", import.meta.url);
 const CASCADE_ADAPTERS = Object.freeze({
   openai: Object.freeze({
-    adapterUrl: new URL("../../../extension/src/stt/openai.js", import.meta.url),
+    adapterUrl: new URL("../extension/src/stt/openai.js", import.meta.url),
     adapterGlobal: "UsefulNoteOpenAI",
   }),
   assemblyai: Object.freeze({
-    adapterUrl: new URL("../../../extension/src/stt/assemblyai.js", import.meta.url),
+    adapterUrl: new URL("../extension/src/stt/assemblyai.js", import.meta.url),
     adapterGlobal: "UsefulNoteAssemblyAI",
   }),
 });

@@ -7,16 +7,16 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
-import { createActionClient } from "../direct-clients.mjs";
+import { createActionClient } from "./direct-clients.mjs";
 import {
   GENERAL_MEETING_COMPANION_BINDING,
   GENERAL_MEETING_COMPANION_PROMPT,
   GENERAL_MEETING_TOOL_CATALOG,
   sha256Value,
-} from "../general-meeting-companion.mjs";
-import { CREATE_MEETING_SUMMARY_TOOL } from "../meeting-summary.mjs";
-import { createSafeLocalSession as createSafeLocalCapabilitySession } from "../../capability-runtime/safe-local-session.mjs";
-import "../../../extension/src/action-state.js";
+} from "./general-meeting-companion.mjs";
+import { CREATE_MEETING_SUMMARY_TOOL } from "./meeting-summary.mjs";
+import { createSafeLocalSession as createSafeLocalCapabilitySession } from "../tools/capability-runtime/safe-local-session.mjs";
+import "../extension/src/action-state.js";
 
 import {
   PROTOCOL_VERSION,

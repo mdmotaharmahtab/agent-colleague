@@ -12,7 +12,7 @@ import {
   DEFAULT_MEETING_RECORD_ROOT,
   isSafeDirectoryName,
   readMeetingRecord,
-} from "../action-eval/sidecar/meeting-record.mjs";
+} from "../../helper/meeting-record.mjs";
 import {
   DEFAULT_PORTAL_ROOT,
   portalSnapshot,

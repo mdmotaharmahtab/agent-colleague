@@ -5,11 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
-import {
-  createSessionController,
-  listMeetingRecords,
-  TASK_KINDS,
-} from "../tools/action-eval/sidecar/index.mjs";
+import { createSessionController, listMeetingRecords, TASK_KINDS } from "../helper/index.mjs";
 import { createSafeLocalSession } from "../tools/capability-runtime/safe-local-session.mjs";
 
 const projectRoot = resolve(import.meta.dirname, "..");

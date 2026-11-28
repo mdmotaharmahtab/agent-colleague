@@ -10,7 +10,7 @@ import {
   evaluateMeetingSummary,
   renderMeetingSummaryChat,
   validateMeetingSummaryArguments,
-} from "../tools/action-eval/meeting-summary.mjs";
+} from "../helper/meeting-summary.mjs";
 
 const candidate = () => structuredClone(EXPECTED_MEETING_SUMMARY);
 

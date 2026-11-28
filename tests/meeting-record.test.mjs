@@ -14,7 +14,7 @@ import {
   normalizeCaptionLines,
   readMeetingRecord,
   splitIntoSentences,
-} from "../tools/action-eval/sidecar/meeting-record.mjs";
+} from "../helper/meeting-record.mjs";
 
 const context = Object.freeze({
   meetingDate: "2026-09-20",

@@ -19,7 +19,7 @@ import {
   isSafeDirectoryName,
   listMeetingRecords,
   readMeetingRecord,
-} from "../action-eval/sidecar/meeting-record.mjs";
+} from "../../helper/meeting-record.mjs";
 import { handlePortalRequest, safeDecode } from "./api-portal.mjs";
 
 export const DASHBOARD_HOST = "127.0.0.1";

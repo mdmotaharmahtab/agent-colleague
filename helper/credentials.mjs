@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { ProtocolError } from "./protocol.mjs";
 
 const MODULE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_PROJECT_ROOT = path.resolve(MODULE_DIRECTORY, "../../..");
+export const DEFAULT_PROJECT_ROOT = path.resolve(MODULE_DIRECTORY, "..");
 
 function assertWithinProject(projectRoot, relativePath) {
   const absolute = path.resolve(projectRoot, relativePath);

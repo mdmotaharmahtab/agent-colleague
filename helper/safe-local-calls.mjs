@@ -9,7 +9,7 @@ import {
   EXCEL_WORKBOOK_TOOL_IDS,
   EXCEL_WORKBOOK_TOOL_NAMES,
   EXCEL_WORKBOOK_WRITE_TOOL_IDS,
-} from "../../capability-runtime/excel-workbook-capability.mjs";
+} from "../tools/capability-runtime/excel-workbook-capability.mjs";
 
 import { ProtocolError, isPlainObject } from "./protocol.mjs";
 import {

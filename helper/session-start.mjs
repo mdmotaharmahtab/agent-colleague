@@ -3,12 +3,12 @@
 // sends (date, participants, John's alias), the model instructions built from
 // them, and the timing anchors a fixture uses to decide when John may act.
 
-import { ACTION_ROUTE_SPECS } from "../direct-clients.mjs";
+import { ACTION_ROUTE_SPECS } from "./direct-clients.mjs";
 import {
   GENERAL_MEETING_COMPANION_PROMPT,
   MEETING_COLLEAGUE_PROMPT,
   composeMeetingCompanionInstructions,
-} from "../general-meeting-companion.mjs";
+} from "./general-meeting-companion.mjs";
 
 import { ProtocolError, isPlainObject, requireFiniteTimestamp, requireId } from "./protocol.mjs";
 import { MEETING_CODE_RE } from "./meeting-record.mjs";

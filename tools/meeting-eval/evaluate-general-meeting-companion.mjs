@@ -4,7 +4,7 @@ import {
   canonicalJson,
   createGeneralMeetingCompanionState,
   validateGeneralToolArguments,
-} from "../action-eval/general-meeting-companion.mjs";
+} from "../../helper/general-meeting-companion.mjs";
 
 const TOOL_NAMES = new Set(GENERAL_MEETING_TOOL_CATALOG.map((entry) => entry.name));
 const ACTIVATION_MODES = new Set(["direct_address", "ambient_commitment", "none"]);
