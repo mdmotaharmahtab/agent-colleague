@@ -55,7 +55,7 @@ describe("dashboard server", () => {
 
   after(() => server?.close());
 
-  it("refuses dot-only meeting names and requests from a foreign host (review R10)", async () => {
+  it("refuses dot-only meeting names and requests from a foreign host", async () => {
     assert.equal((await fetch(`${url}api/meetings/..`)).status, 404);
     assert.equal((await fetch(`${url}api/meetings/../events`)).status, 404);
     assert.equal((await fetch(`${url}api/meetings/.`)).status, 404);

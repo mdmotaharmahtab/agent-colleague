@@ -26,7 +26,7 @@ export const DEFAULT_TRASH_ROOT = ".local/meetings-trash";
 export const TEAMMATES_FILE = "teammates.json";
 export const TEAMMATES_SCHEMA_VERSION = 1;
 
-// Any language's letters are fine in a name (R18); "new" is a page address.
+// Any language's letters are fine in a name; "new" is a page address.
 const ALIAS_RE = /^\p{L}[\p{L}\p{N} .'-]{0,39}$/u;
 const RESERVED_ALIASES = new Set(["new", "edit"]);
 const COLORS = Object.freeze(["green", "blue", "amber", "violet", "rose", "teal"]);
@@ -107,7 +107,7 @@ export function credentialConfigured(projectRoot, relativePath) {
   try {
     const root = resolve(projectRoot);
     const absolute = resolve(root, relativePath);
-    // Stay inside the project: refuse anything that resolves above the root (R22).
+    // Stay inside the project: refuse anything that resolves above the root.
     if (absolute !== root && !absolute.startsWith(root + sep)) return false;
     return statSync(absolute).size > 0;
   } catch {
@@ -224,7 +224,7 @@ export function upsertTeammate(input, options = {}) {
       ? input.previousAlias.trim()
       : null;
   // Editing names the teammate through previousAlias; creating names nobody.
-  // A create whose name is already taken is an error, never a silent overwrite (R2).
+  // A create whose name is already taken is an error, never a silent overwrite.
   const existing = previousAlias
     ? current.find((t) => t.alias.toLowerCase() === previousAlias.toLowerCase()) || null
     : null;
@@ -243,7 +243,7 @@ export function upsertTeammate(input, options = {}) {
   const next = {
     ...(existing || {}),
     ...checked.value,
-    // A stable id survives renames; the built-in teammate keeps its spelling (R7).
+    // A stable id survives renames; the built-in teammate keeps its spelling.
     id: existing?.id || newTeammateId(),
     alias: existing?.builtIn ? existing.alias : checked.value.alias,
     builtIn: existing?.builtIn === true,
@@ -261,7 +261,7 @@ export function removeTeammate(alias, options = {}) {
   if (!target) return { ok: false, errors: ["alias: no such teammate."] };
   if (target.builtIn)
     return { ok: false, errors: ["alias: the built-in teammate cannot be removed."] };
-  // Nothing is deleted: the removed teammate is appended to a keep file (R4).
+  // Nothing is deleted: the removed teammate is appended to a keep file.
   const keep = `${teammatesPath(options)}.removed.jsonl`;
   appendFileSync(
     keep,

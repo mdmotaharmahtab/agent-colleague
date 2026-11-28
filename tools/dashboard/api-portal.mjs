@@ -62,7 +62,7 @@ function readJsonBody(request) {
     let size = 0;
     let tooLarge = false;
     request.on("data", (chunk) => {
-      if (tooLarge) return; // keep draining so the 413 can still be written (R3)
+      if (tooLarge) return; // keep draining so the 413 can still be written
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
         tooLarge = true;
@@ -188,7 +188,7 @@ export async function handlePortalRequest(
     json(response, 404, { ok: false, errors: ["meeting: not a valid name."] });
     return true;
   }
-  // A meeting still being recorded stays where the helper is writing it (R10).
+  // A meeting still being recorded stays where the helper is writing it.
   const record = readMeetingRecord({ projectRoot, root: meetingsRoot, directoryName });
   if (record?.status === "recording") {
     json(response, 409, { ok: false, errors: ["meeting: still recording; stop it first."] });

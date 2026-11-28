@@ -133,7 +133,7 @@ describe("caption refinement", () => {
         ["Priya", "Mm."],
       ],
     );
-    // events.jsonl logs exactly the lines that changed the transcript (R2).
+    // events.jsonl logs exactly the lines that changed the transcript.
     const logged = readFileSync(join(recorder.directory, "events.jsonl"), "utf8")
       .trim()
       .split("\n")
@@ -210,7 +210,7 @@ describe("caption refinement", () => {
     assert.equal(typeof live.updatedAtMs, "number");
     assert.equal(existsSync(join(first.directory, "record.json.tmp")), false);
     assert.ok(flushes >= 1);
-    // A second recorder with the same identity must not clobber or go silent (R7).
+    // A second recorder with the same identity must not clobber or go silent.
     const second = recorderIn(projectRoot);
     second.appendEvent({ type: "event", atMs: 1 });
     assert.equal(second.directoryName, `${first.directoryName}-1`);
@@ -362,7 +362,7 @@ describe("createMeetingRecorder", () => {
       readMeetingRecord({ root: "meetings", projectRoot, directoryName: "../etc" }),
       null,
     );
-    // Dot-only names would step out of the meetings folder (review R10).
+    // Dot-only names would step out of the meetings folder.
     assert.equal(readMeetingRecord({ root: "meetings", projectRoot, directoryName: ".." }), null);
     assert.equal(isSafeDirectoryName(".."), false);
     assert.equal(isSafeDirectoryName("."), false);

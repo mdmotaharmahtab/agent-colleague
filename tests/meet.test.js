@@ -435,7 +435,7 @@ describe("extractCaptionEntries", () => {
       },
       { speaker: "Bob", text: "hi there", line: "Bob hi there" },
       { speaker: null, text: "only one text child", line: "only one text child" },
-      // A sentence split across two nodes is speech, not a speaker name (review R9).
+      // A sentence split across two nodes is speech, not a speaker name.
       { speaker: null, text: "Yeah. we can't ship that", line: "Yeah. we can't ship that" },
       { speaker: "Sam Rivera", text: "agreed", line: "Sam Rivera agreed" },
     ]);

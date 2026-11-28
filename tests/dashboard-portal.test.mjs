@@ -87,7 +87,7 @@ describe("teammates store", () => {
       readTeammates(options).map((t) => t.alias),
       ["John", "Erik"],
     );
-    // Creating with a taken name is an error, never a silent overwrite (review R2).
+    // Creating with a taken name is an error, never a silent overwrite.
     const clash = upsertTeammate({ alias: "john", role: "impostor" }, options);
     assert.equal(clash.ok, false);
     assert.ok(clash.errors.some((e) => e.includes("already uses this name")));
@@ -111,13 +111,13 @@ describe("teammates store", () => {
       upsertTeammate({ previousAlias: "Ghost", alias: "Ghost", role: "x" }, options).ok,
       false,
     );
-    // Ids are stable across a rename (review R7).
+    // Ids are stable across a rename.
     const erikId = readTeammates(options).find((t) => t.alias === "Erik").id;
     assert.match(erikId, /^tm-/);
     upsertTeammate({ previousAlias: "Erik", alias: "Eric", role: "analyst" }, options);
     assert.equal(readTeammates(options).find((t) => t.alias === "Eric").id, erikId);
     upsertTeammate({ previousAlias: "Eric", alias: "Erik", role: "analyst" }, options);
-    // Unicode names are welcome; page addresses are not (review R18, R11).
+    // Unicode names are welcome; page addresses are not.
     assert.equal(upsertTeammate({ alias: "Zoë 李", role: "designer" }, options).ok, true);
     assert.equal(validateTeammate({ alias: "new", role: "x" }).ok, false);
     assert.equal(removeTeammate("Zoë 李", options).ok, true);
@@ -127,11 +127,11 @@ describe("teammates store", () => {
       readTeammates(options).map((t) => t.alias),
       ["John"],
     );
-    // A removed teammate is kept in a side file, never deleted (review R4).
+    // A removed teammate is kept in a side file, never deleted.
     const kept = join(projectRoot, "dashboard", "teammates.json.removed.jsonl");
     assert.equal(existsSync(kept), true);
     assert.ok(readFileSync(kept, "utf8").includes('"alias":"Erik"'));
-    // A hand-edited file with the wrong shapes still renders (review R5).
+    // A hand-edited file with the wrong shapes still renders.
     writeFileSync(
       join(projectRoot, "dashboard", "teammates.json"),
       JSON.stringify({
@@ -321,7 +321,7 @@ describe("portal request handler", () => {
     );
     assert.equal((await fetch(`${url}/api/other`, { method: "POST" })).status, 404);
 
-    // Malformed percent-escapes answer 404 instead of crashing the process (review R1).
+    // Malformed percent-escapes answer 404 instead of crashing the process.
     const badEscape = await fetch(`${url}/api/teammates/%zz/remove`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -334,7 +334,7 @@ describe("portal request handler", () => {
       body: "{}",
     });
     assert.equal(badMeeting.status, 404);
-    // Malformed JSON is a 400; an oversized body is a 413 that actually arrives (review R3).
+    // Malformed JSON is a 400; an oversized body is a 413 that actually arrives.
     const badJson = await fetch(`${url}/api/teammates`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -348,7 +348,7 @@ describe("portal request handler", () => {
     });
     assert.equal(huge.status, 413);
     assert.match((await huge.json()).errors[0], /body_too_large/);
-    // A meeting still recording cannot be moved (review R10).
+    // A meeting still recording cannot be moved.
     mkdirSync(join(projectRoot, "meetings", "20260920T020000000Z-liv-eeee-now-run2"), {
       recursive: true,
     });

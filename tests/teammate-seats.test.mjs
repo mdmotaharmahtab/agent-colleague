@@ -106,7 +106,7 @@ describe("createSeatManager", () => {
       ],
     );
     assert.ok(calls.every((c) => c.profile === `${SEAT_PROFILE_PREFIX}john`));
-    // The teammate's session is queued with the broker, addressed to this seat (S3).
+    // The teammate's session is queued with the broker, addressed to this seat.
     assert.deepEqual(broker.submitted, [
       {
         type: "run_seat_session",

@@ -164,7 +164,7 @@ export function createDashboardServer({
       projectRoot,
       meetingsRoot: root,
       records: () => listMeetingRecords(options),
-      // Read per request so a plugin update shows without a restart (R20).
+      // Read per request so a plugin update shows without a restart.
       extensionVersion: readExtensionVersion(projectRoot),
       seats,
     });
@@ -189,7 +189,7 @@ export function createDashboardServer({
     return serveStatic(pathname, response);
   }
   // The dashboard rides inside the helper program: a bad request must never
-  // become an unhandled rejection that takes John's session down with it (R1).
+  // become an unhandled rejection that takes John's session down with it.
   const server = createServer((request, response) => {
     handle(request, response).catch((error) => {
       if (!response.headersSent) {
