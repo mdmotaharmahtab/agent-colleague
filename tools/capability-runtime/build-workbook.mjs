@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+
+import ExcelJS from "exceljs";
+
+import { styleCells, usedValues } from "./xlsx-cells.mjs";
 
 /**
  * Generic immutable XLSX writer for the Excel workbook toolset.
@@ -15,8 +17,6 @@ import { pathToFileURL } from "node:url";
 
 const projectRoot = resolve(import.meta.dirname, "../..");
 const outputRoot = resolve(projectRoot, "outputs");
-const runtimeRoot = resolve(projectRoot, ".local", "artifact-runtime");
-const runtimeRequire = createRequire(pathToFileURL(resolve(runtimeRoot, "runtime.cjs")));
 
 export const MAX_WORKBOOK_COLUMNS = 12;
 export const MAX_WORKBOOK_ROWS = 200;
@@ -35,13 +35,6 @@ function isRecord(value) {
 function contained(boundary, candidate) {
   const child = relative(boundary, candidate);
   return child === "" || (!child.startsWith(`..${sep}`) && child !== ".." && !isAbsolute(child));
-}
-
-export function columnLetter(index) {
-  if (!Number.isSafeInteger(index) || index < 0 || index >= MAX_WORKBOOK_COLUMNS) {
-    fail("Column index is out of range");
-  }
-  return String.fromCharCode(65 + index);
 }
 
 function normalizedHeaderKey(value) {
@@ -150,11 +143,6 @@ async function mustNotExist(path) {
   }
 }
 
-async function artifactRuntime() {
-  const artifactEntry = runtimeRequire.resolve("@oai/artifact-tool");
-  return import(pathToFileURL(artifactEntry).href);
-}
-
 function portableProjectPath(path) {
   return relative(projectRoot, path).split(sep).join("/");
 }
@@ -167,48 +155,42 @@ function numericColumns(source) {
   );
 }
 
-async function createWorkbook(source) {
-  const { Workbook } = await artifactRuntime();
-  const workbook = Workbook.create();
-  const sheet = workbook.worksheets.add(source.sheetName);
-  sheet.showGridLines = false;
-  const lastColumn = columnLetter(source.headers.length - 1);
+function createWorkbook(source) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet(source.sheetName, {
+    views: [{ state: "frozen", ySplit: 1, showGridLines: false }],
+  });
+  sheet.addRows([[...source.headers], ...source.rows.map((row) => [...row])]);
+  const lastColumn = source.headers.length;
   const finalRow = 1 + source.rows.length;
-  sheet.getRange(`A1:${lastColumn}1`).values = [[...source.headers]];
-  if (source.rows.length) {
-    sheet.getRange(`A2:${lastColumn}${finalRow}`).values = source.rows.map((row) => [...row]);
-  }
-  const used = sheet.getRange(`A1:${lastColumn}${finalRow}`);
-  used.format.font = { name: "Arial", size: 10, color: "#1F2937" };
-  used.format.verticalAlignment = "top";
-  sheet.getRange(`A1:${lastColumn}1`).format = {
-    fill: "#1F4E78",
-    font: { name: "Arial", size: 10, bold: true, color: "#FFFFFF" },
-    horizontalAlignment: "center",
-    verticalAlignment: "center",
-  };
+  styleCells(
+    sheet,
+    { fromRow: 1, toRow: finalRow, fromColumn: 1, toColumn: lastColumn },
+    {
+      font: { name: "Arial", size: 10, color: { argb: "FF1F2937" } },
+      alignment: { vertical: "top" },
+    },
+  );
+  styleCells(
+    sheet,
+    { fromRow: 1, toRow: 1, fromColumn: 1, toColumn: lastColumn },
+    {
+      fill: { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E78" } },
+      font: { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } },
+      alignment: { horizontal: "center", vertical: "middle" },
+    },
+  );
   numericColumns(source).forEach((numeric, column) => {
     if (!numeric) return;
-    const letter = columnLetter(column);
-    const range = sheet.getRange(`${letter}2:${letter}${finalRow}`);
-    range.format.numberFormat = "#,##0.00";
-    range.format.horizontalAlignment = "right";
+    styleCells(
+      sheet,
+      { fromRow: 2, toRow: finalRow, fromColumn: column + 1, toColumn: column + 1 },
+      { numFmt: "#,##0.00", alignment: { horizontal: "right", vertical: "top" } },
+    );
   });
-  for (let column = 0; column < source.headers.length; column += 1) {
-    const letter = columnLetter(column);
-    sheet.getRange(`${letter}1:${letter}${finalRow}`).format.columnWidth = 22;
-  }
-  sheet.getRange(`A1:${lastColumn}1`).format.rowHeight = 24;
-  sheet.freezePanes.freezeRows(1);
+  for (let column = 1; column <= lastColumn; column += 1) sheet.getColumn(column).width = 22;
+  sheet.getRow(1).height = 24;
   return workbook;
-}
-
-async function exportedWorkbookBytes(exported) {
-  if (exported?.data instanceof Uint8Array) return exported.data;
-  if (typeof exported?.arrayBuffer === "function") {
-    return new Uint8Array(await exported.arrayBuffer());
-  }
-  fail("Workbook export did not return writable XLSX bytes");
 }
 
 async function writeWorkbookExclusively(path, bytes) {
@@ -252,13 +234,11 @@ async function artifactMetadata(outputPath, source, verification) {
 }
 
 async function inspectPersistedWorkbook({ source, outputPath }) {
-  const { FileBlob, SpreadsheetFile } = await artifactRuntime();
-  const workbook = await SpreadsheetFile.importXlsx(await FileBlob.load(outputPath));
-  const sheet = workbook.worksheets.getItem(source.sheetName);
-  const verification = validatePersistedWorkbookContent(
-    { usedValues: sheet.getUsedRange().values },
-    source,
-  );
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(outputPath);
+  const sheet = workbook.getWorksheet(source.sheetName);
+  if (!sheet) fail("Saved workbook sheet is missing");
+  const verification = validatePersistedWorkbookContent({ usedValues: usedValues(sheet) }, source);
   return artifactMetadata(outputPath, source, verification);
 }
 
@@ -267,11 +247,9 @@ export async function buildWorkbookRevision({ source: rawSource, output }) {
   const source = validateWorkbookInput(rawSource);
   const outputPath = artifactPath(output);
   await mustNotExist(outputPath);
-  const { SpreadsheetFile } = await artifactRuntime();
-  const workbook = await createWorkbook(source);
+  const bytes = await createWorkbook(source).xlsx.writeBuffer();
   await mkdir(dirname(outputPath), { recursive: true });
-  const exported = await SpreadsheetFile.exportXlsx(workbook);
-  await writeWorkbookExclusively(outputPath, await exportedWorkbookBytes(exported));
+  await writeWorkbookExclusively(outputPath, bytes);
   return inspectPersistedWorkbook({ source, outputPath });
 }
 

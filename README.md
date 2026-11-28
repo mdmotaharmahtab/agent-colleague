@@ -8,8 +8,7 @@ In a typical meeting someone says "John, can you put the platform cost in the
 spending tracker, 120,000 a month?". John, the AI colleague, says in chat that
 he is on it, writes the row into an Excel workbook on the computer, and
 confirms each line as it is saved. Nobody has to open a separate app or type a
-command. (Saving workbooks needs a spreadsheet library that is not in this
-repository; see Limits.)
+command.
 
 The product's working name is **UsefulNote**, so you will see that name in the
 code.
@@ -117,9 +116,8 @@ This is a working prototype, not a product.
 - Built and tested on Windows with Chrome. Teammates joining from their own
   window currently need Windows. The browser kit's scripts expect Node 22 in
   `.tools/` (see `tools/browser/README.md`).
-- Writing Excel workbooks uses a spreadsheet library that is not published
-  on npm; the tools look for it under `.local/artifact-runtime/`. Swapping in
-  an open library such as ExcelJS is the obvious next step.
+- Workbooks are written with the open-source ExcelJS library and have no
+  picture preview; open the .xlsx file to see one.
 
 ## Third-party material
 

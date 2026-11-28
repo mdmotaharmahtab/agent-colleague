@@ -6,7 +6,12 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 
-import { verifyWorkbookRevision } from "../tools/capability-runtime/build-workbook.mjs";
+import ExcelJS from "exceljs";
+
+import {
+  buildWorkbookRevision,
+  verifyWorkbookRevision,
+} from "../tools/capability-runtime/build-workbook.mjs";
 import {
   EXCEL_WORKBOOK_PROVIDER_TOOLS,
   EXCEL_WORKBOOK_WRITE_TOOL_IDS,
@@ -597,6 +602,61 @@ describe("UN-276 general Excel workbook toolset", () => {
         "upsert_action_item",
         "write_rows",
       ],
+    );
+  });
+});
+
+describe("Excel workbook file on disk", () => {
+  const source = {
+    schemaVersion: 1,
+    sheetName: SHEET,
+    headers: ["Component", "Amount", "Notes"],
+    rows: [
+      ["Base platform", 120000, null],
+      ["Usage services", 18.5, "=1+1 is text, not a formula"],
+    ],
+  };
+
+  it("writes a real XLSX file that ExcelJS reads back cell by cell", async () => {
+    const output = `outputs/test-runs/${randomUUID()}/tracker.xlsx`;
+    const built = await buildWorkbookRevision({ source, output });
+    assert.equal(built.output, output);
+    assert.equal(built.rowCount, 2);
+    assert.equal(await sha256Of(output), built.sha256);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(resolve(projectRoot, output));
+    const sheet = workbook.getWorksheet(SHEET);
+    assert.deepEqual(
+      [1, 2, 3].map((row) => [1, 2, 3].map((column) => sheet.getCell(row, column).value)),
+      [
+        ["Component", "Amount", "Notes"],
+        ["Base platform", 120000, null],
+        ["Usage services", 18.5, "=1+1 is text, not a formula"],
+      ],
+    );
+    assert.equal(sheet.getCell("B2").numFmt, "#,##0.00");
+    assert.equal(sheet.getCell("A1").font.bold, true);
+    assert.equal(sheet.getCell("C3").formula, undefined);
+    assert.equal(sheet.views[0].ySplit, 1);
+
+    const reopened = await verifyWorkbookRevision({ source, output });
+    assert.equal(reopened.verificationDigest, built.verificationDigest);
+  });
+
+  it("refuses to overwrite a revision and rejects a file that does not match its source", async () => {
+    const output = `outputs/test-runs/${randomUUID()}/tracker.xlsx`;
+    await buildWorkbookRevision({ source, output });
+    await assert.rejects(buildWorkbookRevision({ source, output }), /Output already exists/);
+    const changed = structuredClone(source);
+    changed.rows[1][1] = 20;
+    await assert.rejects(
+      verifyWorkbookRevision({ source: changed, output }),
+      /do not match the controlled input/,
+    );
+    await assert.rejects(
+      verifyWorkbookRevision({ source: { ...source, sheetName: "Other" }, output }),
+      /sheet is missing/,
     );
   });
 });

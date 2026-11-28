@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import { describe, it } from "node:test";
 
+import ExcelJS from "exceljs";
+
 import {
+  buildSpendingWorkbookRevision,
   validatePersistedWorkbookContent,
+  verifySpendingWorkbookRevision,
   validateSpendingWorkbookInput,
   writeWorkbookExclusively,
 } from "../tools/capability-runtime/build-spending-workbook.mjs";
@@ -104,5 +110,84 @@ describe("UN-276 spending workbook input", () => {
     assert.equal(outcomes.filter((outcome) => outcome.status === "fulfilled").length, 1);
     const rejected = outcomes.find((outcome) => outcome.status === "rejected");
     assert.equal(rejected.reason.code, "output_exists");
+  });
+});
+
+describe("UN-276 spending workbook file on disk", () => {
+  const source = {
+    ...fixture,
+    sheetName: "Spending model",
+    rows: [
+      ...fixture.rows,
+      {
+        structureId: "SM-002",
+        component: "Implementation",
+        costBasis: "One-off",
+        amount: 45000,
+        currency: "USD",
+        notes: "",
+      },
+    ],
+  };
+
+  it("writes a real XLSX file that ExcelJS reads back with its title, table, and rows", async () => {
+    const output = `outputs/test-runs/${randomUUID()}/spending-model.xlsx`;
+    const built = await buildSpendingWorkbookRevision({ source, output });
+    assert.equal(built.output, output);
+    assert.equal(built.rowCount, 2);
+    assert.match(built.sha256, /^[a-f0-9]{64}$/);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(resolve(import.meta.dirname, "..", output));
+    const sheet = workbook.getWorksheet("Spending model");
+    assert.equal(sheet.getCell("A1").value, "Spending model structure");
+    assert.equal(sheet.getCell("A2").value, "Controlled fixture.");
+    assert.equal(sheet.getCell("A3").value, null);
+    assert.deepEqual(sheet.getRow(4).values.slice(1), [
+      "Structure ID",
+      "Component",
+      "Cost basis",
+      "Amount",
+      "Currency",
+      "Notes",
+    ]);
+    assert.deepEqual(sheet.getRow(5).values.slice(1), [
+      "SM-001",
+      "Usage services",
+      "Per active user",
+      18.5,
+      "USD",
+      "Corrected value.",
+    ]);
+    assert.equal(sheet.getCell("D6").value, 45000);
+    assert.equal(sheet.getCell("D6").numFmt, "#,##0.00");
+    assert.equal(sheet.getCell("F6").value, "");
+    assert.deepEqual(
+      sheet.getTables().map(({ table }) => [table.name, table.tableRef]),
+      [["SpendingStructure", "A4:F6"]],
+    );
+    assert.equal(sheet.views[0].ySplit, 4);
+
+    const reopened = await verifySpendingWorkbookRevision({ source, output });
+    assert.equal(reopened.verificationDigest, built.verificationDigest);
+  });
+
+  it("refuses to overwrite a revision and rejects a file that does not match its source", async () => {
+    const output = `outputs/test-runs/${randomUUID()}/spending-model.xlsx`;
+    await buildSpendingWorkbookRevision({ source, output });
+    await assert.rejects(
+      buildSpendingWorkbookRevision({ source, output }),
+      /Output already exists/,
+    );
+    const corrected = structuredClone(source);
+    corrected.rows[0].amount = 20;
+    await assert.rejects(
+      verifySpendingWorkbookRevision({ source: corrected, output }),
+      /do not match the controlled input/,
+    );
+    await assert.rejects(
+      buildSpendingWorkbookRevision({ source, output: "elsewhere/spending-model.xlsx" }),
+      /below outputs/,
+    );
   });
 });
