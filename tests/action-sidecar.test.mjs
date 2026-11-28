@@ -1704,6 +1704,153 @@ describe("UN-007 action sidecar controller", () => {
   });
 });
 
+const LIVE_CONTEXT = Object.freeze({
+  meetingDate: "2026-11-27",
+  participantNames: Object.freeze(["John"]),
+  assistantAlias: "John",
+});
+
+function liveStartMessage(routeId, detail = {}) {
+  return message("start", {
+    routeId,
+    mode: "live",
+    applicationContext: LIVE_CONTEXT,
+    sourceAudioStartedAtMs: 1_000,
+    ...detail,
+  });
+}
+
+async function deliverLatest(harness, atMs) {
+  const pending = communications(harness.outbound).at(-1);
+  harness.setTime(atMs);
+  await harness.controller.handleMessage(
+    message("communication_delivered", {
+      eventId: pending.eventId,
+      visible: true,
+      deliveredAtMs: atMs - 1,
+    }),
+  );
+  return pending;
+}
+
+describe("action sidecar live meetings and fixture contracts", () => {
+  it("records any well-formed live action as soon as audio starts and confirms it in chat", async () => {
+    const harness = controllerHarness();
+    const started = await harness.controller.handleMessage(liveStartMessage(harness.routeId));
+    assert.equal(started.ok, true);
+    const requested = {
+      title: "Book the venue for the offsite",
+      owner: "Sam",
+      due_date: "2026-12-03",
+    };
+    harness.setTime(1_001);
+    const executing = harness.provider.toolCall({
+      callId: "live-call-1",
+      name: ACTION_TOOL.name,
+      arguments: JSON.stringify(requested),
+      receivedAt: 1_001,
+    });
+    await flush();
+    const acknowledgement = await deliverLatest(harness, 1_050);
+    assert.equal(acknowledgement.event.kind, "acknowledgement");
+    const result = await executing;
+    assert.equal(result.ok, true);
+    assert.equal(result.mutationApplied, true);
+    const completion = await deliverLatest(harness, 1_100);
+    assert.equal(completion.event.kind, "completion");
+    assert.match(completion.event.text, /Book the venue for the offsite/);
+
+    const [item] = harness.controller.snapshot().action.items;
+    assert.deepEqual({ ...item, request_id: undefined }, { ...requested, request_id: undefined });
+    assert.match(item.request_id, /^live-[a-f0-9]{16}$/);
+
+    // The same request heard again maps to the same item and is not added twice.
+    const repeated = await harness.provider.toolCall({
+      callId: "live-call-2",
+      name: ACTION_TOOL.name,
+      arguments: JSON.stringify(requested),
+      receivedAt: 1_200,
+    });
+    assert.equal(repeated.ok, false);
+    assert.equal(harness.controller.snapshot().action.items.length, 1);
+
+    const stopped = await harness.controller.handleMessage(message("stop"));
+    assert.equal(stopped.ok, true);
+    assert.equal(stopped.result.snapshot.mode, "live");
+    assert.equal(stopped.result.snapshot.fixtureId, null);
+    const complete = harness.outbound.find((value) => value.type === "complete");
+    assert.equal(complete.drain.outcome.ready, true);
+  });
+
+  it("commits any schema-valid live summary and narrates what it contains", async () => {
+    const harness = controllerHarness();
+    await harness.controller.handleMessage(
+      liveStartMessage(harness.routeId, { taskKind: TASK_KINDS.meetingSummary }),
+    );
+    harness.setTime(1_001);
+    const result = await harness.provider.toolCall({
+      callId: "live-summary-1",
+      name: CREATE_MEETING_SUMMARY_TOOL.name,
+      arguments: JSON.stringify({
+        overview: { topic: "Q1 hiring plan" },
+        decisions: [{ topic: "Hire two engineers", outcome: "action_finalized" }],
+        actions: [{ title: "Post the job ads", owner: "Ana", due_date: "2026-12-05" }],
+        unresolved_items: [{ topic: "Recruiter budget", missing_fields: ["owner"] }],
+        non_actions: [],
+      }),
+      receivedAt: 1_001,
+    });
+    assert.equal(result.ok, true);
+    const completion = communications(harness.outbound).at(-1);
+    assert.equal(completion.event.kind, "completion");
+    assert.equal(
+      completion.event.text,
+      "Here's the recap: The team discussed Q1 hiring plan. Ana will post the job ads by Saturday, December 5, 2026. Still open: Recruiter budget.",
+    );
+  });
+
+  it("rejects a live start that carries a fixture contract or names the meeting companion", async () => {
+    for (const detail of [
+      { fixtureId: "action-meeting-v1" },
+      { decisionAnchor: { endMs: 500 } },
+      { allowedCalls: [ACTION] },
+      { taskKind: TASK_KINDS.generalMeetingCompanion },
+      { mode: "replay" },
+      { mode: null },
+    ]) {
+      const harness = controllerHarness();
+      const started = await harness.controller.handleMessage(
+        liveStartMessage(harness.routeId, detail),
+      );
+      assert.equal(started.ok, false, JSON.stringify(detail));
+    }
+  });
+
+  it("still refuses a premature or non-matching call in a fixture session", async () => {
+    const harness = controllerHarness();
+    await harness.controller.handleMessage(startMessage(harness.routeId));
+    const premature = await harness.provider.toolCall({
+      callId: "fixture-early",
+      name: ACTION_TOOL.name,
+      arguments: JSON.stringify(ACTION),
+      receivedAt: 1_400,
+    });
+    assert.equal(premature.error, "premature_call");
+    harness.setTime(1_700);
+    const mismatched = await harness.provider.toolCall({
+      callId: "fixture-other",
+      name: ACTION_TOOL.name,
+      arguments: JSON.stringify({ ...ACTION, title: "Book the venue for the offsite" }),
+      receivedAt: 1_700,
+    });
+    assert.equal(mismatched.ok, false);
+    assert.equal(mismatched.mutationApplied, false);
+    assert.equal(communications(harness.outbound).length, 0);
+    assert.deepEqual(harness.controller.snapshot().action.items, []);
+    assert.equal(harness.controller.snapshot().mode, "fixture");
+  });
+});
+
 describe("UN-007 sidecar cascade perception", () => {
   it("reuses production adapters and upserts finalized revisions by provider event key", async () => {
     let callbacks;

@@ -1027,6 +1027,46 @@ describe("UN-276 safe-local sidecar integration", () => {
     assert.match(completion.event.text, /with 3 components/);
   });
 
+  it("runs a request in a live meeting as soon as audio has started, with no recording timing", async () => {
+    const live = {
+      mode: "live",
+      fixtureId: undefined,
+      decisionAnchor: undefined,
+      applicationContext: {
+        meetingDate: "2026-11-27",
+        participantNames: ["John"],
+        assistantAlias: "John",
+      },
+    };
+    const harness = createHarness({ search: async () => rgEvent("notes/status.md", 3) });
+    const started = await harness.start(live);
+    assert.equal(started.ok, true);
+    assert.match(harness.providerOptions.instructions, /human meeting alias is John/);
+    harness.setTime(1_001);
+    const search = await harness.toolCall("live-search-1", "search_project_files", {
+      query: "offsite budget",
+      scope: "current_project",
+      max_results: 5,
+    });
+    assert.equal(search.ok, true);
+    const snapshot = harness.controller.snapshot();
+    assert.equal(snapshot.mode, "live");
+    assert.equal(snapshot.fixtureId, null);
+    assert.deepEqual(snapshot.capability.executions[0].anchor, {
+      basis: "aggregate",
+      anchorId: null,
+      ordinal: null,
+      anchorEndMs: 0,
+      readyAtMs: 1_000,
+    });
+
+    // A live start may not smuggle in a recording's timing.
+    const mixed = createHarness();
+    const mixedStart = await mixed.start({ ...live, decisionAnchor: { endMs: 500 } });
+    assert.equal(mixedStart.ok, false);
+    assert.equal(mixedStart.error.code, "invalid_live_start");
+  });
+
   it("rejects progressive anchors that end after the aggregate anchor or move earlier per tool", async () => {
     const late = createHarness();
     const lateStart = await late.start({

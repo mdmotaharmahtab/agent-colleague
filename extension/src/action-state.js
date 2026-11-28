@@ -147,11 +147,14 @@
     if (!Number.isFinite(decisionReadyAtMs) || decisionReadyAtMs < 0) {
       throw new TypeError("decisionReadyAtMs must be a non-negative finite number");
     }
-    if (!Array.isArray(options.allowedCalls) || options.allowedCalls.length < 1) {
+    // allowedCalls: null means a live meeting, where there is no expected
+    // answer and any schema-valid action may be recorded.
+    const anyAction = options.allowedCalls === null;
+    if (!anyAction && (!Array.isArray(options.allowedCalls) || options.allowedCalls.length < 1)) {
       throw new TypeError("allowedCalls must contain at least one exact action");
     }
 
-    const allowedCalls = options.allowedCalls.map((candidate, index) => {
+    const allowedCalls = (anyAction ? [] : options.allowedCalls).map((candidate, index) => {
       const validated = validateActionArguments(candidate);
       if (!validated.valid) {
         throw new TypeError(`allowedCalls[${index}] is invalid: ${validated.errors.join(",")}`);
@@ -264,7 +267,10 @@
       if (items.has(validation.value.request_id)) {
         return reject(atMs, tool, args, validation, "duplicate_request_id");
       }
-      if (!allowedCalls.some((candidate) => equalAction(candidate, validation.value))) {
+      if (
+        !anyAction &&
+        !allowedCalls.some((candidate) => equalAction(candidate, validation.value))
+      ) {
         return reject(atMs, tool, args, validation, "forbidden_arguments");
       }
       if (items.size >= limits.maxItems) {

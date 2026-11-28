@@ -41,7 +41,7 @@
   const DEV_FIXTURE_PLAY_ID = "usefulnote-dev-fixture-play";
   const DEV_FIXTURE_STATUS_ID = "usefulnote-dev-fixture-status";
   const SOURCE_MARKER =
-    "sha256:" + "29cd2adeab5c03f2db54b73729f2fe856ab8e964c8684e61a2f59a52110b5f45";
+    "sha256:" + "7e13673df6f578e95a8ee07fa6bd6f90bcab092b664a6acecd20d5761ed942fb";
   const DEV_RELOAD_MARKER = "usefulnote-dev-reload-v1";
   const DEV_RELOAD_DIRECTION_IN = "controller-to-content";
   const DEV_RELOAD_DIRECTION_OUT = "content-to-controller";
@@ -186,6 +186,11 @@
     [GENERAL_MEETING_TASK_KIND]: "un007-elevenlabs-multiaction-clear-v3-selected",
     safe_local_tools: "un276-spending-model-plan-v1",
   });
+  // The fixture menu's first choice for tasks that can run in a real meeting:
+  // the session then carries no recording and John acts on what the room asks.
+  // The meeting companion only works against a recording, so it has no such choice.
+  const LIVE_MEETING_OPTION = "live";
+  const LIVE_TASK_KINDS = new Set(["action_item", "meeting_summary", "safe_local_tools"]);
 
   const merger = Transcript.createTranscriptMerger({ maxLines: 500 });
   const PROCESS_DEBOUNCE_MS = 300;
@@ -218,10 +223,19 @@
 
   function setFixtureOptions(select, taskKind, preferredFixtureId = null) {
     if (!select || !TASK_KINDS.has(taskKind)) return null;
+    const liveAvailable = LIVE_TASK_KINDS.has(taskKind);
     const selected = fixtureContract(preferredFixtureId, taskKind)
       ? preferredFixtureId
-      : DEFAULT_FIXTURE_IDS[taskKind];
+      : liveAvailable
+        ? LIVE_MEETING_OPTION
+        : DEFAULT_FIXTURE_IDS[taskKind];
     select.replaceChildren();
+    if (liveAvailable) {
+      const live = document.createElement("option");
+      live.value = LIVE_MEETING_OPTION;
+      live.textContent = "Live meeting";
+      select.appendChild(live);
+    }
     for (const [fixtureId, contract] of Object.entries(FIXTURE_CONTRACTS)) {
       if (contract.taskKind !== taskKind) continue;
       const option = document.createElement("option");
@@ -768,13 +782,16 @@
       return null;
     }
     const taskKind = value?.taskKind || "action_item";
-    const fixtureId = value?.fixtureId || DEFAULT_FIXTURE_IDS[taskKind];
-    const contract = fixtureContract(fixtureId, taskKind);
+    const fixtureId = value?.fixtureId || null;
+    // A listener in a live meeting has no recording; a speaker always plays one.
+    const recordingValid = fixtureId
+      ? Boolean(fixtureContract(fixtureId, taskKind))
+      : value?.mode === "listener";
     return value?.marker === BRIDGE_ACTIVATION_MARKER &&
       value.meetingPath === location.pathname &&
       Number.isFinite(value.expiresAt) &&
       value.expiresAt > Date.now() &&
-      contract
+      recordingValid
       ? { ...value, taskKind, fixtureId }
       : null;
   }
@@ -831,8 +848,8 @@
     const control = document.getElementById(DEV_RELOAD_CONTROL_ID);
     const mode = document.getElementById(DEV_FIXTURE_MODE_ID)?.value;
     const taskKind = document.getElementById(TASK_KIND_ID)?.value || "action_item";
-    const fixtureId =
-      document.getElementById(ACTION_FIXTURE_ID)?.value || DEFAULT_FIXTURE_IDS[taskKind];
+    const selection = document.getElementById(ACTION_FIXTURE_ID)?.value || LIVE_MEETING_OPTION;
+    const fixtureId = selection === LIVE_MEETING_OPTION ? null : selection;
     const selectedFixture = fixtureContract(fixtureId, taskKind);
     const sha = document.getElementById(DEV_FIXTURE_SHA_ID)?.value.trim().toLowerCase();
     if (
@@ -840,7 +857,7 @@
       !control ||
       control.hidden ||
       !["listener", "speaker"].includes(mode) ||
-      !selectedFixture ||
+      (fixtureId ? !selectedFixture : mode === "speaker") ||
       ["starting", "running", "stopping"].includes(sttStatus)
     ) {
       setFixtureStatus("The fixture cannot be prepared while this tab is busy.", true);
@@ -865,7 +882,7 @@
         ? GENERAL_COMPANION_BRIDGE_MAX_DURATION_MS
         : DEFAULT_BRIDGE_MAX_DURATION_MS,
       taskKind,
-      fixtureId,
+      ...(fixtureId ? { fixtureId } : {}),
       ...(mode === "speaker" ? { expectedSha256: sha } : {}),
     };
     try {
@@ -1374,12 +1391,12 @@
     const taskKind = TASK_KINDS.has(requestedTaskKind) ? requestedTaskKind : "action_item";
     if (taskControl) taskControl.value = taskKind;
     const fixtureControl = document.getElementById(ACTION_FIXTURE_ID);
-    const requestedFixtureId =
-      request.fixtureId || fixtureControl?.value || DEFAULT_FIXTURE_IDS[taskKind];
-    if (actionMode && !fixtureContract(requestedFixtureId, taskKind)) {
+    const selection = request.fixtureId || fixtureControl?.value || LIVE_MEETING_OPTION;
+    const requestedFixtureId = selection === LIVE_MEETING_OPTION ? null : selection;
+    if (actionMode && requestedFixtureId && !fixtureContract(requestedFixtureId, taskKind)) {
       return { ok: false, error: "invalid_action_fixture" };
     }
-    if (fixtureControl) fixtureControl.value = requestedFixtureId;
+    if (fixtureControl) fixtureControl.value = selection;
     const generation = ++uiGeneration;
     const sessionId =
       typeof request.sessionId === "string" && request.sessionId
@@ -1412,7 +1429,9 @@
       payload: {
         sessionId,
         engineSetting,
-        ...(actionMode ? { taskKind, fixtureId: requestedFixtureId } : {}),
+        ...(actionMode
+          ? { taskKind, ...(requestedFixtureId ? { fixtureId: requestedFixtureId } : {}) }
+          : {}),
       },
     });
     if (!active || generation !== uiGeneration || pendingSessionId !== sessionId) {
@@ -1567,7 +1586,7 @@
       if (!TASK_KINDS.has(taskKind.value)) taskKind.value = "action_item";
       const selectedFixtureId = setFixtureOptions(actionFixture, taskKind.value);
       const fixtureSha = document.getElementById(DEV_FIXTURE_SHA_ID);
-      if (fixtureSha) fixtureSha.value = FIXTURE_CONTRACTS[selectedFixtureId].sha256;
+      if (fixtureSha) fixtureSha.value = FIXTURE_CONTRACTS[selectedFixtureId]?.sha256 || "";
       updateAutomationEvidence();
     });
     const actionFixture = document.createElement("select");
@@ -1684,7 +1703,7 @@
     fixtureSha.maxLength = 64;
     fixtureSha.autocomplete = "off";
     fixtureSha.spellcheck = false;
-    fixtureSha.value = FIXTURE_CONTRACTS[actionFixture.value].sha256;
+    fixtureSha.value = FIXTURE_CONTRACTS[actionFixture.value]?.sha256 || "";
     fixtureSha.setAttribute("aria-label", "Expected WAV SHA-256");
     fixtureSha.style.width = "100%";
     const fixturePrepare = document.createElement("button");
@@ -2637,13 +2656,13 @@
     if (message.type === "ACTION_START_CONFIGURED") {
       const payload = message.payload;
       const requestedTaskKind = payload?.taskKind || "action_item";
-      const requestedFixtureId = payload?.fixtureId || DEFAULT_FIXTURE_IDS[requestedTaskKind];
       if (
         !active ||
         !payload ||
         !ACTION_ROUTE_VALUES.has(payload.engineSetting) ||
         !TASK_KINDS.has(requestedTaskKind) ||
-        !fixtureContract(requestedFixtureId, requestedTaskKind) ||
+        (payload.fixtureId !== undefined &&
+          !fixtureContract(payload.fixtureId, requestedTaskKind)) ||
         typeof payload.sessionId !== "string" ||
         !payload.sessionId ||
         payload.sessionId.length > 200
@@ -2651,11 +2670,7 @@
         sendResponse({ ok: false, error: "invalid_action_start" });
         return false;
       }
-      void startConfiguredStt({
-        ...payload,
-        taskKind: requestedTaskKind,
-        fixtureId: requestedFixtureId,
-      }).then(sendResponse);
+      void startConfiguredStt({ ...payload, taskKind: requestedTaskKind }).then(sendResponse);
       return true;
     }
     if (message.type === "AUDIO_CHECK_STATUS") {
@@ -2740,7 +2755,6 @@
               ? GENERAL_COMPANION_BRIDGE_MAX_DURATION_MS
               : DEFAULT_BRIDGE_MAX_DURATION_MS,
             taskKind,
-            fixtureId: DEFAULT_FIXTURE_IDS[taskKind],
           }),
         );
       }

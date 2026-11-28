@@ -655,6 +655,7 @@
             taskKind: message.action.taskKind,
             runId: message.action.runId,
             sessionId: session.sessionId,
+            ...(message.action.mode === "live" ? { mode: "live" } : {}),
             fixtureId: message.action.fixtureId,
             decisionAnchor: message.action.decisionAnchor,
             allowedCalls: message.action.allowedCalls,

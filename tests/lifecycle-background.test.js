@@ -995,7 +995,11 @@ describe("background STT lifecycle", () => {
     const started = await harness.dispatch(
       {
         type: "STT_START_CONFIGURED",
-        payload: { sessionId: "action-session", engineSetting: "openai-live-delegated" },
+        payload: {
+          sessionId: "action-session",
+          engineSetting: "openai-live-delegated",
+          fixtureId: "natural-named-action-meeting-v2",
+        },
       },
       owner,
     );
@@ -1304,6 +1308,7 @@ describe("background STT lifecycle", () => {
           sessionId: "summary-session",
           engineSetting: "openai-live-delegated",
           taskKind: "meeting_summary",
+          fixtureId: "natural-named-summary-meeting-v1",
         },
       },
       owner,
@@ -1436,6 +1441,7 @@ describe("background STT lifecycle", () => {
           sessionId: "un276-session",
           engineSetting: "openai-realtime-direct",
           taskKind: "safe_local_tools",
+          fixtureId: "un276-spending-model-plan-v1",
         },
       },
       owner,
@@ -1800,7 +1806,7 @@ describe("background STT lifecycle", () => {
     expect(JSON.stringify(start)).not.toMatch(/api.?key|authorization|secret/i);
   });
 
-  it("keeps the SAPI diagnostic plan as the default safe-local fixture and rejects an unknown one", async () => {
+  it("starts a live session when no fixture is named and rejects an unknown fixture", async () => {
     const harness = createHarness({
       handleOffscreen: async (message) =>
         message.type === "START"
@@ -1840,11 +1846,24 @@ describe("background STT lifecycle", () => {
         owner,
       ),
     ).toMatchObject({ ok: false, error: "invalid_action_fixture" });
+    expect(
+      await harness.dispatch(
+        {
+          type: "STT_START_CONFIGURED",
+          payload: {
+            sessionId: "companion-live-session",
+            engineSetting: "openai-realtime-direct",
+            taskKind: "general_meeting_companion",
+          },
+        },
+        owner,
+      ),
+    ).toMatchObject({ ok: false, error: "action_fixture_required" });
     await harness.dispatch(
       {
         type: "STT_START_CONFIGURED",
         payload: {
-          sessionId: "un276-default-session",
+          sessionId: "un276-live-session",
           engineSetting: "openai-realtime-direct",
           taskKind: "safe_local_tools",
         },
@@ -1852,8 +1871,125 @@ describe("background STT lifecycle", () => {
       owner,
     );
     const start = harness.offscreenMessages.find((message) => message.type === "START");
-    expect(start.action.fixtureId).toBe("un276-spending-model-plan-v1");
-    expect(start.action.decisionAnchor.endMs).toBe(106_046.5);
+    expect(start.action).toMatchObject({
+      mode: "live",
+      taskKind: "safe_local_tools",
+      applicationContext: { participantNames: ["John"], assistantAlias: "John" },
+    });
+    expect(start.action.applicationContext.meetingDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(start.action).not.toHaveProperty("fixtureId");
+    expect(start.action).not.toHaveProperty("decisionAnchor");
+    expect(start.action).not.toHaveProperty("allowedCalls");
+  });
+
+  it("confirms in chat any action John actually recorded in a live meeting, and nothing else", async () => {
+    const harness = createHarness({
+      handleOffscreen: async (message) =>
+        message.type === "START"
+          ? {
+              ok: true,
+              sessionId: message.sessionId,
+              providers: {},
+              action: {
+                status: "ready",
+                routeId: message.action.routeId,
+                taskKind: message.action.taskKind,
+                runId: message.action.runId,
+                inputSampleRate: 24_000,
+              },
+            }
+          : ready(message),
+      handleTabMessage: async (_tabId, message) =>
+        message.type === "POST_CHAT"
+          ? { ok: true, method: "button", eventId: message.eventId, postedAtMs: Date.now() }
+          : { ok: true },
+    });
+    const owner = pageSender();
+    await harness.dispatch(
+      {
+        type: "BRIDGE_PAGE_READY",
+        payload: { runId: "live-listener", mode: "listener", state: "hooked" },
+      },
+      owner,
+    );
+    await harness.dispatch(
+      {
+        type: "STT_START_CONFIGURED",
+        payload: { sessionId: "live-session", engineSetting: "openai-live-delegated" },
+      },
+      owner,
+    );
+    const start = harness.offscreenMessages.find((message) => message.type === "START");
+    expect(start.action).toMatchObject({ mode: "live", taskKind: "action_item" });
+    const runId = start.action.runId;
+    const recorded = {
+      request_id: "live-1a2b3c4d5e6f7a8b",
+      title: "Book the venue for the offsite",
+      owner: "Sam",
+      due_date: "2026-12-03",
+    };
+    let sequence = 0;
+    const relay = (event) =>
+      harness.dispatch(
+        {
+          type: "ACTION_RELAY_EVENT",
+          sessionId: "live-session",
+          payload: {
+            version: 1,
+            runId,
+            sessionId: "live-session",
+            eventId: `live-event-${(sequence += 1)}`,
+            atMs: Date.now(),
+            type: "event",
+            event,
+          },
+        },
+        {},
+      );
+    await relay({
+      type: "provider",
+      data: { type: "tool.call.completed", correlation: { callId: "call-live" } },
+    });
+    await relay({
+      type: "tool_call_received",
+      name: "upsert_action_item",
+      relatedCallId: "call-live",
+      arguments: recorded,
+    });
+    await relay({
+      type: "tool_execution",
+      name: "upsert_action_item",
+      relatedCallId: "call-live",
+      committedAtMs: Date.now(),
+      mutationApplied: true,
+      resultCode: "action_committed",
+    });
+    const completion = (text, verifiedResult, relatedCallId) =>
+      relay({
+        type: "communication",
+        kind: "completion",
+        text,
+        relatedCallId,
+        verifiedResult,
+        requiresDeliveryReceipt: true,
+      });
+    await completion("I added “Book the venue for the offsite” for Sam.", recorded, "call-live");
+    await completion(
+      "I added “Order lunch” for Sam.",
+      { ...recorded, request_id: "live-0f0f0f0f0f0f0f0f", title: "Order lunch" },
+      "call-unrecorded",
+    );
+
+    const posted = harness.tabMessages
+      .filter((entry) => entry.message.type === "POST_CHAT")
+      .map((entry) => entry.message.text);
+    expect(posted).toEqual(["I added “Book the venue for the offsite” for Sam."]);
+    const state = await harness.dispatch({ type: "STT_GET_STATE" });
+    expect(state.action.fixtureId).toBeNull();
+    expect(state.action.communications.map((entry) => entry.status)).toEqual([
+      "delivered",
+      "failed",
+    ]);
   });
 
   it("keeps the safe-local completion deliverable after the event window evicts the early search receipt and reports a rejected completion to the sidecar", async () => {

@@ -320,6 +320,33 @@ describe("action loopback relay", () => {
     });
   });
 
+  it("starts a live session with no fixture contract and rejects a mixed one", async () => {
+    const relay = loadRelay();
+    const live = {
+      mode: "live",
+      fixtureId: undefined,
+      decisionAnchor: undefined,
+      allowedCalls: undefined,
+      applicationContext: {
+        meetingDate: "2026-11-27",
+        participantNames: ["John"],
+        assistantAlias: "John",
+      },
+    };
+    const { socket } = await readyClient(relay, live);
+    expect(socket.sent[0]).toMatchObject({ type: "start", mode: "live", taskKind: "action_item" });
+    for (const key of ["fixtureId", "decisionAnchor", "allowedCalls"]) {
+      expect(socket.sent[0]).not.toHaveProperty(key);
+    }
+    await expect(
+      relay.createClient(options({ ...live, fixtureId: "action-meeting-v1" })),
+    ).rejects.toThrow("no fixture contract");
+    await expect(
+      relay.createClient(options({ ...live, taskKind: "general_meeting_companion" })),
+    ).rejects.toThrow("needs a fixture");
+    await expect(relay.createClient(options({ mode: "replay" }))).rejects.toThrow("mode");
+  });
+
   it("propagates every approved activation fixture id without changing action_item", async () => {
     const relay = loadRelay();
     for (const fixtureId of [

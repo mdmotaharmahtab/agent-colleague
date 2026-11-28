@@ -451,7 +451,7 @@ const BRIDGE_STATES = new Set([
 const TERMINAL_BRIDGE_STATES = new Set(["complete", "error", "cleaned"]);
 const ACTIVE_AUDIO_CHECK_STATUSES = new Set(["starting", "running", "stopping"]);
 const SOURCE_MARKER =
-  "sha256:" + "29cd2adeab5c03f2db54b73729f2fe856ab8e964c8684e61a2f59a52110b5f45";
+  "sha256:" + "7e13673df6f578e95a8ee07fa6bd6f90bcab092b664a6acecd20d5761ed942fb";
 const SOURCE_MARKER_RE = /^sha256:[a-f0-9]{64}$/;
 const DEV_RELOAD_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const DEV_RELOAD_ACTIVATION_TTL_MS = 8000;
@@ -557,9 +557,60 @@ function actionPayloadDepth(taskKind) {
   return [SAFE_LOCAL_TASK_KIND, GENERAL_MEETING_TASK_KIND].includes(taskKind) ? 8 : 5;
 }
 
-function actionTaskContract(taskKind, fixtureId = DEFAULT_ACTION_FIXTURE_IDS[taskKind]) {
+function actionTaskContract(taskKind, fixtureId) {
   const contract = ACTION_FIXTURE_CONTRACTS[fixtureId];
   return contract?.taskKind === taskKind ? contract : null;
+}
+
+// A session started without a recording is a live meeting: there are no
+// expected answers to match and no timing gate, so only the meeting date and
+// John's own name go to the helper. The meeting companion's tools only make
+// evaluation receipts for a recording, so it has no live form.
+const LIVE_ACTION_TASK_KINDS = new Set(["action_item", "meeting_summary", SAFE_LOCAL_TASK_KIND]);
+const LIVE_ASSISTANT_ALIAS = "John";
+
+function localIsoDate(ms) {
+  const date = new Date(ms);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function liveActionContract(taskKind, meetingDate = localIsoDate(now())) {
+  if (!LIVE_ACTION_TASK_KINDS.has(taskKind)) return null;
+  return {
+    mode: "live",
+    taskKind,
+    fixtureId: null,
+    applicationContext: {
+      meetingDate,
+      participantNames: [LIVE_ASSISTANT_ALIAS],
+      assistantAlias: LIVE_ASSISTANT_ALIAS,
+    },
+  };
+}
+
+// A fixtureId names the recording a session is checked against; a session
+// without one is live.
+function actionSessionContract(taskKind, fixtureId) {
+  return fixtureId ? actionTaskContract(taskKind, fixtureId) : liveActionContract(taskKind);
+}
+
+// The contract part of the start message the helper receives.
+function actionContractStartFields(contract) {
+  const applicationContext = cloneActionContractValue(contract.applicationContext);
+  return contract.mode === "live"
+    ? { mode: "live", applicationContext }
+    : {
+        fixtureId: contract.fixtureId,
+        decisionAnchor: { ...contract.decisionAnchor },
+        allowedCalls: cloneActionContractValue(contract.allowedCalls),
+        applicationContext,
+      };
+}
+
+// A demo replays a recording, so a demo that names none uses the task's default.
+function demoFixtureId(command) {
+  return command.fixtureId || DEFAULT_ACTION_FIXTURE_IDS[command.taskKind];
 }
 
 function cloneActionContractValue(value) {
@@ -610,14 +661,9 @@ function sameAllowedCallContract(taskKind, left, right) {
     : sameActionContractValue(left, right);
 }
 
-function freshActionState(
-  routeId,
-  runId,
-  taskKind = "action_item",
-  fixtureId = DEFAULT_ACTION_FIXTURE_IDS[taskKind],
-) {
+function freshActionState(routeId, runId, taskKind = "action_item", fixtureId = null) {
   const contract =
-    actionTaskContract(taskKind, fixtureId) ||
+    actionSessionContract(taskKind, fixtureId) ||
     actionTaskContract("action_item", DEFAULT_ACTION_FIXTURE_IDS.action_item);
   return {
     routeId,
@@ -760,7 +806,7 @@ function normalizeActionState(raw) {
   }
   const taskKind = raw.taskKind === undefined ? "action_item" : raw.taskKind;
   if (!ACTION_TASK_KINDS.has(taskKind)) return null;
-  const contract = actionTaskContract(taskKind, raw.fixtureId);
+  const contract = actionSessionContract(taskKind, raw.fixtureId);
   if (!contract) return null;
   const action = freshActionState(raw.routeId, raw.runId, taskKind, contract.fixtureId);
   action.status = [
@@ -1443,7 +1489,7 @@ function validDemoCommand(command) {
     DEMO_COMMAND_ID_RE.test(command.commandId || "") &&
     ACTION_ROUTES.has(command.engineSetting) &&
     ACTION_TASK_KINDS.has(command.taskKind) &&
-    actionTaskContract(command.taskKind, command.fixtureId) &&
+    actionTaskContract(command.taskKind, demoFixtureId(command)) &&
     (command.meetingCode === null ||
       command.meetingCode === undefined ||
       Meet.getMeetingCode(`https://meet.google.com/${command.meetingCode}`) ===
@@ -1922,7 +1968,8 @@ async function lobbyEvidence(context) {
 }
 
 async function runDemo(command) {
-  const { commandId, engineSetting, taskKind, fixtureId } = command;
+  const { commandId, engineSetting, taskKind } = command;
+  const fixtureId = demoFixtureId(command);
   const contract = actionTaskContract(taskKind, fixtureId);
   const grace = Number(command.playbackGraceMs);
   const playbackGraceMs = Number.isFinite(grace) ? Math.min(Math.max(grace, 0), 120_000) : 20_000;
@@ -3476,7 +3523,11 @@ function validateStart(payload) {
   if (payload.action) {
     const action = payload.action;
     const taskKind = action.taskKind || "action_item";
-    const contract = actionTaskContract(taskKind, action.fixtureId);
+    const live = action.mode === "live";
+    const meetingDate = action.applicationContext?.meetingDate;
+    const contract = live
+      ? /^\d{4}-\d{2}-\d{2}$/.test(meetingDate || "") && liveActionContract(taskKind, meetingDate)
+      : actionTaskContract(taskKind, action.fixtureId);
     const expectedEngines = [];
     const suppliedKeys = payload.keys && typeof payload.keys === "object" ? payload.keys : {};
     if (
@@ -3485,9 +3536,14 @@ function validateStart(payload) {
       !BRIDGE_ID_RE.test(action.runId || "") ||
       action.relayUrl !== ACTION_RELAY_URL ||
       action.taskKind !== contract.taskKind ||
-      action.fixtureId !== contract.fixtureId ||
-      action.decisionAnchor?.endMs !== contract.decisionAnchor.endMs ||
-      !sameAllowedCallContract(action.taskKind, action.allowedCalls, contract.allowedCalls) ||
+      (live
+        ? action.fixtureId !== undefined ||
+          action.decisionAnchor !== undefined ||
+          action.allowedCalls !== undefined
+        : action.mode !== undefined ||
+          action.fixtureId !== contract.fixtureId ||
+          action.decisionAnchor?.endMs !== contract.decisionAnchor.endMs ||
+          !sameAllowedCallContract(action.taskKind, action.allowedCalls, contract.allowedCalls)) ||
       !sameActionContractValue(action.applicationContext, contract.applicationContext) ||
       action.perceptionEngine !== undefined ||
       action.perceptionModel !== undefined ||
@@ -3526,12 +3582,17 @@ async function startConfiguredStt(request, sender) {
   }
   const actionRoute = ACTION_ROUTES.has(request.engineSetting) ? request.engineSetting : null;
   const taskKind = actionRoute ? request.taskKind || "action_item" : null;
-  const fixtureId = taskKind ? request.fixtureId || DEFAULT_ACTION_FIXTURE_IDS[taskKind] : null;
-  const actionContract = taskKind ? actionTaskContract(taskKind, fixtureId) : null;
+  // No fixtureId means a live meeting, never a silent fallback to a recording.
+  const actionContract = taskKind ? actionSessionContract(taskKind, request.fixtureId) : null;
   if (actionRoute && !ACTION_TASK_KINDS.has(taskKind)) {
     return { ok: false, error: "invalid_action_task_kind" };
   }
-  if (actionRoute && !actionContract) return { ok: false, error: "invalid_action_fixture" };
+  if (actionRoute && !actionContract) {
+    return {
+      ok: false,
+      error: request.fixtureId ? "invalid_action_fixture" : "action_fixture_required",
+    };
+  }
   const engines = actionRoute ? [] : configuredEngines(request.engineSetting);
   if (!actionRoute && !engines) return { ok: false, error: "invalid_engines" };
   if (currentConfiguredAttempt) return { ok: false, error: "configured_start_busy" };
@@ -3612,10 +3673,7 @@ async function startConfiguredStt(request, sender) {
               taskKind: actionContract.taskKind,
               runId: `action-${now()}-${randomHex(6)}`,
               relayUrl: ACTION_RELAY_URL,
-              fixtureId: actionContract.fixtureId,
-              decisionAnchor: { ...actionContract.decisionAnchor },
-              allowedCalls: cloneActionContractValue(actionContract.allowedCalls),
-              applicationContext: cloneActionContractValue(actionContract.applicationContext),
+              ...actionContractStartFields(actionContract),
             },
           }
         : {}),
@@ -3662,16 +3720,7 @@ async function startStt(payload) {
     ...payload,
     engines: payload.engines.slice(),
     keys: Object.fromEntries(payload.engines.map((engine) => [engine, payload.keys[engine]])),
-    ...(payload.action
-      ? {
-          action: {
-            ...payload.action,
-            decisionAnchor: { ...payload.action.decisionAnchor },
-            allowedCalls: cloneActionContractValue(payload.action.allowedCalls),
-            applicationContext: cloneActionContractValue(payload.action.applicationContext),
-          },
-        }
-      : {}),
+    ...(payload.action ? { action: cloneActionContractValue(payload.action) } : {}),
   };
 
   let attempt;
@@ -4084,7 +4133,7 @@ function normalizeActionCommunication(envelope) {
 }
 
 function isAllowedVerifiedResult(action, value, intent = null) {
-  const contract = actionTaskContract(action?.taskKind, action?.fixtureId);
+  const contract = actionSessionContract(action?.taskKind, action?.fixtureId);
   if (contract?.taskKind === SAFE_LOCAL_TASK_KIND) {
     if (intent === SAFE_LOCAL_SEARCH_TOOL) {
       return isVerifiedSafeLocalSearchResult(action, value);
@@ -4107,6 +4156,15 @@ function isAllowedVerifiedResult(action, value, intent = null) {
           record.event.mutationApplied === true &&
           Number.isFinite(record.event.committedAtMs),
       ),
+    );
+  }
+  if (contract?.mode === "live") {
+    // No expected answers in a live meeting: the result must be exactly what
+    // the helper received from John's tool call in this session.
+    return action.events.some(
+      (record) =>
+        record?.event?.type === "tool_call_received" &&
+        sameActionContractValue(record.event.arguments, value),
     );
   }
   return Boolean(
@@ -4186,7 +4244,7 @@ function safeLocalCompletionRefusal(action, event) {
   ) {
     return "no_commit";
   }
-  const contract = actionTaskContract(action?.taskKind, action?.fixtureId);
+  const contract = actionSessionContract(action?.taskKind, action?.fixtureId);
   if (contract?.taskKind === SAFE_LOCAL_TASK_KIND && intent !== SAFE_LOCAL_SEARCH_TOOL) {
     if (!isSafeLocalWriteTool(intent)) return "intent";
     if (!isVerifiedSafeLocalWorkbookResult(action, event?.verifiedResult)) {

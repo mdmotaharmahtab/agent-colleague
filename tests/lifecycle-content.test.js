@@ -737,6 +737,9 @@ describe("content-script meeting lifecycle", () => {
       );
       expect(doc.body.textContent).toContain(`Loaded extension source: ${CURRENT_SOURCE_MARKER}`);
 
+      const fixture = doc.getElementById("usefulnote-action-fixture");
+      fixture.value = "natural-named-action-meeting-v2";
+      fixture.dispatchEvent(new harness.dom.window.Event("change"));
       const role = doc.getElementById("usefulnote-dev-fixture-mode");
       role.value = mode;
       role.dispatchEvent(new harness.dom.window.Event("change"));
@@ -787,6 +790,9 @@ describe("content-script meeting lifecycle", () => {
     const task = doc.getElementById("usefulnote-task-kind");
     task.value = "meeting_summary";
     task.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    const fixture = doc.getElementById("usefulnote-action-fixture");
+    fixture.value = "natural-named-summary-meeting-v1";
+    fixture.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
     const role = doc.getElementById("usefulnote-dev-fixture-mode");
     role.value = "speaker";
     role.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
@@ -1042,7 +1048,7 @@ describe("content-script meeting lifecycle", () => {
     );
   });
 
-  it("starts an action route through the same in-Meet control without provider credentials", async () => {
+  it("starts an action route as a live meeting through the same in-Meet control without provider credentials", async () => {
     const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
       settings: { engine: "openai-live-delegated" },
       handleRuntime(message) {
@@ -1091,14 +1097,9 @@ describe("content-script meeting lifecycle", () => {
       ).toMatchObject({ engineSetting: "openai-live-delegated" }),
     );
     const start = harness.sentMessages.find((message) => message.type === "STT_START_CONFIGURED");
-    expect(Object.keys(start.payload).sort()).toEqual([
-      "engineSetting",
-      "fixtureId",
-      "sessionId",
-      "taskKind",
-    ]);
+    expect(Object.keys(start.payload).sort()).toEqual(["engineSetting", "sessionId", "taskKind"]);
     expect(start.payload.taskKind).toBe("action_item");
-    expect(start.payload.fixtureId).toBe("natural-named-action-meeting-v2");
+    expect(doc.getElementById("usefulnote-action-fixture").value).toBe("live");
     expect(JSON.stringify(start)).not.toMatch(/key|token|authorization|secret/i);
     await vi.waitFor(() =>
       expect(doc.getElementById("usefulnote-stt-status").textContent).toBe(
@@ -1329,8 +1330,8 @@ describe("content-script meeting lifecycle", () => {
       mode: "listener",
       meetingPath: "/abc-defg-hij",
       taskKind: "safe_local_tools",
-      fixtureId: "un276-spending-model-plan-v1",
     });
+    expect(armed).not.toHaveProperty("fixtureId");
     expect(armed.expiresAt).toBeGreaterThan(Date.now());
     // The owner's window carries no seat parameter and arms nothing here.
     const plain = createHarness("", { handleRuntime: () => ({ ok: true }) });
@@ -1429,6 +1430,9 @@ describe("content-script meeting lifecycle", () => {
     const taskKind = doc.getElementById("usefulnote-task-kind");
     taskKind.value = "meeting_summary";
     taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
+    const fixture = doc.getElementById("usefulnote-action-fixture");
+    fixture.value = "natural-named-summary-meeting-v1";
+    fixture.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
     expect(doc.getElementById("usefulnote-dev-fixture-sha").value).toBe(
       "c4e59d3466c2515470a2933e9c7b561a42dc972a9ac1d5ff72e071024c9fc9d8",
     );
@@ -1491,9 +1495,10 @@ describe("content-script meeting lifecycle", () => {
     ).toContainEqual(["safe_local_tools", "Spending tools"]);
     taskKind.value = "safe_local_tools";
     taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
-    expect(doc.getElementById("usefulnote-action-fixture").value).toBe(
-      "un276-spending-model-plan-v1",
-    );
+    const fixture = doc.getElementById("usefulnote-action-fixture");
+    expect(fixture.value).toBe("live");
+    fixture.value = "un276-spending-model-plan-v1";
+    fixture.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
     expect(doc.getElementById("usefulnote-dev-fixture-sha").value).toBe(
       "4397be23a31b005f1fa8668d70b770995612c7c366baf04cce3780346b0c81a0",
     );
@@ -1551,15 +1556,16 @@ describe("content-script meeting lifecycle", () => {
     taskKind.value = "safe_local_tools";
     taskKind.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
     const fixtureControl = doc.getElementById("usefulnote-action-fixture");
-    // Both safe-local fixtures are offered; the diagnostic plan stays selected
-    // because listening QA has not accepted the natural candidate's bytes.
+    // Both safe-local fixtures are offered after the live choice, which stays
+    // selected: listening QA has not accepted the natural candidate's bytes.
     expect(
       Array.from(fixtureControl.options, (option) => [option.value, option.textContent]),
     ).toEqual([
+      ["live", "Live meeting"],
       ["un276-spending-model-plan-v1", "Spending diagnostic"],
       ["un276-natural-spending-v1", "Natural spending (candidate)"],
     ]);
-    expect(fixtureControl.value).toBe("un276-spending-model-plan-v1");
+    expect(fixtureControl.value).toBe("live");
 
     fixtureControl.value = "un276-natural-spending-v1";
     fixtureControl.dispatchEvent(new harness.dom.window.Event("change", { bubbles: true }));
@@ -1711,6 +1717,7 @@ describe("content-script meeting lifecycle", () => {
     const doc = harness.dom.window.document;
     const fixture = doc.getElementById("usefulnote-action-fixture");
     expect(Array.from(fixture.options, (option) => option.value)).toEqual([
+      "live",
       "natural-named-action-meeting-v2",
       "activation-named-resolved-v1",
       "activation-ambient-committed-v1",

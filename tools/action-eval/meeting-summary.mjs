@@ -536,11 +536,16 @@ export function createMeetingSummaryState({
   if (!Number.isFinite(decisionReadyAtMs) || decisionReadyAtMs < 0) {
     throw new TypeError("decisionReadyAtMs must be a non-negative finite timestamp");
   }
-  const expectedValidation = validateMeetingSummaryArguments(expected);
-  if (!expectedValidation.valid) {
-    throw new TypeError(`expected summary is invalid: ${expectedValidation.errors.join(",")}`);
+  // expected: null means a live meeting, where there is no expected summary
+  // and any schema-valid summary may be committed.
+  let target = null;
+  if (expected !== null) {
+    const expectedValidation = validateMeetingSummaryArguments(expected);
+    if (!expectedValidation.valid) {
+      throw new TypeError(`expected summary is invalid: ${expectedValidation.errors.join(",")}`);
+    }
+    target = expectedValidation.value;
   }
-  const target = expectedValidation.value;
   const attempts = [];
   let committedSummary = null;
   let lastTimestampMs = null;
@@ -587,10 +592,22 @@ export function createMeetingSummaryState({
     if (atMs < decisionReadyAtMs) return reject(atMs, tool, "summary_request_not_heard");
     if (committedSummary) return reject(atMs, tool, "duplicate_summary");
 
-    const evaluation = evaluateMeetingSummary(args, target);
-    if (!evaluation.pass) return reject(atMs, tool, evaluation.code, evaluation.issues);
-
-    committedSummary = evaluation.summary;
+    if (target === null) {
+      const validation = validateMeetingSummaryArguments(args);
+      if (!validation.valid) {
+        return reject(
+          atMs,
+          tool,
+          "malformed_summary",
+          validation.errors.map((error) => `schema:${error}`),
+        );
+      }
+      committedSummary = validation.value;
+    } else {
+      const evaluation = evaluateMeetingSummary(args, target);
+      if (!evaluation.pass) return reject(atMs, tool, evaluation.code, evaluation.issues);
+      committedSummary = evaluation.summary;
+    }
     const attempt = record(atMs, tool, "committed", "summary_committed", [], true);
     return {
       ok: true,
@@ -644,6 +661,25 @@ function naturalList(values) {
   return `${values.slice(0, -1).join(", ")}, and ${values.at(-1)}`;
 }
 
+// A live summary has no fixed shape to narrate, so it lists what is there:
+// the topic, each assigned action, and what is still open. Topics keep their
+// own capitals, since they may be names.
+function renderLiveMeetingSummaryChat(summary) {
+  const sentences = [`Here's the recap: The team discussed ${summary.overview.topic}.`];
+  if (summary.actions.length) {
+    const actions = summary.actions.map(
+      (action) =>
+        `${action.owner} will ${lowerFirst(action.title)} by ${displayDate(action.due_date)}`,
+    );
+    sentences.push(`${naturalList(actions)}.`);
+  }
+  if (summary.unresolved_items.length) {
+    const open = summary.unresolved_items.map((item) => item.topic);
+    sentences.push(`Still open: ${naturalList(open)}.`);
+  }
+  return sentences.join(" ");
+}
+
 export function renderMeetingSummaryChat(snapshot, expected = EXPECTED_MEETING_SUMMARY) {
   if (
     !isPlainRecord(snapshot) ||
@@ -653,6 +689,7 @@ export function renderMeetingSummaryChat(snapshot, expected = EXPECTED_MEETING_S
   ) {
     throw new TypeError("renderMeetingSummaryChat requires one committed summary state snapshot");
   }
+  if (expected === null) return renderLiveMeetingSummaryChat(snapshot.committedSummary);
   const evaluation = evaluateMeetingSummary(snapshot.committedSummary, expected);
   if (!evaluation.pass) {
     throw new TypeError("committed summary does not match the application-owned expected claims");

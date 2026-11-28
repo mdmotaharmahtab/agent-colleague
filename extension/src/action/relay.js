@@ -199,6 +199,23 @@
     return socket && (socket.readyState === undefined || socket.readyState === 1);
   }
 
+  function validateFixtureContract(options) {
+    if (!ID_RE.test(options.fixtureId || "")) throw new TypeError("invalid action fixture id");
+    if (!Number.isFinite(options.decisionAnchor?.endMs) || options.decisionAnchor.endMs < 0) {
+      throw new TypeError("invalid action decision anchor");
+    }
+    if (!Array.isArray(options.allowedCalls)) {
+      throw new TypeError("action allowlist required");
+    }
+    if (options.taskKind === "safe_local_tools") {
+      if (options.allowedCalls.length !== 0) {
+        throw new TypeError("safe local task allowlist must be application-owned");
+      }
+    } else if (!options.allowedCalls.length) {
+      throw new TypeError("action allowlist required");
+    }
+  }
+
   function validateStartOptions(options) {
     if (!options || typeof options !== "object")
       throw new TypeError("action relay options required");
@@ -214,19 +231,23 @@
     if (!ID_RE.test(options.runId || "") || !ID_RE.test(options.sessionId || "")) {
       throw new TypeError("invalid action correlation id");
     }
-    if (!ID_RE.test(options.fixtureId || "")) throw new TypeError("invalid action fixture id");
-    if (!Number.isFinite(options.decisionAnchor?.endMs) || options.decisionAnchor.endMs < 0) {
-      throw new TypeError("invalid action decision anchor");
+    if (options.mode !== undefined && options.mode !== "live") {
+      throw new TypeError("unknown action session mode");
     }
-    if (!Array.isArray(options.allowedCalls)) {
-      throw new TypeError("action allowlist required");
-    }
-    if (options.taskKind === "safe_local_tools") {
-      if (options.allowedCalls.length !== 0) {
-        throw new TypeError("safe local task allowlist must be application-owned");
+    if (options.mode === "live") {
+      // A live meeting has no recording, so it carries no expected answers or timing.
+      if (options.taskKind === "general_meeting_companion") {
+        throw new TypeError("the meeting companion needs a fixture");
       }
-    } else if (!options.allowedCalls.length) {
-      throw new TypeError("action allowlist required");
+      if (
+        options.fixtureId !== undefined ||
+        options.decisionAnchor !== undefined ||
+        options.allowedCalls !== undefined
+      ) {
+        throw new TypeError("a live action session carries no fixture contract");
+      }
+    } else {
+      validateFixtureContract(options);
     }
     if (!validApplicationContext(options.applicationContext)) {
       throw new TypeError("invalid action application context");
@@ -349,9 +370,13 @@
         send("start", {
           routeId,
           taskKind,
-          fixtureId: options.fixtureId,
-          decisionAnchor: copyJson(options.decisionAnchor),
-          allowedCalls: copyJson(options.allowedCalls),
+          ...(options.mode === "live"
+            ? { mode: "live" }
+            : {
+                fixtureId: options.fixtureId,
+                decisionAnchor: copyJson(options.decisionAnchor),
+                allowedCalls: copyJson(options.allowedCalls),
+              }),
           applicationContext: copyJson(options.applicationContext),
           ...(MEETING_CODE_RE.test(options.meetingCode || "")
             ? { meetingCode: options.meetingCode }

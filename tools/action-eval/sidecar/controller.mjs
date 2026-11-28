@@ -15,6 +15,7 @@ import {
   createGeneralMeetingCompanionExecutor,
   composeMeetingCompanionInstructions,
   normalizeGeneralMeetingExpectedCalls,
+  sha256Value,
 } from "../general-meeting-companion.mjs";
 import {
   CREATE_MEETING_SUMMARY_TOOL,
@@ -64,6 +65,13 @@ export const TASK_KINDS = Object.freeze({
   generalMeetingCompanion: "general_meeting_companion",
   safeLocalTools: "safe_local_tools",
 });
+
+// A fixture session replays a recording and is checked against its expected
+// answers and timing. A live session is a real meeting: there is nothing to
+// compare against, so John may act as soon as audio starts and any call whose
+// arguments fit the tool is accepted. The meeting companion only produces
+// evaluation receipts for a recording, so it has no live form.
+export const SESSION_MODES = Object.freeze({ fixture: "fixture", live: "live" });
 
 const SAFE_LOCAL_PARTICIPANT_ID = "meeting-participants";
 const SAFE_LOCAL_WRITE_ROWS_TOOL = EXCEL_WORKBOOK_TOOL_IDS.writeRows;
@@ -696,6 +704,7 @@ export function createSessionController(options = {}) {
   let actionState = null;
   let generalMeetingExecutor = null;
   let taskKind = TASK_KINDS.actionItem;
+  let sessionMode = SESSION_MODES.fixture;
   let fixtureId = null;
   let applicationContext = null;
   let providerInstructions = GENERAL_MEETING_COMPANION_PROMPT;
@@ -1012,6 +1021,21 @@ export function createSessionController(options = {}) {
       return delivered.length === allowedCalls.length;
     }
     const state = actionState?.snapshot();
+    if (sessionMode === SESSION_MODES.live) {
+      // Nothing was scripted, so the meeting is settled when every action John
+      // committed has its confirmation in chat and no reply is still on its way.
+      const committed =
+        taskKind === TASK_KINDS.meetingSummary
+          ? Number(Boolean(state?.committedSummary))
+          : state?.items?.length || 0;
+      const confirmed = communications.filter(
+        (entry) => entry.kind === "completion" && entry.status === "delivered",
+      ).length;
+      const awaiting = [...communicationWaiters.values()].some(
+        (waiter) => waiter.record.optional !== true,
+      );
+      return confirmed === committed && !awaiting;
+    }
     const contract = expectedOutcomeContract();
     const mutationReady =
       contract.mutation === "summary"
@@ -1042,6 +1066,12 @@ export function createSessionController(options = {}) {
     }
     if (taskKind === TASK_KINDS.generalMeetingCompanion) {
       return { mutation: "general_meeting_calls", communicationKinds: ["completion"] };
+    }
+    if (sessionMode === SESSION_MODES.live) {
+      return {
+        mutation: "live",
+        communicationKinds: ["acknowledgement", "completion", "clarification"],
+      };
     }
     if (fixtureId === "activation-named-unresolved-v1") {
       return { mutation: "none", communicationKinds: ["clarification"] };
@@ -1141,17 +1171,41 @@ export function createSessionController(options = {}) {
     } else {
       actionState =
         taskKind === TASK_KINDS.meetingSummary
-          ? createMeetingSummaryState({
+          ? createMeetingSummaryState({ clock, expected: expectedSummary(), decisionReadyAtMs })
+          : createActionState({
               clock,
-              expected: allowedCalls[0],
               decisionReadyAtMs,
-            })
-          : createActionState({ clock, decisionReadyAtMs, allowedCalls });
+              allowedCalls: sessionMode === SESSION_MODES.live ? null : allowedCalls,
+            });
     }
     return true;
   }
 
+  // The expected summary of a fixture; null in a live meeting, where any
+  // schema-valid summary is accepted.
+  function expectedSummary() {
+    return sessionMode === SESSION_MODES.live ? null : allowedCalls[0];
+  }
+
+  // The model's tool schema has no request id, so a live call gets one derived
+  // from its content: the same request heard twice maps to the same id and is
+  // recorded once.
+  function withLiveRequestId(value) {
+    if (!isPlainObject(value) || value.request_id !== undefined) return value;
+    return { ...value, request_id: `live-${sha256Value(value).slice(0, 16)}` };
+  }
+
+  function resolveLiveAction(value) {
+    const candidate = withLiveRequestId(value);
+    const validation =
+      taskKind === TASK_KINDS.meetingSummary
+        ? validateMeetingSummaryArguments(candidate)
+        : validateActionArguments(candidate);
+    return validation.valid ? validation.value : null;
+  }
+
   function resolveRequestedAction(value) {
+    if (sessionMode === SESSION_MODES.live) return resolveLiveAction(value);
     if (taskKind === TASK_KINDS.meetingSummary) {
       const validation = validateMeetingSummaryArguments(value);
       if (!validation.valid || allowedCalls.length !== 1) return null;
@@ -1573,7 +1627,7 @@ export function createSessionController(options = {}) {
       if (stateResult.ok) {
         requestCommunication({
           kind: "completion",
-          text: renderMeetingSummaryChat(actionState.snapshot(), allowedCalls[0]),
+          text: renderMeetingSummaryChat(actionState.snapshot(), expectedSummary()),
           intent: CREATE_MEETING_SUMMARY_TOOL.name,
           relatedCallId: call.callId,
           verifiedResult: stateResult.summary,
@@ -1592,7 +1646,8 @@ export function createSessionController(options = {}) {
     const alreadyCommitted = actionState
       .snapshot()
       .items.some((item) => item.request_id === resolvedAction.request_id);
-    const allowed = allowedActionSet.has(canonicalAction(resolvedAction));
+    const allowed =
+      sessionMode === SESSION_MODES.live || allowedActionSet.has(canonicalAction(resolvedAction));
     if (!allowed || alreadyCommitted) {
       return rejectedInvocation(call.name, resolvedAction, receivedAt);
     }
@@ -1988,7 +2043,24 @@ export function createSessionController(options = {}) {
     }
     route = ACTION_ROUTE_SPECS[message.routeId];
     if (!route) throw new ProtocolError("unknown_route", "Unknown action route", { fatal: true });
-    fixtureId = requireId(message.fixtureId, "fixtureId");
+    sessionMode = message.mode === undefined ? SESSION_MODES.fixture : message.mode;
+    if (!Object.values(SESSION_MODES).includes(sessionMode)) {
+      throw new ProtocolError("invalid_mode", "mode must be fixture or live");
+    }
+    const live = sessionMode === SESSION_MODES.live;
+    if (live && taskKind === TASK_KINDS.generalMeetingCompanion) {
+      throw new ProtocolError("live_mode_unsupported", "The meeting companion needs a fixture");
+    }
+    if (
+      live &&
+      ["fixtureId", "decisionAnchor", "allowedCalls"].some((key) => message[key] !== undefined)
+    ) {
+      throw new ProtocolError(
+        "invalid_live_start",
+        "A live session carries no fixtureId, decisionAnchor, or allowedCalls",
+      );
+    }
+    fixtureId = live ? null : requireId(message.fixtureId, "fixtureId");
     applicationContext = normalizeApplicationContext(message.applicationContext);
     providerInstructions =
       taskKind === TASK_KINDS.safeLocalTools
@@ -1998,24 +2070,26 @@ export function createSessionController(options = {}) {
       message.sourceAudioStartedAtMs === undefined
         ? null
         : requireFiniteTimestamp(message.sourceAudioStartedAtMs, "sourceAudioStartedAtMs");
-    if (!isPlainObject(message.decisionAnchor)) {
+    if (!live && !isPlainObject(message.decisionAnchor)) {
       throw new ProtocolError("invalid_decision_anchor", "decisionAnchor is required");
     }
-    const anchorEndMs = requireFiniteTimestamp(
-      message.decisionAnchor.endMs,
-      "decisionAnchor.endMs",
-    );
+    // A zero anchor makes every call eligible from the moment audio starts.
+    const anchorEndMs = live
+      ? 0
+      : requireFiniteTimestamp(message.decisionAnchor.endMs, "decisionAnchor.endMs");
     const progressiveAnchors =
-      taskKind === TASK_KINDS.safeLocalTools
+      !live && taskKind === TASK_KINDS.safeLocalTools
         ? normalizeProgressiveDecisionAnchors(message.decisionAnchor.progressive, anchorEndMs)
         : [];
     if (
+      !live &&
       taskKind !== TASK_KINDS.safeLocalTools &&
       (!Array.isArray(message.allowedCalls) || !message.allowedCalls.length)
     ) {
       throw new ProtocolError("invalid_allowed_calls", "allowedCalls must contain an action");
     }
     if (
+      !live &&
       taskKind === TASK_KINDS.safeLocalTools &&
       message.allowedCalls !== undefined &&
       !Array.isArray(message.allowedCalls)
@@ -2130,6 +2204,8 @@ export function createSessionController(options = {}) {
       providerToolCatalogSha256 = createHash("sha256")
         .update(JSON.stringify(providerTools), "utf8")
         .digest("hex");
+    } else if (live) {
+      allowedActionSet = new Set();
     } else if (taskKind === TASK_KINDS.meetingSummary) {
       if (message.allowedCalls.length !== 1) {
         throw new ProtocolError(
@@ -3136,6 +3212,7 @@ export function createSessionController(options = {}) {
       protocolVersion: PROTOCOL_VERSION,
       runId,
       sessionId,
+      mode: sessionMode,
       fixtureId,
       taskKind,
       applicationContext,
