@@ -145,7 +145,17 @@
     try {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        files: ["src/meet.js", "src/transcript.js", "src/content.js"],
+        files: [
+          "src/meet.js",
+          "src/transcript.js",
+          "src/content/fixtures.js",
+          "src/content/meet-buttons.js",
+          "src/content/test-panel.js",
+          "src/content/caption-relay.js",
+          "src/content/lobby-admission.js",
+          "src/content/demo-driver.js",
+          "src/content.js",
+        ],
       });
     } catch {
       return null;

@@ -31,6 +31,9 @@ jobs:
       - name: ESLint
         run: npm run lint
 
+      - name: Extension loads (files, order, no clashes)
+        run: npm run check:extension
+
       - name: Unit tests (Vitest)
         run: npm test
 

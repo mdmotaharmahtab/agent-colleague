@@ -9,6 +9,34 @@ const backgroundSource = readFileSync(
   new URL("../extension/src/background.js", import.meta.url),
   "utf8",
 );
+
+// background.js loads the worker's other files with importScripts. meet.js and
+// stt/state.js reach the worker through `self` here, so only the worker's own
+// files run: in the order background.js names them, in one shared context.
+const WORKER_SCRIPTS_PROVIDED_BY_TEST = new Set(["meet.js", "stt/state.js"]);
+const workerScriptSources = new Map();
+
+function workerScriptSource(path) {
+  if (!workerScriptSources.has(path)) {
+    workerScriptSources.set(
+      path,
+      readFileSync(new URL(`../extension/src/${path}`, import.meta.url), "utf8"),
+    );
+  }
+  return workerScriptSources.get(path);
+}
+
+function runBackgroundWorker(globals) {
+  const context = vm.createContext(globals);
+  context.importScripts = (...paths) => {
+    for (const path of paths) {
+      if (WORKER_SCRIPTS_PROVIDED_BY_TEST.has(path)) continue;
+      vm.runInContext(workerScriptSource(path), context, { filename: path });
+    }
+  };
+  vm.runInContext(backgroundSource, context, { filename: "background.js" });
+  return context;
+}
 const markerMatch = backgroundSource.match(
   /const SOURCE_MARKER\s*=\s*(?:"sha256:([a-f0-9]{64})"|"sha256:"\s*\+\s*"([a-f0-9]{64})");/,
 );
@@ -237,7 +265,7 @@ function createHarness(options = {}) {
     },
   };
 
-  vm.runInNewContext(backgroundSource, {
+  runBackgroundWorker({
     AbortController,
     chrome,
     console,
@@ -258,7 +286,6 @@ function createHarness(options = {}) {
     Date,
     fetch: (url, init) =>
       String(url).includes("/v1/demo-command") ? fetchDemo(url, init) : fetchBroker(url, init),
-    importScripts() {},
     JSON,
     Promise,
     Uint8Array,

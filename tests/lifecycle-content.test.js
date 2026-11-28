@@ -7,6 +7,27 @@ import "../extension/src/meet.js";
 import "../extension/src/transcript.js";
 
 const contentSource = readFileSync(new URL("../extension/src/content.js", import.meta.url), "utf8");
+// The manifest loads the content script as several files sharing one page
+// scope. meet.js and transcript.js reach it through `self` here (so a test can
+// override Meet), and the rest run in the manifest's order in one context.
+const CONTENT_SCRIPTS_PROVIDED_BY_TEST = new Set(["src/meet.js", "src/transcript.js"]);
+const contentScriptSources = JSON.parse(
+  readFileSync(new URL("../extension/manifest.json", import.meta.url), "utf8"),
+)
+  .content_scripts[0].js.filter((path) => !CONTENT_SCRIPTS_PROVIDED_BY_TEST.has(path))
+  .map((path) => ({
+    path,
+    source: readFileSync(new URL(`../extension/${path}`, import.meta.url), "utf8"),
+  }));
+
+function runContentScripts(globals) {
+  const context = vm.createContext(globals);
+  for (const { path, source } of contentScriptSources) {
+    vm.runInContext(source, context, { filename: path });
+  }
+  return context;
+}
+
 const Meet = globalThis.UsefulNoteMeet;
 const Transcript = globalThis.UsefulNoteTranscript;
 const currentSourceMarkerMatch = contentSource.match(
@@ -122,7 +143,7 @@ function createHarness(body, options = {}) {
     }),
     addEventListener: vi.fn((type, listener) => pageListeners.set(type, listener)),
   };
-  vm.runInNewContext(contentSource, context);
+  runContentScripts(context);
 
   function status() {
     return new Promise((resolve) => {

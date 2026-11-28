@@ -42,7 +42,17 @@
   "content_scripts": [
     {
       "matches": ["https://meet.google.com/*"],
-      "js": ["src/meet.js", "src/transcript.js", "src/content.js"],
+      "js": [
+        "src/meet.js",
+        "src/transcript.js",
+        "src/content/fixtures.js",
+        "src/content/meet-buttons.js",
+        "src/content/test-panel.js",
+        "src/content/caption-relay.js",
+        "src/content/lobby-admission.js",
+        "src/content/demo-driver.js",
+        "src/content.js"
+      ],
       "run_at": "document_idle"
     }
   ]
