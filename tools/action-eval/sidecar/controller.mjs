@@ -12,7 +12,9 @@ import {
   GENERAL_MEETING_COMPANION_BINDING,
   GENERAL_MEETING_COMPANION_PROMPT,
   GENERAL_MEETING_TOOL_CATALOG,
+  sha256Value,
 } from "../general-meeting-companion.mjs";
+import { CREATE_MEETING_SUMMARY_TOOL } from "../meeting-summary.mjs";
 import { createSafeLocalSession as createSafeLocalCapabilitySession } from "../../capability-runtime/safe-local-session.mjs";
 import "../../../extension/src/action-state.js";
 
@@ -414,6 +416,14 @@ export function createSessionController(options = {}) {
       });
     } else {
       meetingActions.expectCalls(message, { live });
+      if (taskKind !== TASK_KINDS.generalMeetingCompanion) {
+        // The action-item and summary tasks check a summary in the
+        // meeting-summary format, so the model is offered that format, not the
+        // companion catalog's differently shaped tool of the same name.
+        providerTools = GENERAL_MEETING_TOOL_CATALOG.map((tool) =>
+          tool.name === CREATE_MEETING_SUMMARY_TOOL.name ? CREATE_MEETING_SUMMARY_TOOL : tool,
+        );
+      }
     }
     if (initialSourceAudioStartedAtMs !== null) {
       initializeSourceAudio(initialSourceAudioStartedAtMs);
@@ -575,7 +585,12 @@ export function createSessionController(options = {}) {
       .digest("hex");
     return taskKind === TASK_KINDS.safeLocalTools && safeLocal.hasSession()
       ? safeLocal.companionBinding(providerInstructionsSha256)
-      : { ...GENERAL_MEETING_COMPANION_BINDING, providerInstructionsSha256 };
+      : {
+          ...GENERAL_MEETING_COMPANION_BINDING,
+          // Fingerprint the tools this session actually offered the model.
+          toolCatalogSha256: sha256Value(providerTools),
+          providerInstructionsSha256,
+        };
   }
 
   function snapshot() {

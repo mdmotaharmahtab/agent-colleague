@@ -33,6 +33,7 @@ import {
   GENERAL_MEETING_COMPANION_BINDING,
   GENERAL_MEETING_TOOL_CATALOG,
   createGeneralMeetingCompanionExecutor,
+  sha256Value,
 } from "../tools/action-eval/general-meeting-companion.mjs";
 
 const ACTION = Object.freeze({
@@ -418,6 +419,12 @@ async function flush() {
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
 }
+
+// The action-item and summary tasks offer the companion catalog with its summary
+// tool replaced by the meeting-summary format those tasks validate.
+const MEETING_ACTION_TOOLS = GENERAL_MEETING_TOOL_CATALOG.map((tool) =>
+  tool.name === CREATE_MEETING_SUMMARY_TOOL.name ? CREATE_MEETING_SUMMARY_TOOL : tool,
+);
 
 describe("UN-007 action sidecar controller", () => {
   it("honors the production 15-second action finalization window", () => {
@@ -1090,7 +1097,7 @@ describe("UN-007 action sidecar controller", () => {
       }),
     );
     assert.equal(started.ok, true);
-    assert.deepEqual(harness.provider.options.tools, GENERAL_MEETING_TOOL_CATALOG);
+    assert.deepEqual(harness.provider.options.tools, MEETING_ACTION_TOOLS);
     assert.match(harness.provider.options.instructions, /capable colleague/i);
     assert.match(harness.provider.options.instructions, /Participant names: Maya, Jon, Priya, Eli/);
     assert.doesNotMatch(harness.provider.options.instructions, /summary only|exactly once/i);
@@ -1149,7 +1156,7 @@ describe("UN-007 action sidecar controller", () => {
     assert.equal(harness.outbound.at(-1).inputSampleRate, 24_000);
     assert.equal(harness.outbound.at(-1).model, "gpt-realtime-2.1");
     assert.equal(harness.provider.options.apiKey, harness.credential);
-    assert.deepEqual(harness.provider.options.tools, GENERAL_MEETING_TOOL_CATALOG);
+    assert.deepEqual(harness.provider.options.tools, MEETING_ACTION_TOOLS);
     assert.equal(harness.provider.options.tools.length, 7);
     assert.ok(harness.provider.options.tools.some((tool) => tool.name === ACTION_TOOL.name));
     assert.match(harness.provider.options.instructions, /You are UsefulNote/i);
@@ -1218,6 +1225,7 @@ describe("UN-007 action sidecar controller", () => {
     );
     assert.deepEqual(harness.controller.snapshot().companionBinding, {
       ...GENERAL_MEETING_COMPANION_BINDING,
+      toolCatalogSha256: sha256Value(MEETING_ACTION_TOOLS),
       providerInstructionsSha256: harness.outbound.find((envelope) => envelope.type === "ready")
         .companionBinding.providerInstructionsSha256,
     });
@@ -1247,7 +1255,7 @@ describe("UN-007 action sidecar controller", () => {
   it("binds the detailed companion prompt and all tools into the delegated GPT-Live backend", async () => {
     const harness = controllerHarness({ routeId: "openai-live-delegated" });
     await harness.controller.handleMessage(startMessage(harness.routeId));
-    assert.deepEqual(harness.provider.options.tools, GENERAL_MEETING_TOOL_CATALOG);
+    assert.deepEqual(harness.provider.options.tools, MEETING_ACTION_TOOLS);
     assert.equal(
       harness.provider.options.instructions,
       harness.provider.options.backendInstructions,
