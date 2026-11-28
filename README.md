@@ -77,10 +77,6 @@ npm run test:node         # helper, dashboard and fixture tests (node:test)
 npm run test:browser-tools
 ```
 
-A few further tests (`npm run test:evidence`) replay recorded meeting audio
-that is not in the repository, so they only pass on a machine that has made
-those recordings.
-
 1. Put the key for John's engine where the helper reads it:
    `secrets/openai_api_key/api_key.txt` for the OpenAI engines or
    `secrets/gemini_api_key/api_key.txt` for Gemini Live (and
@@ -127,10 +123,10 @@ This is a working prototype, not a product.
 
 ## Third-party material
 
-Some evaluation fixtures contain transcript excerpts from the
-[AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/) (University of
-Edinburgh and partners), licensed CC BY 4.0, reformatted for these tests.
-Audio for those fixtures is downloaded by a script, not stored here.
+Evaluation fixtures in earlier commits (from 2026-09-14) contain transcript
+excerpts from the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/)
+(University of Edinburgh and partners), licensed CC BY 4.0, reformatted for
+those tests. Their audio was downloaded by a script, never stored here.
 
 ## License
 

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 
@@ -11,7 +10,6 @@ import {
   requestSourceHash,
   scheduleNaturalTurns,
 } from "../tools/meeting-eval/generate-natural-named-fixture.mjs";
-import { validateSourceBinding } from "../tools/meeting-eval/live-meet-action-proof.mjs";
 
 const plan = parseNaturalPlan(
   await readFile(
@@ -33,8 +31,6 @@ const evaluatorFixture = validateFixture(
     ),
   ),
 );
-
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 describe("natural named UN-007 fixture", () => {
   it("preserves the exact corrected action and leaves Finance unresolved", () => {
@@ -151,41 +147,5 @@ describe("natural named UN-007 fixture", () => {
       "completion",
     ]);
     assert.deepEqual(evaluatorFixture.expected.communication.clarificationFields, []);
-  });
-
-  it("binds the canonical evaluator to exact local WAV, turns, and plan bytes", async (t) => {
-    const root = new URL("../.local/evidence/UN-007-natural-named-fixture-v1/", import.meta.url);
-    let wavBytes;
-    let turnsBytes;
-    try {
-      [wavBytes, turnsBytes] = await Promise.all([
-        readFile(new URL("sprint-meeting-natural-named.wav", root)),
-        readFile(new URL("turns.json", root)),
-      ]);
-    } catch (error) {
-      if (error?.code === "ENOENT") {
-        t.skip("ignored local diagnostic fixture is not present in this checkout");
-        return;
-      }
-      throw error;
-    }
-    const planBytes = await readFile(
-      new URL(
-        "../tools/meeting-eval/fixtures/named-action-meeting-audio-plan-v2.json",
-        import.meta.url,
-      ),
-    );
-    assert.equal(sha256(turnsBytes), evaluatorFixture.sourceAudio.turnsSha256);
-    assert.equal(sha256(planBytes), evaluatorFixture.sourceAudio.planSha256);
-    const binding = validateSourceBinding({
-      fixture: evaluatorFixture,
-      wavBytes,
-      wavRecord: { sha256: sha256(wavBytes), byteLength: wavBytes.length },
-    });
-    assert.equal(binding.sha256, evaluatorFixture.sourceAudio.sha256);
-    assert.equal(binding.metadata.sampleRate, 48000);
-    assert.equal(binding.metadata.channels, 1);
-    assert.equal(binding.metadata.bitsPerSample, 16);
-    assert.equal(binding.metadata.durationMs, 100520);
   });
 });

@@ -45,7 +45,7 @@ import {
   resolveOutputDir,
   scheduleTurns,
 } from "../tools/meeting-eval/generate-sprint-fixture.mjs";
-import { validateFixtureManifest } from "../tools/meeting-eval/live-meet-proof.mjs";
+import { validateFixtureManifest } from "../tools/meeting-eval/fixture-manifest.mjs";
 
 const trackedPlanText = await readFile(DEFAULT_PLAN_PATH, "utf8");
 
