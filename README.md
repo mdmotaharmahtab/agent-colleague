@@ -60,6 +60,7 @@ code on the day the milestone was reached.
 | `tools/browser/`            | A kit that drives a project-local Chrome for end-to-end tests and teammate windows |
 | `tools/meeting-eval/`       | Meeting fixtures, generators and evaluators used to choose and test the engine     |
 | `tools/transcription-eval/` | The speech-to-text provider comparison                                             |
+| `docs/developer-guide.md`   | How the parts work together, how to change them, and what comes next               |
 | `docs/vision.md`            | The product vision, written before the build                                       |
 
 ## Running it
