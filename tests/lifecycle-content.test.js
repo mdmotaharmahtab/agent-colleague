@@ -1132,7 +1132,7 @@ describe("content-script meeting lifecycle", () => {
     );
   });
 
-  it("relays committed caption lines with their speakers while John's session runs (UN-283)", async () => {
+  it("relays committed caption lines with their speakers while John's session runs", async () => {
     const harness = createHarness(
       '<button aria-label="Leave call">Leave</button><div id="captions" role="region" aria-label="Captions"></div>',
       {
@@ -1203,7 +1203,7 @@ describe("content-script meeting lifecycle", () => {
     ]);
     expect(relayed.lines.every((line) => Number.isFinite(line.atMs) && line.atMs > 0)).toBe(true);
 
-    // Stop: the held-back last line travels before the stop request (review R4).
+    // Stop: the held-back last line travels before the stop request.
     doc.getElementById("usefulnote-stt-toggle").click();
     await vi.waitFor(
       () =>
@@ -1222,7 +1222,7 @@ describe("content-script meeting lifecycle", () => {
     expect(stopIndex === -1 || lastCaptions < stopIndex).toBe(true);
   });
 
-  it("leaves captions that were on screen before Start out of the meeting record (UN-283)", async () => {
+  it("leaves captions that were on screen before Start out of the meeting record", async () => {
     const harness = createHarness(
       '<button aria-label="Leave call">Leave</button><div id="captions" role="region" aria-label="Captions">' +
         "<div><span>Maya</span><span>Did everyone find parking?</span></div>" +
@@ -1290,7 +1290,7 @@ describe("content-script meeting lifecycle", () => {
     expect(relayed.lines.map((line) => line.text)).toEqual(["John, start a tracker."]);
   });
 
-  it("admits a knocking teammate only when the background confirms it (UN-285)", async () => {
+  it("admits a knocking teammate only when the background confirms it", async () => {
     const decisions = [];
     const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
       settings: { engine: "openai-live-delegated" },
@@ -1359,7 +1359,7 @@ describe("content-script meeting lifecycle", () => {
     expect(plain.dom.window.sessionStorage.getItem("usefulnote.meetAudioBridge.v1")).toBeNull();
   });
 
-  it("opens the People panel when Meet only says someone wants to join, and admits from the waiting row (UN-285)", async () => {
+  it("opens the People panel when Meet only says someone wants to join, and admits from the waiting row", async () => {
     const decisions = [];
     const harness = createHarness(
       // Meet labels the People control only with the participant count, next to the chat button.
@@ -1472,7 +1472,7 @@ describe("content-script meeting lifecycle", () => {
     ).toBe("meeting_summary");
   });
 
-  it("offers the UN-276 spending workbook task and starts its fixed safe-local fixture", async () => {
+  it("offers the spending workbook task and starts its fixed safe-local fixture", async () => {
     const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
       settings: { engine: "openai-realtime-direct" },
       handleRuntime(message) {
@@ -1535,7 +1535,7 @@ describe("content-script meeting lifecycle", () => {
     );
   });
 
-  it("makes the natural UN-276 candidate selectable without making it the default", async () => {
+  it("makes the natural spending-demo candidate selectable without making it the default", async () => {
     const harness = createHarness('<button aria-label="Leave call">Leave</button>', {
       settings: { engine: "openai-realtime-direct" },
       handleRuntime(message) {

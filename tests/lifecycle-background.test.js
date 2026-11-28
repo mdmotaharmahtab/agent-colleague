@@ -1426,7 +1426,7 @@ describe("background STT lifecycle", () => {
     ]);
   });
 
-  it("runs the fixed UN-276 spending contract and reports only the app-verified artifact", async () => {
+  it("runs the fixed spending-demo contract and reports only the app-verified artifact", async () => {
     const harness = createHarness({
       handleOffscreen: async (message) =>
         message.type === "START"
@@ -1749,7 +1749,7 @@ describe("background STT lifecycle", () => {
     ).toBe(true);
   });
 
-  it("starts the selectable natural UN-276 candidate with lead-in corrected anchors and the John alias", async () => {
+  it("starts the selectable natural spending-demo candidate with lead-in corrected anchors and the John alias", async () => {
     const harness = createHarness({
       handleOffscreen: async (message) =>
         message.type === "START"
@@ -3729,7 +3729,7 @@ describe("background STT lifecycle", () => {
     });
   });
 
-  it("forwards Meet caption lines from the owning page to the offscreen relay for the meeting record (UN-283)", async () => {
+  it("forwards Meet caption lines from the owning page to the offscreen relay for the meeting record", async () => {
     const harness = createHarness({
       handleOffscreen: async (message) => {
         if (message.type === "START" && message.action) {
@@ -5436,7 +5436,7 @@ describe("background STT lifecycle", () => {
   });
 });
 
-describe("lobby admissions (UN-285)", () => {
+describe("lobby admissions", () => {
   it("admits only teammates that the dashboard brought in and that are still asking", async () => {
     let brokerUp = true;
     const fetchMock = vi.fn(async (url) => {
@@ -5551,7 +5551,7 @@ describe("lobby admissions (UN-285)", () => {
           inMeeting: model.pings >= 2,
           sttStatus: model.stt,
           // The seat's listening bridge was armed on its identity page and is
-          // live once the meeting page has loaded (S4).
+          // live once the meeting page has loaded.
           bridge: model.pings >= 2 ? { state: "ready", mode: "listener" } : null,
           fixtureStatus: "",
           lobbyAdmitted: [],

@@ -426,7 +426,7 @@ const MEETING_ACTION_TOOLS = GENERAL_MEETING_TOOL_CATALOG.map((tool) =>
   tool.name === CREATE_MEETING_SUMMARY_TOOL.name ? CREATE_MEETING_SUMMARY_TOOL : tool,
 );
 
-describe("UN-007 action sidecar controller", () => {
+describe("helper session controller", () => {
   it("honors the production 15-second action finalization window", () => {
     assert.equal(DEFAULT_LIMITS.stopTimeoutMs, 15_000);
     assert.equal(GENERAL_MEETING_STOP_TIMEOUT_MS, 120_000);
@@ -1859,7 +1859,7 @@ describe("action sidecar live meetings and fixture contracts", () => {
   });
 });
 
-describe("UN-007 sidecar cascade perception", () => {
+describe("helper transcript cascade", () => {
   it("reuses production adapters and upserts finalized revisions by provider event key", async () => {
     let callbacks;
     const fakeClient = {
@@ -1913,7 +1913,7 @@ describe("UN-007 sidecar cascade perception", () => {
   });
 });
 
-describe("UN-007 sidecar CLI synthetic tool-call diagnostics", () => {
+describe("helper command-line tool-call diagnostics", () => {
   function diagnosticEvent(eventId, event, detail = {}) {
     return {
       version: 1,
@@ -2361,7 +2361,7 @@ describe("UN-007 sidecar CLI synthetic tool-call diagnostics", () => {
   });
 });
 
-describe("UN-007 action sidecar server boundary", () => {
+describe("helper server boundary", () => {
   it("fixes the loopback endpoint and rejects non-loopback binding before listening", async () => {
     assert.equal(DEFAULT_PORT, 43_127);
     assert.equal(DEFAULT_PATH, "/v1/action");

@@ -244,7 +244,7 @@ async function flush() {
   await new Promise((resolveImmediate) => setImmediate(resolveImmediate));
 }
 
-describe("UN-276 safe-local sidecar integration", () => {
+describe("safe-local helper integration", () => {
   it("passes only approved tools and maps bounded project search through an app-owned invocation", async () => {
     const searches = [];
     const harness = createHarness({
@@ -318,7 +318,7 @@ describe("UN-276 safe-local sidecar integration", () => {
     assert.equal(complete.drain.capabilities.calls.drained, true);
   });
 
-  it("writes one durable meeting record with captions, provider transcript, actions, and chat lines (UN-283)", async () => {
+  it("writes one durable meeting record with captions, provider transcript, actions, and chat lines", async () => {
     const meetingRecordRoot = mkdtempSync(join(tmpdir(), "un283-sidecar-"));
     const harness = createHarness({
       meetingRecordRoot,
