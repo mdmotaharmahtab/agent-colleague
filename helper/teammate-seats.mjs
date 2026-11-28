@@ -11,8 +11,9 @@
 // Meet shows a guest box), and the user's own plugin admits recognised
 // teammates from the lobby, matching the alias or the account's display name.
 
+import { replaceFileAtomically } from "./atomic-file.mjs";
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import { MEETING_CODE_RE } from "./meeting-record.mjs";
@@ -229,12 +230,10 @@ export function createSeatManager({
   function persist() {
     try {
       mkdirSync(dirname(path), { recursive: true });
-      const temporary = `${path}.${process.pid}.tmp`;
-      writeFileSync(
-        temporary,
+      replaceFileAtomically(
+        path,
         `${JSON.stringify({ schemaVersion: 1, updatedAt: now().toISOString(), seats: [...seats.values()] }, null, 2)}\n`,
       );
-      renameSync(temporary, path);
     } catch {
       // Best effort: the in-memory state still serves the dashboard.
     }

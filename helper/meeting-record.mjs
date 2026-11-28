@@ -12,14 +12,8 @@
 // The recorder never throws into the controller: every write is wrapped, and a
 // failure is remembered in `failures` and surfaced in the record.
 
-import {
-  appendFileSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { replaceFileAtomically } from "./atomic-file.mjs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const MEETING_RECORD_SCHEMA_VERSION = 1;
@@ -343,12 +337,10 @@ export function createMeetingRecorder({
     );
   }
 
-  // Readers (the dashboard) may open record.json at any moment; write the new
-  // version beside it and rename so they never see a half-written file (R6).
+  // Readers (the dashboard) may open record.json at any moment, so it is
+  // replaced in one step and never seen half-written.
   function writeRecordFile(record) {
-    const temporary = `${recordPath}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`);
-    renameSync(temporary, recordPath);
+    replaceFileAtomically(recordPath, `${JSON.stringify(record, null, 2)}\n`);
     return true;
   }
 

@@ -7,6 +7,7 @@
 // checked (file exists and is not empty); nothing is ever deleted, a removed
 // meeting record is moved to a trash folder you can empty by hand.
 
+import { replaceFileAtomically } from "../../helper/atomic-file.mjs";
 import {
   appendFileSync,
   existsSync,
@@ -15,7 +16,6 @@ import {
   readdirSync,
   renameSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
@@ -208,10 +208,7 @@ export function writeTeammates(teammates, options = {}) {
       ...(builtIn ? { builtIn } : {}),
     })),
   };
-  // A unique temporary name so two helper processes cannot interleave (R19).
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`);
-  renameSync(temporary, path);
+  replaceFileAtomically(path, `${JSON.stringify(payload, null, 2)}\n`);
   return payload;
 }
 
